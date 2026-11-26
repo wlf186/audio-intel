@@ -686,7 +686,7 @@ def test_narration_api_snapshot_options_and_audio_gaps(document_client, monkeypa
     import tts.pipeline as pipeline
     from audio_intel.document_narration import digest
     client, local = document_client
-    identifier, base = import_document(client, '# First\n\n正文[^a]。\n\n[^a]: 不要朗读 85。\n\n# Second\n\n下一章。')
+    identifier, base = import_document(client, '# First\n\n正文[^a]。 First sentence. Next sentence.\n\n[^a]: 不要朗读 85。\n\n# Second\n\n下一章。')
     assert base['annotation_counts']['note_body'] == 1
     root = f'/api/v1/tts/document-imports/{identifier}'
     source = client.get(root+'/text').json()
@@ -706,6 +706,7 @@ def test_narration_api_snapshot_options_and_audio_gaps(document_client, monkeypa
     monkeypatch.setattr(pipeline, 'mock_speech', record)
     result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
     assert result['document']['sections'] and all('85' not in t and '[^a]' not in t for t in spoken)
+    assert any('First sentence. Next sentence.' in t for t in spoken)
     expected = sum(len(original(t)[0])/24000 for t in spoken)
     pause = sum(c['pause_before_ms'] for plan in manifest['plans'].values() for c in plan)+sum(s.get('trailing_pause_ms',0) for s in manifest['sections'])
     assert result['duration'] == pytest.approx(expected+pause/1000, abs=.002)
@@ -770,6 +771,8 @@ def test_legacy_snapshot_retains_legacy_chunking_after_library_changes(document_
     job,_=submit_document(client,identifier,preview)
     manifest=json.loads((local.jobs_dir/job['id']/'input/document.json').read_text(encoding='utf-8'))
     assert manifest['contract_version']==1 and 'plans' not in manifest
+    assert manifest.pop('chunking_version') == 2
+    (local.jobs_dir/job['id']/'input/document.json').write_text(json.dumps(manifest),encoding='utf-8')
     # Replacing the mutable library text cannot change this job's saved input.
     parsed['text']='replacement';parsed_path.write_text(json.dumps(parsed),encoding='utf-8')
     seen=[];original=pipeline.mock_speech

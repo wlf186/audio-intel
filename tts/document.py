@@ -52,6 +52,7 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
     from audio_intel.document_metadata import tags
     from audio_intel.waveforms import prepare_optional
     import numpy as np
+    from audio_intel.tts_text import legacy_split_text
     from . import pipeline as pipeline
     from audio_intel.gpu import compute_device_name
     from audio_intel.performance import lower_batch_size
@@ -65,6 +66,7 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
         from audio_intel.document_narration import digest
         if digest([manifest.get("plans"), manifest["sections"], manifest["narration_options"]]) != manifest.get("plan_hash"):
             raise ValueError("Document narration plan checksum mismatch")
+    split = pipeline.split_text if manifest.get("chunking_version") == 2 else legacy_split_text
     sections_by_id = {s["id"]: s for s in manifest["sections"]}
     items = store.sections(context.job_id)
     prompt = None
@@ -89,7 +91,7 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
             path = context.output_dir / f"{number:0{max(3, len(str(len(items))))}d}_{title}.mp3"
             partial = context.output_dir / f"document-{item['id']}.partial"
             plan = manifest.get("plans", {}).get(item["id"])
-            chunks = [c["text"] for c in plan] if plan is not None else pipeline.split_text(text[item["start_offset"]:item["end_offset"]])
+            chunks = [c["text"] for c in plan] if plan is not None else split(text[item["start_offset"]:item["end_offset"]])
             reading_samples = []
             section_fallbacks = []
             index = 0; samples = 0; rate = 24000; section_actual = 1; peaks: list[float] = []

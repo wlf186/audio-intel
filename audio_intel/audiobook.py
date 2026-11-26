@@ -11,7 +11,7 @@ from urllib.parse import quote
 from .ui_theme import stylesheet
 from .document_download import Sink
 from .document_narration import NarrationOptions, skipped_ranges
-from .tts_text import split_text
+from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
 
@@ -130,7 +130,8 @@ class Book:
             low, high = source['start'], source['end']
             text = self.text[low:high]
             plan = self.manifest.get('plans',{}).get(s['id'])
-            chunks = [c['text'] for c in plan] if plan else split_text(text)
+            split = split_text if self.manifest.get('chunking_version') == 2 else legacy_split_text
+            chunks = [c['text'] for c in plan] if plan is not None else split(text)
             times = None
             try:
                 checkpoint = json.loads((self.index_dir / (s['id']+'.json')).read_text(encoding='utf-8'))

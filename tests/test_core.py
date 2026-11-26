@@ -314,6 +314,14 @@ def test_tts_sentence_chunking_preserves_text() -> None:
     assert all(len(item) <= 100 for item in chunks)
 
 
+def test_tts_sentence_spacing_and_chunk_limits() -> None:
+    text = "One.  Two!\nThree? U.S. price 2.50."
+    assert split_text(text) == [text]
+    assert split_text("One. Two.", 9) == ["One. Two."]
+    assert split_text("One. Two.", 8) == ["One.", "Two."]
+    assert split_text("你好。再见！") == ["你好。再见！"]
+
+
 def test_tts_uses_dedicated_aligner_runtime(monkeypatch) -> None:
     monkeypatch.delenv("AUDIO_INTEL_ALIGNER_PYTHON", raising=False)
     expected = "Scripts" if __import__("platform").system() == "Windows" else "bin"

@@ -192,3 +192,9 @@ The document toolbar opens segmentation and narration settings in separate dialo
 在成功的文档任务中点击「打开有声书」即可在线听读。下载完整 HTML 可离线跨段连播，分段 HTML ZIP 中每个文件都含本段音频，当前分段也可单独下载。手机需使用支持脚本和音频播放的浏览器打开文件。长书可解压 ZIP 后逐章打开。删除任务后在线页失效，已下载文件仍可独立使用。新合成分段使用采样边界高亮，历史录音支持章节定位。续听位置和倍速保存在当前浏览器的本地存储，清除网站数据会清除进度。「更多」可直接跳到上一片段、重播本片段或跳到下一片段。整书可跨章节跳转，缺少时间索引的历史录音按章跳转。
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
+
+### 英文句间空白 / English sentence spacing
+
+新任务将多句合并为一个生成块时保留原有句间空白，空白计入字符上限。历史文档重试复用已保存的朗读计划；若旧计划已粘连英文句子，可从原导入重新预览并创建新任务，得到按修正规则生成的音频。旧任务及其可下载章节仍可访问。
+
+New jobs preserve whitespace between sentences packed into the same chunk. To apply this correction to a book with a previously saved narration plan, preview its retained import and submit a new document job.

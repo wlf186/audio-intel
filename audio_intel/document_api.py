@@ -205,6 +205,8 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
             manifest.update(narration_version=1, headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
                             boundaries=prepared["parsed"]["boundaries"], narration_options=options.model_dump(), plans=plans)
             manifest["plan_hash"] = narration.digest([plans, manifest["sections"], manifest["narration_options"]])
+        else:
+            manifest["chunking_version"] = 2
         atomic_json(root / "document.json", manifest)
         record = prepared["record"]
         shutil.copy2(import_root(config, record["id"]) / ("source" + record["suffix"]), root / ("document-source" + record["suffix"]))
