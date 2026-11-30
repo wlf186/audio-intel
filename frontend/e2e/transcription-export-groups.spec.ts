@@ -1,6 +1,6 @@
 import {capabilitiesFor,expect,test,type Page} from './fixtures'
 import type {Job,VoiceprintGroup,VoiceprintPerson} from '../src/lib/types'
-import {expandAsrAdvanced,showAsrResults} from './asr-helpers'
+import {expandAsrSettings,showAsrResults} from './asr-helpers'
 import {assertReachable,downloadConcise,openTranscriptExport} from './ux-helpers'
 
 const now='2026-10-21T10:00:00Z'
@@ -97,7 +97,18 @@ for(const width of [1440,390]){
  })
 
  test(`scope modes distinguish current select-all from future groups at ${width}px`,async({page},info)=>{
-  const {state,errors}=await fixture(page);await page.setViewportSize({width,height:960});await page.goto('/#asr');await expandAsrAdvanced(page)
+  const {state,errors}=await fixture(page);await page.setViewportSize({width,height:960});await page.goto('/#asr');if(width===390)await expect(page.locator('.asr-settings-toggle')).toContainText('声纹识别已开启')
+  await expandAsrSettings(page)
+  const identify=page.getByRole('switch',{name:'允许使用声纹库识别人员'})
+  await identify.uncheck()
+  await expect(page.getByRole('button',{name:'选择分组',exact:true})).toBeHidden()
+  if(width===390){
+   await page.locator('.asr-settings-toggle').click()
+   await expect(page.locator('.asr-settings-toggle')).toContainText('声纹识别已关闭')
+   await expandAsrSettings(page)
+   await expect(page.locator('#asr-advanced-body')).toBeHidden()
+  }
+  await identify.check()
   await page.getByRole('button',{name:'选择分组',exact:true}).click();const dialog=page.getByRole('dialog')
   const allMode=dialog.getByRole('radio',{name:'全部分组（包含以后新增的分组）',exact:true})
   const specific=dialog.getByRole('radio',{name:'指定分组',exact:true})
@@ -110,7 +121,7 @@ for(const width of [1440,390]){
   await master.click();await expect(dialog.getByRole('checkbox',{checked:true})).toHaveCount(0)
   await dialog.getByRole('checkbox',{name:'工作组',exact:false}).check();await dialog.getByRole('button',{name:'完成',exact:true}).click()
   state.groups.push({...state.groups[1],id:'later',name:'以后新增'})
-  await page.reload();await expandAsrAdvanced(page);await page.getByRole('button',{name:'选择分组',exact:true}).click()
+  await page.reload();await expandAsrSettings(page);await page.getByRole('button',{name:'选择分组',exact:true}).click()
   await expect(dialog.getByRole('checkbox',{name:'工作组',exact:false})).toBeChecked();await expect(dialog.getByRole('checkbox',{name:'以后新增',exact:false})).not.toBeChecked()
   await allMode.check();await specific.check();await expect(dialog.getByRole('checkbox',{checked:true})).toHaveCount(0)
   await dialog.getByRole('checkbox',{name:'工作组',exact:false}).check()
@@ -156,7 +167,7 @@ test('new-person group loading failures and deleted selections require explicit 
 for(const source of ['audio','video'])for(const mode of ['all','selected'])test(`${source} submission preserves ${mode} group scope`,async({page})=>{
  const {state,errors}=await fixture(page);await page.goto('/#asr')
  if(source==='video')await page.getByRole('tab',{name:'新建视频转写',exact:true}).click()
- await expandAsrAdvanced(page);await page.getByRole('button',{name:'选择分组',exact:true}).click()
+ await expandAsrSettings(page);await page.getByRole('button',{name:'选择分组',exact:true}).click()
  const dialog=page.getByRole('dialog')
  if(mode==='selected'){await dialog.getByRole('radio',{name:'指定分组',exact:true}).check();await dialog.getByRole('checkbox',{name:'影视组',exact:false}).check()}
  await dialog.getByRole('button',{name:'完成',exact:true}).click()

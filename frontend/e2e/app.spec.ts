@@ -1033,7 +1033,7 @@ test('ASR and TTS preferences persist independently and reset per page',async({p
  await page.getByLabel('识别语言').selectOption('French')
  await page.getByLabel('说话人数').selectOption('2')
  await page.getByLabel('时间戳').selectOption('segment')
- await page.getByRole('checkbox',{name:'允许使用声纹库识别人员'}).uncheck()
+ await page.getByRole('switch',{name:'允许使用声纹库识别人员'}).uncheck()
  await asrAcceleration.uncheck()
  await asrDevice.selectOption('cpu')
  await page.locator('nav').getByRole('button',{name:/语音合成/}).click()

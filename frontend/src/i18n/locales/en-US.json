@@ -954,6 +954,9 @@
     },
     "voiceprints": {
       "label": "Identify people by voice",
+      "description": "Automatically name speakers who match a voiceprint.",
+      "enabled": "Voice identification on",
+      "disabled": "Voice identification off",
       "help": "Only matched speakers are named automatically; segmentation is unchanged."
     },
     "hotwords": {

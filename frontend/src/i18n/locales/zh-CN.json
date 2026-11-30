@@ -954,6 +954,9 @@
     },
     "voiceprints": {
       "label": "允许使用声纹库识别人员",
+      "description": "匹配成功时，自动为说话人标注姓名",
+      "enabled": "声纹识别已开启",
+      "disabled": "声纹识别已关闭",
       "help": "只为匹配到的 Speaker 自动命名，不改变分段结果。"
     },
     "hotwords": {

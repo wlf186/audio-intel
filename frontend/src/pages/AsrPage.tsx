@@ -16,7 +16,7 @@ import {loadSceneDetail,saveSceneDetail,type SceneDetail,loadSceneMode,saveScene
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {ActionPopover} from '../components/ActionPopover'
 import {activeIntervalIndex,readingIndex,revealReadingNode} from '../lib/readerNavigation'
-import { Download, Layers, FileAudio, Pause, Pencil, Play, RotateCcw, Search, UploadCloud, UserPlus, X } from 'lucide-react'
+import { ChevronDown, Download, Layers, FileAudio, Pause, Pencil, Play, RotateCcw, Search, UploadCloud, UserPlus, X } from 'lucide-react'
 import { api, HttpError, size, formatTime, isUploadCancelled, sourceUrl, uploadLimitMessage, type SubmissionProgress as UploadProgress } from '../lib/api'
 import type { AsrStrengthCapability, AsrModelCapability, ComputeDevice, HotwordLibraryCapability, HotwordList, Job, JobDetailResource, JobResult, JobSummary, ResourceState, ResultRevealRequest, VideoScene, Segment, Speaker, VoiceprintGroup, VoiceprintPerson } from '../lib/types'
 import './asr.css'
@@ -39,7 +39,6 @@ import {EnhancementSettings} from '../components/EnhancementSettings'
 import { EnhancedWaveform } from '../components/EnhancedWaveform'
 import { JobMini } from '../components/JobMini'
 import { Modal } from '../components/Modal'
-import { InfoTooltip } from '../components/InfoTooltip'
 import { WorkbenchDivider } from '../components/WorkbenchDivider'
 import { clearAsrPreferences, combinedAudioEnhancement, defaultAsrPreferences, loadAsrPreferences, publicAlignerLanguages, publicAsrLanguages, saveAsrPreferences, type AsrPreferences } from '../lib/preferences'
 import { visibleWorkspaceJobs } from '../lib/jobs'
@@ -812,7 +811,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       </div>
       <WorkbenchDivider workbench="asr"/>
       <section className={`asr-settings${settingsOpen?' expanded':''}`} id="asr-settings-pane">
-        <div className="settings-heading"><button className="asr-settings-toggle" aria-expanded={!compact||settingsOpen} aria-controls="asr-settings-body" onClick={()=>{if(compact)setSettingsOpen(value=>!value)}}>{t('asr.workspace.settings')} · {effectiveComputeDevice.toUpperCase()}</button><button className="reset-settings" title={t('asr.restoreDefaults')} aria-label={t('asr.restoreDefaults')} onClick={resetPreferences}><RotateCcw size={16}/></button></div>
+        <div className="settings-heading"><button className="asr-settings-toggle" aria-expanded={!compact||settingsOpen} aria-controls="asr-settings-body" onClick={()=>{if(compact)setSettingsOpen(value=>!value)}}>{t('asr.workspace.settings')} · {effectiveComputeDevice.toUpperCase()}{compact&&!settingsOpen?<small className="asr-voiceprint-status">{t(useVoiceprints?'asr.voiceprints.enabled':'asr.voiceprints.disabled')}</small>:null}</button><button className="reset-settings" title={t('asr.restoreDefaults')} aria-label={t('asr.restoreDefaults')} onClick={resetPreferences}><RotateCcw size={16}/></button></div>
         {compact&&(!settingsOpen||!advancedOpen)&&computeDevice==='gpu'&&effectiveComputeDevice==='cpu'?<p className="notice">{computeUnavailableReason(gpuCapability,t)}</p>:null}
         {selectedHotwordIds.size>0&&hotwordsState!=='ready'?<ResourceStatePanel state={hotwordsState} loadingLabel={t('asr.workspace.loadingHotwords')} errorLabel={t('asr.workspace.hotwordsUnavailable')} retry={()=>void refreshHotwords().catch(()=>undefined)}/>:null}
         {selectedHotwordIssue?<p id="asr-hotword-submit-error" className="error" role="alert">{selectedHotwordIssue}</p>:null}
@@ -845,6 +844,11 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
         </label>
         <section className="asr-processing-options" aria-label={t('asr.processingOptions')}>
           <h2>{t('asr.processingOptions')}</h2>
+          <SettingToggleRow id="asr-voiceprints" label={t('asr.voiceprints.label')} description={t('asr.voiceprints.description')} checked={useVoiceprints} onChange={checked=>updatePreference('useVoiceprints',checked)} help={t('asr.voiceprints.help')} helpLabel={t('asr.voiceprints.label')}>
+            {useVoiceprints?<><span className="voiceprint-scope-summary">{scopeLabel}</span>
+              <button type="button" className="button voiceprint-scope-button" aria-label={t('voiceprintGroups.scopeButton')} onClick={()=>setGroupsOpen(true)}><Layers size={16}/>{t('workspaceUx.changeScope')}</button>
+            </>:null}
+          </SettingToggleRow>
           <SettingToggleRow id="asr-acceleration" label={t('asr.acceleration')} description={t('asr.accelerationDescription')} checked={accelerateSingleTask} onChange={checked=>updatePreference('accelerateSingleTask',checked)} help={t('asr.accelerationHelp')}/>
           <SettingToggleRow id="asr-enhancement" label={t('asr.enhancement.label')} description={t('asr.enhancement.description')} checked={preferences.audioEnhancement==='auto'} onChange={checked=>updatePreference('audioEnhancement',checked?'auto':'off')} help={t('asr.enhancement.help')} helpLabel={t('asr.enhancement.helpLabel')}>
             {preferences.audioEnhancement==='off'||(gainStrengthCapability&&noiseStrengthCapability)||enhancementAvailabilityNote?<>
@@ -857,7 +861,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
             </>:null}
           </SettingToggleRow>
         </section>
-        <div className={`asr-advanced${advancedOpen?' expanded':''}`}><button type="button" className="asr-advanced-toggle" aria-expanded={!compact||advancedOpen} aria-controls="asr-advanced-body" onClick={()=>setAdvancedOpen(value=>!value)}>{t('asr.workspace.advanced')} · {chosenModel.name} · {effectiveComputeDevice.toUpperCase()}</button><div className="asr-advanced-body" id="asr-advanced-body">
+        <div className={`asr-advanced${advancedOpen?' expanded':''}`}><button type="button" className="asr-advanced-toggle" aria-expanded={!compact||advancedOpen} aria-controls="asr-advanced-body" onClick={()=>setAdvancedOpen(value=>!value)}>{t('asr.workspace.advanced')} · {chosenModel.name} · {effectiveComputeDevice.toUpperCase()}<ChevronDown size={16} aria-hidden="true"/></button><div className="asr-advanced-body" id="asr-advanced-body">
         <label>
           {t('asr.model')}
           <select aria-label={t('asr.model')} value={model} onChange={(event) => updatePreference('model', event.target.value)}>
@@ -880,13 +884,6 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           </select>
         </label>
         {computeDevice === 'gpu' && effectiveComputeDevice === 'cpu' ? <small id="asr-device-warning" className="device-hint asr-device-warning">{computeUnavailableReason(gpuCapability,t)}</small> : null}
-        <div className="asr-options">
-        <div className="asr-voiceprint-toggle"><label className="toggle-label">
-          <input type="checkbox" checked={useVoiceprints} onChange={(event) => updatePreference('useVoiceprints', event.target.checked)} />
-          <span>{t('asr.voiceprints.label')}</span>
-        </label><InfoTooltip id="asr-voiceprints-help" label={t('asr.voiceprints.label')} text={t('asr.voiceprints.help')}/><button className="button voiceprint-scope-button" aria-label={t('voiceprintGroups.scopeButton')} title={t('voiceprintGroups.scopeButton')} disabled={!useVoiceprints} onClick={()=>setGroupsOpen(true)}><Layers size={16}/>{t('workspaceUx.changeScope')}</button></div>
-        {useVoiceprints?<small className="voiceprint-scope-summary">{scopeLabel}</small>:null}
-        </div>
         </div></div>
         {groupSelectionIssue?<p className="error" role="alert">{groupSelectionIssue}</p>:null}
         <div className="asr-hotword-summary">

@@ -466,3 +466,8 @@
 .scene-setup{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .scene-setup>:not(.scene-choice-field){grid-column:1/-1;justify-self:start}
 @media(max-width:600px){.scene-setup{grid-template-columns:minmax(0,1fr)}}
+
+.asr-voiceprint-status{display:block;margin-top:4px;color:var(--muted)}
+.asr-advanced-toggle svg{vertical-align:middle;margin-inline-start:6px}
+.asr-advanced-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.setting-toggle-detail .voiceprint-scope-button{min-height:var(--control-target);min-width:var(--control-target)}
