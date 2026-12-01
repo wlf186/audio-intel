@@ -12,8 +12,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-VERSION = 1
-KINDS = ('page_number', 'note_reference', 'note_body')
+VERSION = 2
+LEGACY_KINDS = ('page_number', 'note_reference', 'note_body')
+DEFAULT_KINDS = (*LEGACY_KINDS, 'running_header_footer', 'toc_locator')
+KINDS = (*DEFAULT_KINDS, 'bibliography', 'book_index')
 
 
 class NarrationOverride(BaseModel):
@@ -26,7 +28,7 @@ class NarrationOverride(BaseModel):
 class NarrationOptions(BaseModel):
     model_config = ConfigDict(extra='forbid')
     skip_enabled: bool = True
-    skip_kinds: list[Literal['page_number', 'note_reference', 'note_body']] = Field(default_factory=lambda: list(KINDS))
+    skip_kinds: list[Literal['page_number', 'note_reference', 'note_body', 'running_header_footer', 'toc_locator', 'bibliography', 'book_index']] = Field(default_factory=lambda: list(DEFAULT_KINDS))
     natural_pauses: bool = True
     analysis_revision: str | None = Field(None, max_length=64)
     overrides: list[NarrationOverride] = Field(default_factory=list, max_length=1000)
@@ -55,6 +57,69 @@ def annotation(start: int, end: int, kind: str, reason: str, **extra: Any) -> di
     return {'start': start, 'end': end, 'kind': kind, 'reason': reason, **extra}
 
 
+def _book_annotations(document: dict[str, Any], annotations: list[dict[str, Any]]) -> None:
+    text = document['text']
+    headings = document.get('headings', [])
+    section_titles = {'references', 'bibliography', 'sources', '参考文献', '资料来源', '参考书目'}
+    labels: set[int] = set()
+    first_sources = len(text)
+    for match in re.finditer(r'(?im)^[ \t]*(references|bibliography|sources|参考文献|资料来源|参考书目|index|索引)[ \t]*$', text):
+        if match.start() < len(text) // 3:
+            continue
+        title = match[1].lower()
+        # Only a structural peer can bound a long optional back-matter section.
+        heading = next((h for h in headings if h['title'].strip().lower() == title and abs(h['offset']-match.start()) < 8), None)
+        end = next((h['offset'] for h in sorted(headings, key=lambda h: h['offset']) if heading and h['offset'] > match.end() and h['level'] <= heading['level']), len(text))
+        body = text[match.end():end]
+        if title in section_titles:
+            entries = re.findall(r'(?m)^[ \t]*(?:\[(\d{1,4})\]|(\d{1,4})\.)[ \t]+\S', body)
+            numbers = [int(a or b) for a,b in entries]
+            if numbers[:2] == [1,2]:
+                labels.update(numbers)
+                first_sources = min(first_sources, match.start())
+            if heading and (len(numbers) >= 3 or len(re.findall(r'\b(?:19|20)\d\d\b', body)) >= 5):
+                annotations.append(annotation(match.start(), end, 'bibliography', 'structured_source_section'))
+        elif heading and (len(re.findall(r'(?m)^.{2,100},\s*\d{1,4}\b', body)) >= 5
+                          or len(set(re.findall(r'(?m)^[ \t]*([A-Z])[ \t]*$', body))) >= 5
+                          and len(re.findall(r'(?m)^.{3,90}$', body)) >= 50):
+            annotations.append(annotation(match.start(), end, 'book_index', 'structured_index_section'))
+    if labels:
+        reference_ends = {a['end'] for a in annotations if a['kind'] == 'note_reference'}
+        for match in re.finditer(r'〔(\d{1,4})〕|\[(\d{1,4}(?:[-–,，]\d{1,4})*)\]', text[:first_sources]):
+            numbers = [int(n) for n in re.findall(r'\d+',match[0])]
+            if not all(n in labels for n in numbers):
+                continue
+            if re.search(r'[-–]', match[0]) and not all(n in labels for n in range(min(numbers),max(numbers)+1)):
+                continue
+            before = text[max(0,match.start()-100):match.start()]
+            after = text[match.end():match.end()+10]
+            if re.search(r'(?:例(?:如)?|示例|标记|数组|区间|下标|such as|for example)\s*$', before, re.I):
+                continue
+            if match.start() in reference_ends:
+                annotations.append(annotation(match.start(), match.end(), 'note_reference', 'adjacent_resolved_reference'))
+                reference_ends.add(match.end())
+                continue
+            # Require prose context for ambiguous ASCII brackets.
+            if match[2] and re.search(r'[a-z_][A-Za-z_0-9]*$', before) and not re.search(r'\b[A-Z][a-zA-Z]+$', before):
+                continue
+            if match[2] and not (re.search(r'[\u3400-\u9fff]',before.split('\n')[-1]) and re.match(r'(?:[，。；、]|\s+的|\s*\[\d)',after) or re.search(r'\[\d+\]\s*$',before) and re.match('[，。]',after)):
+                continue
+            if match[2] and re.search(r'(?:数组|区间|标记|arr|nodes|\w\.\w+|[=+*/])[^，。\n]{0,22}$',before):
+                continue
+            annotations.append(annotation(match.start(),match.end(),'note_reference','resolved_source_number'))
+            reference_ends.add(match.end())
+    for match in re.finditer(r'(?im)^[ \t]*(?:目录|contents|table of contents)[ \t]*$',text):
+        # A run of explicit leader-and-page lines within the contents block.
+        rows = list(re.finditer(r'(?m)^([^\n]{2,150}?)([.·…]{3,}[ \t]*\d{1,4})[ \t]*$',text[match.end():match.end()+4000]))
+        previous = match.end()
+        for row in rows:
+            start = match.end()+row.start()
+            if start-previous > 180 or len(rows)<2:
+                break
+            annotations.append(annotation(match.end()+row.start(2),match.end()+row.end(2),'toc_locator','contents_leader_and_page'))
+            previous = match.end()+row.end()
+
+
 def finish_analysis(document: dict[str, Any]) -> None:
     """Add conservative text-level evidence to format-specific extraction evidence."""
     text = document['text']
@@ -76,6 +141,7 @@ def finish_analysis(document: dict[str, Any]) -> None:
         prefix = text[max(0, match.start()-8):match.start()].rstrip()
         if match.start() not in entry_starts and match[1] in bibliography and prefix and prefix[-1] in '。！？.!?；;”’」』':
             annotations.append(annotation(match.start(), match.end(), 'note_reference', 'citation_with_bibliography'))
+    _book_annotations(document, annotations)
     unique = {(a['start'], a['end'], a['kind']): a for a in annotations if 0 <= a['start'] < a['end'] <= len(text)}
     document['annotations'] = sorted(unique.values(), key=lambda a: (a['start'], a['end'], a['kind']))
     if 'boundaries' not in document:
@@ -96,7 +162,7 @@ def options_for(document: dict[str, Any], options: NarrationOptions | None) -> N
         if options is not None:
             raise ValueError('Reanalyze this document before using narration options / 请先重新分析文档')
         return None
-    value = options or NarrationOptions()
+    value = options or (NarrationOptions(skip_kinds=list(LEGACY_KINDS)) if document['narration_version'] == 1 else NarrationOptions())
     if value.analysis_revision and value.analysis_revision != document['analysis_revision']:
         raise LookupError('Document analysis changed; preview again / 文档分析已更新，请重新预览')
     if any(item.end > len(document['text']) for item in value.overrides):

@@ -1,9 +1,9 @@
 import type {TranscriptExportFormat} from './types'
 export type TranscriptTextVersion='original'|'optimized'|'comparison'
-export type TranscriptExportPreferences={redact:boolean;rules:string;textVersion?:TranscriptTextVersion;formatByVersion?:Partial<Record<TranscriptTextVersion,TranscriptExportFormat>>}
+export type TranscriptExportPreferences={redact:boolean;textVersion?:TranscriptTextVersion;formatByVersion?:Partial<Record<TranscriptTextVersion,TranscriptExportFormat>>}
 export type TranscriptReplacement={source:string;target:string}
 export const transcriptExportPreferencesKey='audio-intel:transcript-export:v1'
-export const defaultTranscriptExportPreferences:TranscriptExportPreferences={redact:true,rules:''}
+export const defaultTranscriptExportPreferences:TranscriptExportPreferences={redact:true}
 const versions:TranscriptTextVersion[]=['original','optimized','comparison']
 const formats:TranscriptExportFormat[]=['html','docx','txt','srt','vtt','json']
 export function exportFormats(version:TranscriptTextVersion,available:TranscriptExportFormat[]){return available.filter(value=>version==='original'||value==='html'||value==='docx'||version==='optimized'&&value==='txt')}
@@ -20,7 +20,8 @@ export function loadTranscriptExportPreferences():TranscriptExportPreferences{
    if(saved==='pdf')formatByVersion[version]='html'
    else if(formats.includes(saved))formatByVersion[version]=saved
   }
-  return{redact:typeof value?.redact==='boolean'?value.redact:true,rules:typeof value?.rules==='string'?value.rules:'',textVersion:versions.includes(value?.textVersion)?value.textVersion:undefined,formatByVersion}
+  if(value && 'rules' in value){delete value.rules;localStorage.setItem(transcriptExportPreferencesKey,JSON.stringify(value))}
+  return{redact:typeof value?.redact==='boolean'?value.redact:true,textVersion:versions.includes(value?.textVersion)?value.textVersion:undefined,formatByVersion}
  }catch{return{...defaultTranscriptExportPreferences}}
 }
 export function saveTranscriptExportPreferences(value:TranscriptExportPreferences){try{localStorage.setItem(transcriptExportPreferencesKey,JSON.stringify(value))}catch{/* Keep controls usable without browser storage. */}}

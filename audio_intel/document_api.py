@@ -32,6 +32,19 @@ class PreviewRequest(BaseModel):
     target_section_chars: int = Field(10000, ge=1000, le=50000)
 
 
+class DocumentLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size_bytes: int = Field(ge=0, strict=True)
+
+
+def matching_import(db, size: int, sha: str):
+    for row in db.execute("SELECT id,name,fingerprint FROM document_imports WHERE size_bytes=? ORDER BY (state='ready') DESC,created_at,id", (size,)):
+        if row["fingerprint"] == digest([row["name"], sha]):
+            return row["id"]
+    return None
+
+
 class DocumentImportResponse(BaseModel):
     id: str
     name: str
@@ -39,6 +52,7 @@ class DocumentImportResponse(BaseModel):
     size_bytes: int
     metadata: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
+    replacement_required: bool = False
     created_at: str
     updated_at: str
     storage_bytes: int = 0
@@ -111,7 +125,11 @@ def public_import(config: Any, item: dict[str, Any]) -> dict[str, Any]:
         except FileNotFoundError:
             pass
     metadata = {k:v for k,v in (item.get("metadata") or {}).items() if k != "reanalysis_keys"}
-    return {**item, "metadata": metadata, "storage_bytes": size}
+    replacement_required = item.get("state") == "failed" and any(message in (item.get("error") or "") for message in (
+        "Downloaded file is a web page, not an EPUB", "Invalid EPUB archive", "PDF requires an opening password",
+        "PDF permissions restrict text reading",
+    ))
+    return {**item, "metadata": metadata, "storage_bytes": size, "replacement_required": replacement_required}
 
 
 def validate_snapshot(config: Any, job_id: str) -> None:
@@ -130,7 +148,7 @@ def capabilities(config: Any) -> dict[str, Any]:
             "max_upload_bytes": min(config.max_document_bytes, config.max_upload_bytes),
             "max_total_chars": config.max_document_chars, "max_sections": config.max_document_sections,
             "default_target_section_chars": 10000, "min_target_section_chars": 1000, "max_target_section_chars": 50000,
-            "narration": {"version": 1, "skip_kinds": list(narration.KINDS), "defaults": narration.NarrationOptions().model_dump(), "reanalysis": True, "max_overrides": 1000, "offset_unit": "unicode_codepoint"},
+            "narration": {"version": narration.VERSION, "skip_kinds": list(narration.KINDS), "defaults": narration.NarrationOptions().model_dump(), "reanalysis": True, "max_overrides": 1000, "offset_unit": "unicode_codepoint"},
             "segmentation_modes": ["auto", "length"], "audio_format": "mp3", "resume": True,
             "download_modes": ["sections", "complete", "html_complete", "html_sections", "html_section"], "streaming_downloads": True, "batch_download_range": False}
 
@@ -202,7 +220,7 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
                 if options.natural_pauses:
                     pause = 700 if following["start"] != section["end"] or boundaries.get(following["start"]) == "chapter" else 350 if boundaries.get(following["start"]) == "paragraph" else 180
                 section["trailing_pause_ms"] = pause
-            manifest.update(narration_version=1, headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
+            manifest.update(narration_version=prepared["parsed"]["narration_version"], headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
                             boundaries=prepared["parsed"]["boundaries"], narration_options=options.model_dump(), plans=plans)
             manifest["plan_hash"] = narration.digest([plans, manifest["sections"], manifest["narration_options"]])
         else:
@@ -274,7 +292,8 @@ class ImportManager:
             if process.returncode:
                 with (root / "parse.log").open("rb") as log:
                     log.seek(max(0, log.seek(0, 2) - 2000))
-                    raise RuntimeError(log.read().decode("utf-8", errors="replace"))
+                    lines = log.read().decode("utf-8", errors="replace").strip().splitlines()
+                    raise RuntimeError(lines[-1] if lines else "Document parsing failed / 文档解析失败")
             parsed = json.loads((root / "parsed.next.json").read_text(encoding="utf-8"))
             if parsed["title"] == "source":
                 parsed["title"] = Path(item["name"]).stem
@@ -323,6 +342,16 @@ def register(app: FastAPI, api: Any) -> None:
     auth = Depends(api.require_api_key)
     responses = {**api.AUTH_RESPONSES, **api.VALIDATION_RESPONSE, **api.CONFLICT_RESPONSE, **api.NOT_FOUND_RESPONSE}
 
+    @app.post("/api/v1/tts/document-imports/lookup", tags=[api.TTS_TAG], response_model=DocumentImportResponse | None,
+              description=api.bilingual("按 SHA-256 和文件大小查找已上传的原件。", "Find a stored original by SHA-256 and byte size."),
+              summary="按内容查找已有文档 / Find an existing document by content", responses=responses)
+    def lookup_document(payload: DocumentLookup, _: None = auth):
+        from .db import connect
+        with connect() as db:
+            identifier = matching_import(db, payload.size_bytes, payload.sha256)
+        item = store.get_import(identifier) if identifier else None
+        return public_import(config, item) if item else None
+
     # Same-key uploads serialize without retaining unbounded locks after completion.
     upload_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 
@@ -365,6 +394,9 @@ def register(app: FastAPI, api: Any) -> None:
                     (root / "source.partial").replace(root / ("source" + suffix))
                     with connect() as db:
                         db.execute("BEGIN IMMEDIATE")
+                        duplicate = matching_import(db, size, sha)
+                        if duplicate:
+                            raise api.ApiProblem(409, "document_exists", "Document already exists / 文档已存在", extras={"import_id": duplicate})
                         db.execute("""INSERT INTO document_imports(id,name,suffix,state,key_hash,fingerprint,size_bytes,created_at,updated_at)
                             VALUES(?,?,?,'queued',?,?,?,?,?)""", (identifier, name, suffix, key, digest([name, sha]), size, utcnow(), utcnow()))
                         db.execute("COMMIT")

@@ -126,6 +126,7 @@ export const api={
   removeHotwordList:(id:string)=>request<void>(`/api/v1/asr/hotword-lists/${id}`,{method:'DELETE'}),
   submitAsr:(data:FormData,options?:SubmissionOptions)=>submitForm<Job>('/api/v1/asr/jobs',data,options),
   analyzeCloneReference:(data:FormData,options?:SubmissionOptions)=>submitForm<Job>('/api/v1/tts/clone-references',data,options),
+  lookupDocument:(sha256:string,size_bytes:number,signal:AbortSignal)=>request<DocumentImport|null>('/api/v1/tts/document-imports/lookup',{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({sha256,size_bytes})}),
   submitDocumentImport:(data:FormData,options?:SubmissionOptions)=>submitForm<DocumentImport>('/api/v1/tts/document-imports',data,options),
   documentImports:(offset=0,limit=21)=>request<DocumentImport[]>(`/api/v1/tts/document-imports?offset=${offset}&limit=${limit}`),
   reanalyzeDocumentImport:(id:string,key:string)=>request<DocumentImport>(`/api/v1/tts/document-imports/${id}/reanalyze`,{method:'POST',headers:{'Idempotency-Key':key}}),

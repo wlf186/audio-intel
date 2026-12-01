@@ -7,7 +7,7 @@ import {LanguageSwitcher} from './LanguageSwitcher'
 import {TlsCertificateModal} from './TlsCertificateHelp'
 import {useTranslation} from 'react-i18next'
 
-export type Page='asr'|'tts'|'hotwords'|'voiceprints'|'library'|'jobs'|'system'
+export type Page='asr'|'tts'|'redaction'|'hotwords'|'voiceprints'|'library'|'jobs'|'system'
 const items:[Page,string,typeof AudioLines][]=[['asr','01',AudioLines],['tts','02',Mic2],['library','03',Fingerprint],['jobs','04',ListMusic],['system','05',MonitorCog]]
 type Tone='checking'|'ready'|'warning'|'error'|'offline'
 function FooterStatus({label,value,tone,className='',detail,title}:{label:string;value:string;tone:Tone;className?:string;detail?:string;title?:string}){
@@ -19,7 +19,7 @@ function UnofficialFooterNotice(){
  return <span className="footer-identity"><button type="button" className="footer-id" aria-describedby={tooltipId}>{t('shell.unofficial')}</button><span id={tooltipId} role="tooltip">{t('shell.unofficialDetail')}</span></span>
 }
 export function AppShell({page,setPage,children,health,systemError,connectionError,authRequired,onLogout,onRetry}:{page:Page;setPage:(p:Page)=>void;children:ReactNode;health?:Health;systemError:string;connectionError?:string;authRequired?:boolean;onLogout?:()=>void;onRetry?:()=>void}){
- const activePage=page==='voiceprints'||page==='hotwords'?'library':page
+ const activePage=page==='voiceprints'||page==='hotwords'||page==='redaction'?'library':page
  const {t}=useTranslation()
  const mainRef=useRef<HTMLElement>(null)
  const [showTlsHelp,setShowTlsHelp]=useState(false)

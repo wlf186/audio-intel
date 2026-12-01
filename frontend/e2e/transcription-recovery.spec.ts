@@ -123,7 +123,7 @@ for(const width of [1440,390])for(const locale of ['zh-CN','en-US']){
   const f=await fixture(page,locale);let status=429;const methods:string[]=[]
   await page.route('**/transcript-export',route=>{
    methods.push(route.request().method())
-   expect(route.request().postDataJSON()).toEqual({format:'html',redact:true,replacements:[]})
+   expect(route.request().postDataJSON()).toEqual({format:'html',redact:true})
    if(status===0)return route.abort('failed')
    if(status!==200)return route.fulfill({status,headers:{'Retry-After':'1'},json:{detail:'fixture'}})
    return route.fulfill({contentType:'text/html',headers:{'Content-Disposition':"attachment; filename*=UTF-8''%E8%AE%B2%E5%BA%A7.html"},body:'HTML-test'})

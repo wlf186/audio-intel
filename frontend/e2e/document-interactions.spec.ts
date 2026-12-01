@@ -15,6 +15,7 @@ async function workspace(page:Page,bases=['heading']){
  await page.route('**/api/v1/tts/document-imports**',async route=>{
   const request=route.request(),url=new URL(request.url()),parts=url.pathname.split('/').filter(Boolean)
   const id=parts[4],action=parts[5]
+  if(id==='lookup')return route.fulfill({contentType:'application/json',body:'null'})
   if(!id){
    if(request.method()==='POST'){
     state.uploads++
@@ -84,6 +85,7 @@ test('document sources preserve drafts while browsing and when an upload fails o
  state.uploadGate=new Promise<void>(resolve=>{release=resolve})
  await page.locator('.document-upload input').setInputFiles({name:'new.pdf',mimeType:'application/pdf',buffer:Buffer.from('test')})
  await expect(page.getByRole('button',{name:'取消上传',exact:true})).toBeVisible()
+ await expect.poll(()=>state.uploads).toBe(2)
  await page.getByRole('button',{name:'取消上传',exact:true}).click()
  release();state.uploadGate=undefined
  await expect(page.getByRole('button',{name:'关闭提示'})).toBeVisible()
@@ -311,3 +313,22 @@ for(const [width,height] of [[1440,900],[1920,1080],[1280,720],[390,844]]){
   expect(state.errors).toEqual([])
  })
 }
+
+for(const width of [1440,390])test('duplicate document reanalysis sends no file at '+width,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ const state=await workspace(page)
+ let reparses=0
+ await page.route('**/document-imports/lookup',route=>route.fulfill({json:state.imports[1]}))
+ await page.route('**/doc1/reanalyze',route=>{expect(route.request().postData()).toBeNull();reparses++;return route.fulfill({status:202,json:state.imports[1]})})
+ const file={name:'renamed.md',mimeType:'text/markdown',buffer:Buffer.from('正文')}
+ const input=page.locator('.document-input input[type=file]')
+ await input.setInputFiles(file)
+ const dialog=page.getByRole('dialog',{name:'文档已存在'})
+ await expect(dialog).toBeVisible()
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ await dialog.getByRole('button',{name:/重新分析|重新解析/}).click()
+ await expect(dialog).not.toBeVisible()
+ expect(reparses).toBe(1)
+ expect(state.uploads).toBe(0)
+ expect(state.errors).toEqual([])
+})

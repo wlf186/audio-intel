@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .redaction_library import Settings as RedactionSettings
 from .db import normalize_person_name, normalize_person_note, normalize_sample_name
 from .hotwords import normalize_hotword_name, normalize_hotword_terms, RESERVED_SYSTEM_HOTWORD_LIST_NAMES
 
@@ -128,7 +129,8 @@ class ArchiveGroup(StrictModel):
 
 class LibraryArchive(StrictModel):
     format: Literal["audio-intel-library"] = "audio-intel-library"
-    contract_version: Literal[1, 2] = 1
+    contract_version: Literal[1, 2, 3] = 1
+    redaction: RedactionSettings | None = None
     exported_at: str
     source_version: str
     people: list[ArchivePerson]
@@ -139,6 +141,8 @@ class LibraryArchive(StrictModel):
     def membership(self):
         from .db import person_name_key
         from .voiceprint_groups import UNGROUPED_ID, UNGROUPED_NAME
+        if (self.contract_version == 3) != (self.redaction is not None):
+            raise ValueError("Redaction settings require library v3")
         if self.contract_version == 1:
             if self.groups or any(person.group_id is not None for person in self.people):
                 raise ValueError("Groups require library contract v2")
@@ -154,6 +158,7 @@ class LibraryArchive(StrictModel):
 
 
 class LibraryCounts(StrictModel):
+    redaction_rules: int | None = None
     groups: int = 0
     people: int = 0
     samples: int = 0

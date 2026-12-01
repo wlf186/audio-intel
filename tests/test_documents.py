@@ -645,7 +645,7 @@ def test_v10_migration_preserves_historical_jobs_and_queue(tmp_path, monkeypatch
         connection.execute('UPDATE schema_meta SET version=10')
     db.init_db()
     with db.connect() as connection:
-        assert connection.execute('SELECT version FROM schema_meta').fetchone()[0] == 28
+        assert connection.execute('SELECT version FROM schema_meta').fetchone()[0] == 29
         assert tuple(connection.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()) == before
         assert tuple(connection.execute('SELECT * FROM queue_sequence').fetchone()) == sequence
         assert not connection.execute('PRAGMA foreign_key_check').fetchall()
@@ -781,3 +781,17 @@ def test_legacy_snapshot_retains_legacy_chunking_after_library_changes(document_
     result=pipeline.process_job(JobContext(db.get_job(job['id']),'test'))
     assert len(seen)==2 and '第一段。第二段。' in seen[0]
     assert result['document']['sections']
+
+
+def test_import_lookup_uses_content_even_after_rename(document_client):
+    client, _ = document_client
+    data = b'content fingerprint'
+    query = {'size_bytes':len(data), 'sha256':hashlib.sha256(data).hexdigest()}
+    url = '/api/v1/tts/document-imports'
+    assert client.post(url+'/lookup', json=query).json() is None
+    identifier, _ = import_document(client, data.decode())
+    assert client.post(url+'/lookup', json=query).json()['id'] == identifier
+    duplicate = client.post(url, headers={'Idempotency-Key':uuid.uuid4().hex}, files={'file':('renamed.md',data)})
+    assert duplicate.status_code == 409
+    assert duplicate.json()['import_id'] == identifier
+    assert client.post(url+'/lookup',json={**query,'sha256':'0'*64}).json() is None

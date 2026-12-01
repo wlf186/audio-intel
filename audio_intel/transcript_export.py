@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .asr_speakers import speaker_identity, speaker_label
 from .utils import timecode
@@ -39,6 +39,7 @@ class TranscriptExportRequest(BaseModel):
     text_version: Literal["original", "optimized", "comparison"] = "original"
     optimization_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     redact: bool = Field(True, description="缩写姓名、遮盖备注并替换正文 / Abbreviate names, mask notes and replace transcript keywords")
+    _names: dict[str, str] = PrivateAttr(default_factory=dict)
     replacements: list[Replacement] = Field(default_factory=list, max_length=100)
 
     @field_validator("format", mode="before")
@@ -99,12 +100,26 @@ def mask_note(note: str | None) -> str | None:
 
 
 class LiteralReplacer:
-    def __init__(self, rules: list[Replacement]):
+    def __init__(self, rules: list[Replacement], names: dict[str, str] | None = None):
         self.targets = {rule.source: rule.target for rule in rules}
-        self.pattern = re.compile("|".join(re.escape(source) for source in sorted(self.targets, key=len, reverse=True))) if rules else None
+        alternatives = [(source, re.escape(source), None) for source in self.targets]
+        latin_word = r"[A-Za-z0-9_\u00c0-\u02af\u0300-\u036f\u1e00-\u1eff]"
+        for name, target in (names or {}).items():
+            pattern = re.escape(name)
+            if any("LATIN" in unicodedata.name(char, "") for char in name):
+                pattern = rf"(?<!{latin_word})(?i:{pattern})(?!{latin_word})"
+            alternatives.append((name, f"({pattern})", target))
+        alternatives.sort(key=lambda entry: -len(entry[0]))
+        self.name_targets = [target for _, _, target in alternatives if target is not None]
+        self.pattern = re.compile("|".join(pattern for _, pattern, _ in alternatives)) if alternatives else None
+
+    def replacement(self, match: re.Match) -> str:
+        if match.lastindex:
+            return self.name_targets[match.lastindex - 1]
+        return self.targets[match.group()]
 
     def text(self, text: str) -> str:
-        return self.pattern.sub(lambda match: self.targets[match.group()], text) if self.pattern else text
+        return self.pattern.sub(self.replacement, text) if self.pattern else text
 
     def words(self, words: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
         clean = [{key: word[key] for key in ("text", "start", "end", "speaker") if key in word} for word in words]
@@ -129,19 +144,31 @@ class LiteralReplacer:
             positions.append((start, end))
             cursor = end
         spans = []
+        word_index = 0
         for match in self.pattern.finditer(text):
-            touched = [i for i, (start, end) in enumerate(positions) if end > match.start() and start < match.end()]
-            if touched:
-                first, last = touched[0], touched[-1]
-                if spans and first <= spans[-1][1]:
-                    spans[-1] = (spans[-1][0], max(last, spans[-1][1]))
-                else:
-                    spans.append((first, last))
+            while word_index < len(positions) and positions[word_index][1] <= match.start():
+                word_index += 1
+            if word_index == len(positions) or positions[word_index][0] >= match.end():
+                continue
+            first = word_index
+            while word_index + 1 < len(positions) and positions[word_index + 1][0] < match.end():
+                word_index += 1
+            if spans and first == spans[-1][1]:
+                spans[-1][2].append(match)
+                spans[-1] = (spans[-1][0], word_index, spans[-1][2])
+            else:
+                spans.append((first, word_index, [match]))
         output, cursor = [], 0
-        for first, last in spans:
+        for first, last, matches in spans:
             output.extend(clean[cursor:first])
             item = dict(clean[first])
-            item["text"] = self.text(text[positions[first][0]:positions[last][1]])
+            offset = positions[first][0]
+            parts = []
+            for match in matches:
+                parts.extend((text[offset:match.start()], self.replacement(match)))
+                offset = match.end()
+            parts.append(text[offset:positions[last][1]])
+            item["text"] = "".join(parts)
             item["end"] = clean[last].get("end", item.get("end"))
             output.append(item)
             cursor = last + 1
@@ -152,7 +179,7 @@ class LiteralReplacer:
 def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> dict[str, Any]:
     if not policy.redact:
         return deepcopy(result)
-    replacer = LiteralReplacer(policy.replacements)
+    replacer = LiteralReplacer(policy.replacements, policy._names)
     # Unknown historical metadata can contain source text, identities or file paths.
     safe_fields = ("_optimized", "text_version", "optimization_policy", "review_notice", "language", "duration", "timestamp_precision", "diarization_mode", "model", "model_name", "model_revision", "compute_device", "compute_device_name", "precision", "quantized")
     exported = {key: deepcopy(result[key]) for key in safe_fields if key in result}

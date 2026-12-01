@@ -13,12 +13,14 @@ from fastapi import HTTPException
 
 from . import db as database
 from .hotwords import MAX_HOTWORD_LISTS, normalize_hotword_terms, hotword_name_key
+from . import redaction_library as redaction
 from .library_models import LibraryArchive
 from .voiceprint_groups import UNGROUPED_ID
 
 
 def migrate(db: sqlite3.Connection) -> None:
     db.executescript("""
+        CREATE TABLE IF NOT EXISTS transcript_redaction (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS library_imports (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL,
             key_hash TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL, size_bytes INTEGER NOT NULL,
@@ -82,11 +84,11 @@ def snapshot(db: sqlite3.Connection) -> dict[str, Any]:
         item = dict(row)
         item["terms"] = json.loads(item.pop("terms_json"))
         lists.append(item)
-    return {"people": people, "hotword_lists": lists, "groups": [dict(row) for row in db.execute("SELECT * FROM voiceprint_groups ORDER BY id")]}
+    return {"redaction": redaction.stored(db), "people": people, "hotword_lists": lists, "groups": [dict(row) for row in db.execute("SELECT * FROM voiceprint_groups ORDER BY id")]}
 
 
 def counts(data: dict[str, Any]) -> dict[str, int]:
-    return {"groups": sum(group["id"] != UNGROUPED_ID for group in data.get("groups", [])), "people": len(data["people"]), "samples": sum(len(p["samples"]) for p in data["people"]), "hotword_lists": len(data["hotword_lists"])}
+    return {"redaction_rules": len((data.get("redaction") or {}).get("replacements", [])), "groups": sum(group["id"] != UNGROUPED_ID for group in data.get("groups", [])), "people": len(data["people"]), "samples": sum(len(p["samples"]) for p in data["people"]), "hotword_lists": len(data["hotword_lists"])}
 
 
 def revision(data: dict[str, Any]) -> str:
@@ -95,7 +97,7 @@ def revision(data: dict[str, Any]) -> str:
     for person in data["people"]:
         people.append({**{k: person.get(k) for k in ("id", "name", "note", "group_id", "include_in_hotword_library", "aliases")},
                        "samples": [{k: s.get(k) for k in ("id", "name", "state", "language", "audio_path", "transcript", "words", "duration", "error_message")} for s in person["samples"]]})
-    return digest({"groups": [{k: g[k] for k in ("id", "name")} for g in data.get("groups", [])], "people": people, "hotword_lists": [{k: item[k] for k in ("id", "name", "terms")} for item in data["hotword_lists"]]})
+    return digest({"redaction": data.get("redaction"), "groups": [{k: g[k] for k in ("id", "name")} for g in data.get("groups", [])], "people": people, "hotword_lists": [{k: item[k] for k in ("id", "name", "terms")} for item in data["hotword_lists"]]})
 
 
 def require_idle(db: sqlite3.Connection) -> None:
@@ -216,10 +218,32 @@ def build_plan(archive: LibraryArchive, current: dict[str, Any], mode: str) -> d
     if len(current_lists) + new_list_count > MAX_HOTWORD_LISTS:
         raise ValueError(f"Import exceeds the {MAX_HOTWORD_LISTS} custom hotword list limit")
     stats["added"] = {"groups": len(new_groups), "people": len(new_people), "samples": len(new_samples), "hotword_lists": new_list_count}
-    return {"preview": stats, "groups": new_groups, "people": new_people, "samples": new_samples, "aliases": new_aliases, "hotwords": hotwords, "id_map": mappings}
+    incoming = source.get("redaction")
+    local = current.get("redaction")
+    if archive.contract_version < 3:
+        stats["warnings"].append("旧包缺少脱敏配置，保留当前配置 / Existing redaction settings retained")
+    elif mode == "merge" and local is not None:
+        rules = {rule["source"]: rule for rule in local["replacements"]}
+        for rule in incoming["replacements"]:
+            if rules.setdefault(rule["source"], rule) != rule:
+                stats["warnings"].append("保留目标库的同词规则 / Existing replacement retained: " + rule["source"])
+        if any(incoming[key] != local[key] for key in ("full_names", "short_names")):
+            stats["warnings"].append("保留目标库的人名匹配选项 / Existing name-matching settings retained")
+        incoming = {**local, "replacements": list(rules.values())}
+        redaction.Settings.model_validate(incoming)
+    existing_count = len((local or {}).get("replacements", []))
+    resulting_count = len((incoming or local or {}).get("replacements", []))
+    replacing = mode == "replace" and archive.contract_version == 3
+    stats["added"]["redaction_rules"] = resulting_count if replacing else resulting_count - existing_count
+    stats["removed"]["redaction_rules"] = existing_count if replacing else 0
+    if archive.contract_version < 3:
+        stats["source"]["redaction_rules"] = None
+    return {"redaction": incoming, "preview": stats, "groups": new_groups, "people": new_people, "samples": new_samples, "aliases": new_aliases, "hotwords": hotwords, "id_map": mappings}
 
 
 def commit_plan(db: sqlite3.Connection, plan: dict[str, Any], mode: str) -> None:
+    if plan.get("redaction") is not None:
+        redaction.save(db, plan["redaction"])
     if mode == "replace":
         db.execute("DELETE FROM voiceprint_people")
         db.execute("DELETE FROM voiceprint_groups WHERE id!=?", (UNGROUPED_ID,))

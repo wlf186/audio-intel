@@ -1,6 +1,7 @@
 import {useEffect,useId,useMemo,useRef,useState} from 'react'
 import {useTranslation} from 'react-i18next'
-import {api,createIdempotencyKey} from '../lib/api'
+import {documentHash} from '../lib/documentHash'
+import {api,HttpError,createIdempotencyKey} from '../lib/api'
 import {handleTabKeys} from '../lib/tabs'
 import {sectionKind,segmentationSummary} from '../lib/documentPresentation'
 import type {SubmissionProgress} from '../lib/api'
@@ -92,13 +93,48 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  },[reading,id,readStart,textRetry])
  useEffect(()=>{if(readerText.current)readerText.current.scrollTop=0},[text,readerMode])
  useEffect(()=>()=>uploadController.current?.abort(),[])
+ const [duplicate,setDuplicate]=useState<DocumentImport>()
+ const selectImport=(value:DocumentImport)=>{
+  epoch.current++
+  pendingFile.current=undefined
+  saved.current={importId:value.id}
+  setPreview(undefined);setRecord(undefined);setSelected([]);setId(value.id)
+  setRetry(v=>v+1);setPage(0);setLibraryRevision(v=>v+1)
+ }
+ const resolveDuplicate=async(parse:boolean)=>{
+  if(!duplicate)return
+  setBusy(true)
+  try{
+   if(parse){
+    if(duplicate.state==='failed')await api.retryDocumentImport(duplicate.id)
+    else await api.reanalyzeDocumentImport(duplicate.id,createIdempotencyKey())
+   }
+   selectImport(duplicate);setDuplicate(undefined)
+  }catch(cause){setUploadError((cause as Error).message);setDuplicate(undefined)}
+  finally{setBusy(false)}
+ }
  const upload=async(file:File)=>{
   if(uploadController.current)return
   pendingFile.current=file;setUploadError('')
   if(file.size>capability.max_upload_bytes){setUploadError(t('document.limits',{formats:capability.formats.join(', '),mb:Math.floor(capability.max_upload_bytes/1048576)}));return}
   setBusy(true);setReading(undefined);setProgress(undefined)
   const controller=new AbortController();uploadController.current=controller
-  try{const data=new FormData();data.set('file',file);const value=await api.submitDocumentImport(data,{signal:controller.signal,onProgress:setProgress});epoch.current++;pendingFile.current=undefined;saved.current={importId:value.id};setPreview(undefined);setRecord(undefined);setSelected([]);setId(value.id);setRetry(v=>v+1);setPage(0);setLibraryRevision(v=>v+1)}catch(cause){setUploadError((cause as Error).message)}finally{uploadController.current=undefined;setProgress(undefined);setBusy(false)}
+  try{
+   setProgress({phase:'verifying',loadedBytes:0,totalBytes:file.size})
+   const sha=await documentHash(file,controller.signal)
+   const lookup=()=>api.lookupDocument(sha,file.size,controller.signal)
+   const existing=await lookup()
+   if(existing){setDuplicate(existing);return}
+   const data=new FormData();data.set('file',file)
+   try{selectImport(await api.submitDocumentImport(data,{signal:controller.signal,onProgress:setProgress}))}
+   catch(cause){
+    if(cause instanceof HttpError&&cause.status===409){
+     const raced=await lookup()
+     if(raced){setDuplicate(raced);return}
+    }
+    throw cause
+   }
+  }catch(cause){setUploadError(controller.signal.aborted?t('errors.uploadCancelled'):(cause as Error).message)}finally{uploadController.current=undefined;setProgress(undefined);setBusy(false)}
  }
  const split=async()=>{setErrorPhase('preview');setBusy(true);setError('');setReading(undefined);const current=++epoch.current;try{const value=await api.documentPreview(id,mode,target,narration);if(current!==epoch.current)return;setPreview(value);setSelected(value.sections.filter(s=>s.speakable!==false).map(s=>s.id));setPage(0);setSplitOpen(false)}catch(cause){if(epoch.current===current)setError((cause as Error).message)}finally{if(epoch.current===current)setBusy(false)}}
 
@@ -137,10 +173,16 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
     {id?<button type="button" disabled={busy} onClick={forget}>{t('document.clearSelection')}</button>:null}
    </div>
   </header>
+  {duplicate?<Modal title={t('document.duplicateTitle')} closeLabel={t('document.cancelUpload')} onClose={()=>{if(!busy)setDuplicate(undefined)}}>
+   <p>{duplicate.name}</p>
+   {duplicate.error?<p>{duplicate.error}</p>:null}
+   <button type="button" disabled={busy} onClick={()=>void resolveDuplicate(false)}>{t(duplicate.state==='ready'?'document.useExisting':'document.viewExisting')}</button>
+   {!duplicate.replacement_required&&['ready','failed'].includes(duplicate.state)?<button type="button" disabled={busy} onClick={()=>void resolveDuplicate(true)}>{t('document.narration.reanalyze')}</button>:null}
+  </Modal>:null}
   {library?<Modal title={t('document.library')} closeLabel={t('common.dialog.closeNamed',{title:t('document.library')})} onClose={()=>{if(!libraryBusy)setLibrary(false)}}><DocumentLibrary revision={libraryRevision} currentImportId={id} onBusyChange={setLibraryBusy} onSelect={item=>{if(busy||libraryBusy||item.id===id)return;epoch.current++;setUploadError('');pendingFile.current=undefined;setPreview(undefined);setRecord(undefined);setSelected([]);saved.current={importId:item.id};setId(item.id);setRetry(v=>v+1);setPage(0);setReading(undefined);setLibrary(false)}} onDeleted={removed=>{if(removed===id)forget()}}/></Modal>:null}
   {busy&&!narrationDialog&&!splitOpen?<p role="status">{t('common.states.processing')}{progress?.percent!==undefined?` · ${progress.percent}%`:''}{progress&&pendingFile.current?<button type="button" onClick={()=>uploadController.current?.abort()}>{t('document.cancelUpload')}</button>:null}</p>:null}
   {uploadError?<div className="document-error" role="alert"><p>{uploadError}</p><button type="button" disabled={busy} onClick={()=>{if(pendingFile.current)void upload(pendingFile.current)}}>{t('document.retry')}</button><button type="button" disabled={busy} onClick={()=>{setUploadError('');pendingFile.current=undefined}}>{t('document.dismissUploadError')}</button></div>:null}
-  {error&&!narrationDialog&&!splitOpen?<div className="document-error" role="alert"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void retryFailed()}>{t('document.retry')}</button><button type="button" disabled={busy} onClick={()=>setLibrary(true)}>{t('document.library')}</button></div>:null}
+  {error&&!narrationDialog&&!splitOpen?<div className="document-error" role="alert"><p>{error}</p>{record?.replacement_required?null:<button type="button" disabled={busy} onClick={()=>void retryFailed()}>{t('document.retry')}</button>}<button type="button" disabled={busy} onClick={()=>setLibrary(true)}>{t('document.library')}</button></div>:null}
   {id&&!record&&!error?<p role="status">{t('document.loading')}</p>:null}
   {record?.state==='queued'||record?.state==='running'?<p role="status">{t('document.parsing')}</p>:null}
   {record?.state==='ready'?<section className="document-segmentation">

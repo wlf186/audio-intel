@@ -15,9 +15,9 @@ API_DESCRIPTION = r"""
 
 ## 文档朗读处理 / Document narration processing
 
-新文档预览接受 `narration_options` JSON 对象，文档任务提交接受同名 JSON 字符串表单字段。默认跳过有证据的 `page_number`、`note_reference`、`note_body`，原文保留并在预览中区分样式；普通数字和参考文献条目保留。`natural_pauses` 默认开启，段落／章节增加 350／700 ms 静音，普通块间隔仍为 180 ms。API 的 `overrides` 使用原文 Unicode code point `[start,end)` 偏移及 `speak`／`skip`，最多 1000 项，必须绑定当前 `analysis_revision`。预览和提交选项必须一致；过期版本 409，非法范围 422。
+新文档预览接受 `narration_options` JSON 对象，文档任务提交接受同名 JSON 字符串表单字段。默认跳过有证据的 `page_number`、`note_reference`、`note_body`、重复页眉页脚与目录定位符，原文保留并在预览中区分样式；普通数字和参考文献条目保留。`natural_pauses` 默认开启，段落／章节增加 350／700 ms 静音，普通块间隔仍为 180 ms。API 的 `overrides` 使用原文 Unicode code point `[start,end)` 偏移及 `speak`／`skip`，最多 1000 项，必须绑定当前 `analysis_revision`。预览和提交选项必须一致；过期版本 409，非法范围 422。
 
-New previews accept a `narration_options` JSON object and document submissions accept the same options as a JSON form string. High-confidence page numbers, note references and note bodies are skipped by default while retained in the annotated source preview. Ordinary numbers and bibliography entries remain. Natural pauses add 350/700 ms at paragraphs/chapters; ordinary chunks retain 180 ms. API-only range overrides use Unicode code-point offsets, not UTF-16 or byte offsets, and require the current analysis revision. Options are part of preview identity and idempotency. Capability discovery publishes categories and defaults; text windows return annotations and boundaries.
+New previews accept a `narration_options` JSON object and document submissions accept the same options as a JSON form string. High-confidence page numbers, note references, note bodies, repeated running headers/footers and contents locators are skipped by default while retained in the annotated source preview. Ordinary numbers and bibliography entries remain. Natural pauses add 350/700 ms at paragraphs/chapters; ordinary chunks retain 180 ms. API-only range overrides use Unicode code-point offsets, not UTF-16 or byte offsets, and require the current analysis revision. Options are part of preview identity and idempotency. Capability discovery publishes categories and defaults; text windows return annotations and boundaries.
 
 旧导入可通过 `POST /api/v1/tts/document-imports/{identifier}/reanalyze`（必需 `Idempotency-Key`）显式重新分析，失败保留旧解析。新任务快照固定处理结果；旧任务、重试检查点和历史音频不自动改写。
 
@@ -144,7 +144,7 @@ print("Database maintenance:", result["database_compaction_status"])
 
 Audio and compatible submissions accept `voiceprint_group_ids` as JSON-array form text; video takes a JSON array. Omission selects all. Eligible person IDs are fixed on first acceptance; replay and retry preserve the scope. Group moves do not rewrite historical results. Library ZIP v2 includes membership and continues to accept v1 imports.
 
-`POST /api/v1/jobs/{job_id}/transcript-export` 支持 HTML/DOCX/JSON/TXT/SRT/VTT，默认 `redact=true`，姓名缩写、备注遮盖居中一半；最多 100 对 `{source,target}` 字面关键词替换，每项最多 8000 字，区分大小写、最长优先、不连锁。关闭开关仅停止文字处理，HTML/DOCX 仍遵循画面隐藏设置；任务原数据、音频和画面保持原样。
+`POST /api/v1/jobs/{job_id}/transcript-export` 支持 HTML/DOCX/JSON/TXT/SRT/VTT，默认 `redact=true`，姓名缩写、备注遮盖居中一半；省略 replacements 时应用资料库共享规则与启用的声纹人名选项；显式数组覆盖本次正文规则。最多 100 对 `{source,target}` 字面关键词替换，每项最多 8000 字，区分大小写、最长优先、不连锁。关闭开关仅停止文字处理，HTML/DOCX 仍遵循画面隐藏设置；任务原数据、音频和画面保持原样。
 
 HTML 和 Word 文内标题使用上传文件名主体，开启脱敏时同样显示。所有转写下载的附件名使用任务名主体加导出扩展名，例如 `Recording_10.m4a` → `Recording_10.html`，脱敏开关不隐藏文件名中的任务名称。ASR transcript.json/txt/srt/vtt 产物下载同样适用，URL 与磁盘产物名不变。浏览器遵循响应头；客户端显式指定输出路径时仍使用该路径。
 
@@ -682,7 +682,7 @@ OPENAPI_TAGS = [
     {"name": "ASR / 语音识别", "description": "原生异步 ASR 任务。 / Native asynchronous transcription jobs."},
     {"name": "TTS / 语音合成", "description": "预置音色、声音克隆与 1.7B 音色设计。 / Preset voices, voice cloning, and 1.7B voice design."},
     {"name": "Voiceprints / 声纹库", "description": "人员、样本、入库和受保护音频。 / People, samples, imports, and protected audio."},
-    {"name": "Library / 资料库", "description": "声纹与热词完整迁移、预览、合并、替换和备份。 / Complete voiceprint/hotword transfer, preview, merge, replacement, and backup."},
+    {"name": "Library / 资料库", "description": "声纹、热词及脱敏规则完整迁移、预览、合并、替换和备份。 / Complete voiceprint, hotword and redaction settings transfer, preview, merge, replacement, and backup."},
     {"name": "Jobs / 任务", "description": "状态、进度、结果、取消、重试、文件和 SSE。 / Status, progress, results, cancellation, retry, media, and SSE."},
     {"name": "OpenAI compatibility / OpenAI 兼容", "description": "同步兼容接口；长任务优先使用原生异步 API。 / Synchronous compatibility endpoints; prefer native jobs for long work."},
 ]

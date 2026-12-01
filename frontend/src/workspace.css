@@ -413,3 +413,4 @@ h1{text-shadow:none}
 }
 .system-disclosure{margin-block:12px;border-block-start:1px solid var(--border-subtle)}
 .system-disclosure>summary{cursor:pointer;min-height:var(--control-target);padding:12px 0;font-size:var(--type-body);font-weight:600}
+.redaction-library{padding:16px;max-width:56rem}.redaction-library fieldset{min-width:0}.redaction-library label{display:flex;align-items:center;gap:8px;min-height:44px}.redaction-library label:first-child{display:grid}.redaction-library textarea{width:100%;box-sizing:border-box}.transcript-export-modal .redaction-summary a{display:inline-flex;align-items:center;min-height:44px}

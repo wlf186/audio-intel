@@ -413,15 +413,19 @@ def register(app: Any, api: Any) -> None:
 
     @app.post('/api/v1/jobs/{job_id}/transcript-export', tags=tags, response_class=Response,
               operation_id='exportTranscript', summary='按需脱敏导出转写 / Export a transcript with optional redaction',
-              description='默认缩写姓名、遮盖备注；最多 100 对字面关键词替换（每项最多 8000 字）。关闭 redact 停止文字脱敏；任务中的导出隐藏画面标记仍生效，HTML/DOCX 显示占位框。HTML 和 Word 标题使用上传文件名主体，包括脱敏导出。附件始终使用任务名主体加导出扩展名，脱敏不隐藏文件名中的任务名称。只处理导出副本；原音视频和图片文件保持原样。\n\n**English:** Names are abbreviated and notes masked by default. Up to 100 literal replacements, 8000 characters per value. Disabling redact disables text transformations; saved export-hidden pictures still use HTML/DOCX placeholders. HTML and Word titles use the upload basename even with redaction. Attachments always use the task basename plus export extension; redaction does not hide the task name in the filename. Original media remains unchanged.',
+              description='省略 replacements 使用资料库配置，显式数组仅作用于本次导出。默认缩写姓名、遮盖备注；最多 100 对字面关键词替换（每项最多 8000 字）。关闭 redact 停止文字脱敏；任务中的导出隐藏画面标记仍生效，HTML/DOCX 显示占位框。HTML 和 Word 标题使用上传文件名主体，包括脱敏导出。附件始终使用任务名主体加导出扩展名，脱敏不隐藏文件名中的任务名称。只处理导出副本；原音视频和图片文件保持原样。\n\n**English:** Omit replacements to use library settings, or send an array to override them. Names are abbreviated and notes masked by default. Up to 100 literal replacements, 8000 characters per value. Disabling redact disables text transformations; saved export-hidden pictures still use HTML/DOCX placeholders. HTML and Word titles use the upload basename even with redaction. Attachments always use the task basename plus export extension; redaction does not hide the task name in the filename. Original media remains unchanged.',
               responses={**errors, **api.NOT_FOUND_RESPONSE, **api.VALIDATION_RESPONSE,
+                         412: {'description': '脱敏配置已更改 / Redaction settings changed'},
                          200: {'description': '所选格式的下载 / Download in the selected format', 'headers': {'Content-Disposition': attachment_headers['Content-Disposition'], 'Content-Length': attachment_headers['Content-Length']}, 'content': {mime: {'schema': api.BINARY_SCHEMA} for mime in ('text/html', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/json', 'text/plain', 'application/x-subrip', 'text/vtt')}}})
-    def transcript_export(job_id: str, body: TranscriptExportRequest, request: Request, _: None = auth) -> Response:
+    def transcript_export(job_id: str, body: TranscriptExportRequest, request: Request, _: None = auth,
+                          redaction_revision: str | None = Header(None, alias="X-Redaction-Revision")) -> Response:
         from .transcript_export import export_result, format_transcript, MIME_TYPES
         from .transcript_html import download
         try:
             with speaker_update_lock(job_id), task_reader(job_id):
                 job = completed(job_id)
+                from .redaction_library import resolve
+                resolve(body, redaction_revision)
                 if body.text_version == 'original':
                     if body.organization == 'topic':
                         from .transcript_export import original_topic_export

@@ -740,3 +740,7 @@ English: No new database migration, automatic historical parse refresh or audio 
 
 SQLite v28 新增自动优化预约记录。升级前使用 SQLite 一致性备份，验收成功后清理该临时备份。历史转写和媒体继续使用原有数据。
 SQLite v28 adds pending optimization requests. Take a consistent database-only backup before upgrade and remove the temporary backup after deployment acceptance.
+
+### ASR 共享脱敏配置
+
+升级前停止服务并备份 SQLite。新建共享配置表；旧任务和历史文件保留。用户首次访问新版时浏览器直接清除旧关键词规则，保留脱敏开关、稿件和格式偏好。规则和两个声纹人名开关由服务器保存，详见[资料库迁移](LIBRARY.md)。

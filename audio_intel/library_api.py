@@ -18,6 +18,8 @@ from . import db as database, library_store as store, library_transfer as transf
 from .document_upload import receive_document
 from .library_models import LibraryApplyRequest, LibraryImportResponse, LibraryModeRequest, LibraryPreview
 
+from . import redaction_library as redaction
+
 TAG = "Library / 资料库"
 
 
@@ -88,6 +90,32 @@ def register(app: FastAPI, api: Any) -> None:
     auth = Depends(api.require_api_key)
     responses = {**api.AUTH_RESPONSES, **api.CONFLICT_RESPONSE, **api.VALIDATION_RESPONSE, **api.NOT_FOUND_RESPONSE}
     upload_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    @app.get("/api/v1/library/redaction", tags=[TAG], responses=responses,
+             response_model=redaction.SaveSettings | redaction.Summary,
+             summary="读取共享脱敏配置 / Read shared redaction settings",
+             description="Use summary=true for the rule count and name options without rule text. / summary=true 只读取规则数和人名匹配选项。")
+    def read_redaction(response: Response, summary: bool = False, _: None = auth):
+        with database.connect() as db:
+            raw = redaction.stored(db)
+        value = redaction.Settings.model_validate(raw or {}).model_dump()
+        response.headers["Cache-Control"] = "no-store"
+        if summary:
+            value["count"] = len(value.pop("replacements"))
+        return {**value, "revision": redaction.revision(raw)}
+
+    @app.put("/api/v1/library/redaction", tags=[TAG], responses=responses, response_model=redaction.Revision,
+             summary="保存共享脱敏配置 / Save shared redaction settings",
+             description="Send the revision from GET with the edited settings. Concurrent edits return 409. / 携带读取时的 revision 保存，配置已变更时返回 409。")
+    def save_redaction(body: redaction.SaveSettings, _: None = auth):
+        with database.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if body.revision != redaction.revision(redaction.stored(db)):
+                raise HTTPException(409, "配置已更改，请重新加载 / Settings changed; reload")
+            value = body.model_dump(exclude={"revision"})
+            redaction.save(db, value)
+            db.commit()
+        return {"revision": redaction.revision(value)}
 
     @app.get("/api/v1/library/export", tags=[TAG], operation_id="exportLibrary", responses={**responses, **api.TOO_LARGE_RESPONSE,
               200: {"description": "完整资料库 ZIP / Complete library ZIP", "content": {"application/zip": {"schema": api.BINARY_SCHEMA}}}},

@@ -140,7 +140,10 @@ def submit(args: argparse.Namespace) -> None:
                 job = call('GET', '/api/v1/jobs/' + job['id'])
             if job['state'] != 'succeeded':
                 raise RuntimeError(job.get('error_message') or job['state'])
-            with client.stream('POST', f"/api/v1/jobs/{job['id']}/transcript-export", json={'format': 'html', 'redact': not getattr(args, 'no_redact', False), 'replacements': json.loads(args.replacements.read_text(encoding='utf-8')) if getattr(args, 'replacements', None) and not getattr(args, 'no_redact', False) else []}) as response:
+            policy = {'format': 'html', 'redact': not getattr(args, 'no_redact', False)}
+            if policy['redact'] and getattr(args, 'replacements', None):
+                policy['replacements'] = json.loads(args.replacements.read_text(encoding='utf-8'))
+            with client.stream('POST', f"/api/v1/jobs/{job['id']}/transcript-export", json=policy) as response:
                 response.raise_for_status()
                 args.html.parent.mkdir(parents=True, exist_ok=True)
                 temporary = None

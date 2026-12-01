@@ -45,7 +45,7 @@ def test_groups_migration_default_atomic_moves_and_delete(local):
     with db.connect() as connection:
         assert tuple(connection.execute("SELECT * FROM voiceprint_people").fetchone()) == original
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
-        assert connection.execute("SELECT version FROM schema_meta").fetchone()[0] == 28
+        assert connection.execute("SELECT version FROM schema_meta").fetchone()[0] == 29
     group = groups.create_group(" Team A ")
     with pytest.raises(sqlite3.IntegrityError):
         groups.create_group("Ｔeam A")
@@ -234,3 +234,75 @@ def test_group_and_export_authentication_and_strict_openapi(local, monkeypatch):
     assert "group_id" in definitions["VoiceprintPersonResponse"]["required"]
     responses = schema["paths"]["/api/v1/jobs/{job_id}/transcript-export"]["post"]["responses"]
     assert set(responses["200"]["content"]) == {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/html", "application/json", "text/plain", "application/x-subrip", "text/vtt"}
+
+
+def test_shared_redaction_and_explicit_override(local):
+    db.create_voiceprint_person('张小明')
+    db.create_voiceprint_person('Ann Smith')
+    db.create_voiceprint_person('赵大海', include_in_hotword_library=False)
+    text = '张小明和小明联系了赵大海，ANN Smith, ANN, annual。项目。'
+    result = transcript()
+    result['text'] = result['segments'][0]['text'] = text
+    job = db.create_job('asr', 'meeting.wav', {})
+    db.update_job(job['id'], state='succeeded', result_json=result)
+    endpoint = '/api/v1/library/redaction'
+    with TestClient(api.create_app()) as client:
+        policy = client.get(endpoint).json()
+        policy.update(full_names=True, short_names=True, replacements=[{'source':'项目', 'target':'X'}])
+        assert client.put(endpoint, json=policy).status_code == 200
+        assert client.put(endpoint, json=policy).status_code == 409
+        url = f"/api/v1/jobs/{job['id']}/transcript-export"
+        assert client.post(url, json={}, headers={'X-Redaction-Revision':policy['revision']}).status_code == 412
+        assert client.post(url, json={'format':'json'}).json()['text'] == 'ZXM和XM联系了赵大海，AS, A, annual。X。'
+        for extra in ({'replacements':[]}, {'redact':False}):
+            assert client.post(url, json={'format':'json', **extra}).json()['text'] == text
+        assert client.get(endpoint+'?summary=true').json()['count'] == 1
+
+
+def test_redaction_library_merge_replace_and_legacy(local):
+    from audio_intel import redaction_library as redaction
+    rule = lambda word, value: {'source':word, 'target':value}
+    target = {'full_names':True, 'short_names':False, 'replacements':[rule('A','local')]}
+    incoming = {'full_names':False, 'short_names':True, 'replacements':[rule('A','remote'), rule('B','new')]}
+    with db.connect() as connection:
+        base = {'exported_at':db.utcnow(), 'source_version':'test', 'people':[], 'hotword_lists':[],
+                'groups':[{key:group[key] for key in ('id','name','created_at','updated_at')}
+                          for group in library_store.snapshot(connection)['groups']]}
+        archive = LibraryArchive(contract_version=3, redaction=incoming, **base)
+        def apply(package, mode):
+            plan = library_store.build_plan(package, library_store.snapshot(connection), mode)
+            library_store.commit_plan(connection, plan, mode)
+            return plan['preview']
+        apply(archive, 'merge')
+        assert redaction.stored(connection) == incoming
+        redaction.save(connection, target)
+        preview = apply(archive, 'merge')
+        assert preview['warnings'] and preview['added']['redaction_rules'] == 1
+        merged = {**target, 'replacements':[rule('A','local'), rule('B','new')]}
+        assert redaction.stored(connection) == merged
+        assert apply(LibraryArchive(contract_version=2, **base), 'replace')['warnings']
+        assert redaction.stored(connection) == merged
+        apply(archive, 'replace')
+        assert redaction.stored(connection) == incoming
+
+
+@pytest.mark.parametrize('format', ('json','txt','srt','vtt','html','docx'))
+def test_shared_names_all_formats(local, format):
+    db.create_voiceprint_person('张小明')
+    result = transcript()
+    segment = result['segments'][0]
+    segment['text'] = result['text'] = '张小明联系小明'
+    segment['words'] = [dict(text=value, start=i, end=i+1) for i,value in enumerate(('张','小明','联系','小明'))]
+    job = db.create_job('asr', 'meeting.wav', {})
+    db.update_job(job['id'], state='succeeded', result_json=result)
+    with TestClient(api.create_app()) as client:
+        url = '/api/v1/library/redaction'
+        settings = client.get(url).json()
+        assert client.put(url, json={**settings,'full_names':True,'short_names':True}).status_code == 200
+        response = client.post(f"/api/v1/jobs/{job['id']}/transcript-export", json={'format':format})
+        assert response.status_code == 200
+        content = response.text if format != 'docx' else '\n'.join(p.text for p in Document(io.BytesIO(response.content)).paragraphs)
+        assert 'ZXM联系XM' in content and '小明' not in content
+        if format == 'json':
+            first = response.json()['segments'][0]['words'][0]
+            assert (first['text'],first['start'],first['end']) == ('ZXM',0,2)

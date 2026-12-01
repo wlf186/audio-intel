@@ -145,7 +145,7 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 ## 辅助文本与自然停顿 / Narration annotations and pauses
 
-新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）。网页提供总开关和类别多选，默认全选；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
+新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）。网页提供总开关和类别多选，默认类别以能力接口为准；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
 
 PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记需要引用关系等依据。仅有数字、方括号或较小字号不充分。普通数字、金额、日期、列表、表格及参考文献条目默认保留。不能可靠判断的内容继续朗读，可通过 API 纠正。文本 PDF 的排版折行和跨页续句连接；真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
 
@@ -198,3 +198,9 @@ The document toolbar opens segmentation and narration settings in separate dialo
 新任务将多句合并为一个生成块时保留原有句间空白，空白计入字符上限。历史文档重试复用已保存的朗读计划；若旧计划已粘连英文句子，可从原导入重新预览并创建新任务，得到按修正规则生成的音频。旧任务及其可下载章节仍可访问。
 
 New jobs preserve whitespace between sentences packed into the same chunk. To apply this correction to a book with a previously saved narration plan, preview its retained import and submit a new document job.
+
+### 朗读规则 v2 与重复文档
+
+新解析默认跳过可靠识别的页码、注号、脚注、重复页眉页脚以及目录条目的点线与定位页码。参考书目和书末索引可单独选择跳过。新增类别分别为 `running_header_footer`、`toc_locator`、`bibliography`、`book_index`。跳读仅作用于朗读计划；预览保留提取原文。PDF 可直接打开且允许文本提取或辅助读取时可导入。
+
+上传前按文件字节计算 SHA-256。文件改名后仍可复用已有记录，重新解析只访问服务器保留的原件。CLI 示例：`python scripts/tts_document.py manuscript.epub --reanalyze --preview-only`。

@@ -51,6 +51,9 @@ class HtmlText(HTMLParser):
         self.anchors: dict[str, int] = {}
         self.headings: list[dict[str, Any]] = []
         self.current_heading: tuple[str, int, int] | None = None
+        self.links: list[tuple[int, int, str]] = []
+        self.open_link: tuple[int, str] | None = None
+        self.note_blocks: dict[int, int] = {}
         self.skip = 0
         self.omitted = 0
         self.annotations: list[dict[str, Any]] = []
@@ -78,6 +81,8 @@ class HtmlText(HTMLParser):
         kind = 'note_body' if any(v in semantic for v in ('footnote','endnote','rearnote','doc-footnote','doc-endnote')) else 'note_reference' if any(v in semantic for v in ('noteref','doc-noteref')) else None
         if tag not in {'br','img','hr','input','meta','link'}:
             self.note_stack.append((tag, self.length, kind))
+        if tag == "a" and attributes.get("href"):
+            self.open_link = (self.length, attributes["href"])
         if tag == "br":
             self.append("\n")
         if tag in {"td", "th"}:
@@ -96,8 +101,14 @@ class HtmlText(HTMLParser):
             return
         if self.skip:
             return
+        if tag == "a" and self.open_link:
+            start, href = self.open_link
+            self.links.append((start, self.length, href))
+            self.open_link = None
         if self.note_stack and self.note_stack[-1][0] == tag:
             _, start, kind = self.note_stack.pop()
+            if tag in {"p", "div", "li", "aside"} and self.length > start:
+                self.note_blocks.setdefault(start, self.length)
             if kind and self.length > start:
                 self.annotations.append({'start':start,'end':self.length,'kind':kind,'reason':'semantic_html_note'})
         if self.current_heading and self.current_heading[0] == tag:
@@ -130,6 +141,12 @@ def _member(base: str, reference: str) -> tuple[str, str]:
 
 
 def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
+    if not zipfile.is_zipfile(path):
+        with path.open('rb') as source:
+            prefix = source.read(512).lstrip().lower()
+        if prefix.startswith((b'<!doctype html', b'<html')):
+            raise ValueError("下载到的是网页，请重新获取有效 EPUB / Downloaded file is a web page, not an EPUB")
+        raise ValueError("EPUB 文件不完整或格式无效，请重新获取 / Invalid EPUB archive")
     with zipfile.ZipFile(path) as archive:
         infos = archive.infolist()
         if len(infos) > 10000 or sum(i.file_size for i in infos) > archive_limit:
@@ -149,6 +166,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
         anchors: dict[tuple[str, str], int] = {}
         warnings: list[str] = []
         length = 0
+        links = {}
+        blocks = {}
         seen: set[str] = set()
         for ref in (n for n in package.iter() if n.tag.endswith("}itemref")):
             name, _ = _member(opf, manifest[ref.attrib["idref"]]["href"])
@@ -158,6 +177,16 @@ def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
             parser = HtmlText()
             parser.feed(decode_text(archive.read(name)))
             text = "".join(parser.parts)
+            for start, end, href in parser.links:
+                label = text[start:end].strip()
+                if re.fullmatch(r"\[\d{1,4}\]|〔\d{1,4}〕", label):
+                    try:
+                        target = _member(name, href)
+                    except ValueError:
+                        continue
+                    if target[1]:
+                        links[length+start] = (target, label, length+end)
+            blocks.update({length+start:length+end for start,end in parser.note_blocks.items()})
             anchors[name, ""] = length
             anchors.update({(name, key): length + offset for key, offset in parser.anchors.items()})
             if not text.strip():
@@ -174,6 +203,16 @@ def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
             length += len(text) + 2
             if length > max_chars:
                 raise ValueError("Document text exceeds the configured limit")
+        for start, (target, label, end) in links.items():
+            destination = anchors.get(target)
+            if destination is None or destination <= start or destination not in blocks:
+                continue
+            back = links.get(destination)
+            if back and back[1] == label and anchors.get(back[0]) == start and blocks[destination] > back[2]:
+                annotations.extend([
+                    {"start":start,"end":end,"kind":"note_reference","reason":"reciprocal_note_links"},
+                    {"start":destination,"end":blocks[destination],"kind":"note_body","reason":"reciprocal_note_links"},
+                ])
         toc: list[dict[str, Any]] = []
         ncx = next((i for i in manifest.values() if i.get("media-type") == "application/x-dtbncx+xml"), None)
         nav = next((i for i in manifest.values() if "nav" in i.get("properties", "").split()), None)
@@ -299,7 +338,12 @@ def extract(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
         from pypdf import PdfReader
         reader = PdfReader(path)
         if reader.is_encrypted:
-            raise ValueError("Encrypted PDFs are unsupported / 不支持加密 PDF")
+            from pypdf.constants import UserAccessPermissions as Access
+            if not reader.decrypt(""):
+                raise ValueError("PDF requires an opening password / PDF 需要打开密码，请提供可直接读取的版本")
+            permissions = reader.user_access_permissions
+            if permissions is None or not permissions & (Access.EXTRACT | Access.EXTRACT_TEXT_AND_GRAPHICS):
+                raise ValueError("PDF permissions restrict text reading / PDF 权限限制文本读取")
         pages = []; offsets = []; length = 0; warnings = []; layouts = []
         from .document_pdf import page_text, analyze
         for number, page in enumerate(reader.pages, 1):

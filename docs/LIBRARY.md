@@ -1,6 +1,6 @@
 # 资料库迁移 / Library transfer
 
-在主导航打开“资料库”，用“声纹库 / 热词库”子页管理资料。声纹人员和各模块的人员下拉框按完整拼音或拉丁字母排序，同名按备注、ID 稳定排序；中文姓氏采用常见姓氏读音（如单 shan、曾 zeng、区 ou），数字和符号放到最后的 `#` 组。人员列表右侧仅显示有人员的字母 / # 索引只滚动人员列表，不改变当前选中人员。旧 `#voiceprints`、`#hotwords` 链接会转到对应资料库子页。
+在主导航打开“资料库”，用“声纹库 / 热词库 / 脱敏规则”子页管理资料。声纹人员和各模块的人员下拉框按完整拼音或拉丁字母排序，同名按备注、ID 稳定排序；中文姓氏采用常见姓氏读音（如单 shan、曾 zeng、区 ou），数字和符号放到最后的 `#` 组。人员列表右侧仅显示有人员的字母 / # 索引只滚动人员列表，不改变当前选中人员。旧 `#voiceprints`、`#hotwords` 链接会转到对应资料库子页。
 
 The Library navigation contains Voiceprints and Hotwords tabs. Person lists and pickers share server-side full-pinyin/Latin ordering, common surname readings and stable name/note/ID ties. Numbers and symbols belong to the final `#` group. The alphabet rail scrolls the person list without changing the selected person. Legacy hashes redirect to the matching tab.
 
@@ -38,7 +38,7 @@ Historical failed/cancelled enrollment retries require their original bound samp
 
 ## 格式、限制与存放 / Format, limits and storage
 
-- 当前导出 ZIP v2：`manifest.json` 中 `format="audio-intel-library"`、`contract_version=2`，包含分组及人员归属；仍接受 ZIP v1 导入，以及声明的 `audio/<sample-id>.<extension>`。不含数据库绝对路径、历史任务、模型权重、密钥或推理环境。
+- 当前导出 ZIP v3：`manifest.json` 中 `format="audio-intel-library"`、`contract_version=3`，包含分组及人员归属；仍接受 ZIP v1/v2 导入，以及声明的 `audio/<sample-id>.<extension>`。不含数据库绝对路径、历史任务、模型权重、密钥或推理环境。
 - 严格校验未知字段、重复 ID/姓名/路径、路径穿越、符号链接、加密和异常音频。仅支持 stored/deflated ZIP；每个音频须与声明的大小和 SHA-256 一致。
 - 上传及解压总量均受 `limits.max_upload_bytes`（默认 4 GiB）约束；manifest 最大 16 MiB、文件最多 100,000 个，并保持既有热词数量/长度和磁盘保护。合并后超过限制须先调整词表。
 - 临时上传位于 `data/library_imports/<id>/`；未应用的 ready/failed 包 24 小时后清理，记录变为 expired。可在 API 中主动删除暂存包。已完成包清理暂存文件并保留结果。
@@ -46,7 +46,7 @@ Historical failed/cancelled enrollment retries require their original bound samp
 - 音频写入独立新路径，数据库事务成功后才清理旧音频；中断时根据持久化文件日志回滚或完成清理。正在读取的音频不被删除。
 - `completed` 回执表示数据库事务已提交；旧文件仍在收尾清理时，写操作和暂存包删除可能返回 `409 library_maintenance`，应稍后重试。不要据此重新应用资料包或改动恢复日志。
 
-The v2 ZIP (v1 imports supported) contains a strict manifest and declared audio files, without absolute DB paths, history, model weights, credentials or runtimes. Upload and expanded sizes share the configured audio-upload limit, with a 16 MiB manifest and 100,000-entry ceiling. Staging uses `data/library_imports/`; unapplied ready/failed archives expire after 24 hours. Completed results remain. Protected replacement backups in `data/library_backups/` are never automatically deleted. File journals recover interrupted operations; old audio is retired only after the database transaction commits and active readers release it.
+The v3 ZIP (v1/v2 imports supported) contains a strict manifest and declared audio files, without absolute DB paths, history, model weights, credentials or runtimes. Upload and expanded sizes share the configured audio-upload limit, with a 16 MiB manifest and 100,000-entry ceiling. Staging uses `data/library_imports/`; unapplied ready/failed archives expire after 24 hours. Completed results remain. Protected replacement backups in `data/library_backups/` are never automatically deleted. File journals recover interrupted operations; old audio is retired only after the database transaction commits and active readers release it.
 
 A `completed` receipt records the committed database transaction. While retired-file cleanup finishes, writes and staging removal can still return `409 library_maintenance`; retry shortly without reapplying the archive or changing its recovery journal.
 
@@ -79,3 +79,7 @@ English: Enrollment offers Original (default on every open) and Enhanced indepen
 ![原音与增强音选择（合成演示） / Enrollment track selector](assets/optimization/enrollment-1440.png)
 
 [手机示例 / Mobile example](assets/optimization/enrollment-390.png) · [截图复现 / Reproduction](EXPRESSION_OPTIMIZATION.md#界面示例与复现--interface-examples)
+
+## 脱敏规则 / Redaction rules
+
+完整包包括共享关键词、全名和去姓开关。合并以目标库已有规则和开关为准，未配置的目标采用包内设置；替换恢复包内配置。v1/v2 包保留当前脱敏配置。两种人名形式都来自已勾选「加入热词库」的人员，按实际称呼缩写。手工规则最多 100 条，同词优先；支持空替换值。关闭脱敏后按原文导出。

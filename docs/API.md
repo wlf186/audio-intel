@@ -55,7 +55,7 @@ curl --fail-with-body -sS -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
 
 ## On-demand redacted transcript export / 按需脱敏导出
 
-`POST /api/v1/jobs/{job_id}/transcript-export` is a protected synchronous download for successful audio/video ASR. It needs no Idempotency-Key; cookie clients retain same-origin write checks. Body: `format` (`html`, `docx`, `json`, `txt`, `srt`, `vtt`; default `html`), `redact` (default `true`), and `replacements` (default `[]`, at most 100 unique `{source,target}` pairs, 8000 characters per value). Undeclared fields and invalid/duplicate rules return `422`. HTML/DOCX renderer saturation returns `429` with Retry-After; oversized exports return `413`.
+`POST /api/v1/jobs/{job_id}/transcript-export` is a protected synchronous download for successful audio/video ASR. It needs no Idempotency-Key; cookie clients retain same-origin write checks. Body: `format` (`html`, `docx`, `json`, `txt`, `srt`, `vtt`; default `html`), `redact` (default `true`), and optional `replacements` (omission uses shared library settings, at most 100 unique `{source,target}` pairs, 8000 characters per value). Undeclared fields and invalid/duplicate rules return `422`. HTML/DOCX renderer saturation returns `429` with Retry-After; oversized exports return `413`.
 
 Names use uppercase Latin word or Chinese pinyin initials: Vince Carter → VC, 刘亦菲 → LYF, Liu Yifei → LY, Marco → M. Collisions become VC-1, VC-2 in speaker order. Generic speaker numbers remain. Notes mask the middle `ceil(n/2)` Unicode characters: 01234567 → 01****67, 广东移动有限公司 → 广东****公司. Literal keyword replacements affect transcript text and timed words, are case-sensitive, longest-first and single-pass without chaining. Matched word spans merge in the export copy and retain their full time range. Empty targets delete the matched text.
 
@@ -85,7 +85,7 @@ disposition["Content-Disposition"] = response.headers["Content-Disposition"]
 Path(Path(disposition.get_filename()).name).write_bytes(response.content)
 ```
 
-中文：界面全部转写下载默认脱敏，但下载文件名保留任务名称，去掉末尾音视频扩展名后加导出扩展名。上面的 Python 示例读取 UTF-8 响应头命名；Bash 的 `-o` 显式指定本地路径。替换编辑器按行 `原词=替换词`，按第一个等号拆分，忽略空行、允许空替换词；错误显示行号。独立 localStorage `audio-intel:transcript-export:v1` 保存开关和原始编辑内容，刷新、重开、退出登录及资料库替换后保留；清空替换规则保留脱敏开关，只清空规则，可撤销（保留完整原始输入，包括错误内容）；下一次编辑、页面卸载或刷新后撤销失效。ASR 偏好使用 v7，兼容迁移旧版本（包括 v0.1.33 的 v4）。
+中文：界面全部转写下载默认脱敏，但下载文件名保留任务名称，去掉末尾音视频扩展名后加导出扩展名。上面的 Python 示例读取 UTF-8 响应头命名；Bash 的 `-o` 显式指定本地路径。省略 `replacements` 时使用资料库，显式传入数组只应用本次正文规则。`redact=false` 关闭所有文字处理。共享规则在 `GET /api/v1/library/redaction` 读取，`?summary=true` 返回规则数和人名开关。用 PUT 提交读取的 revision、replacements、full_names 和 short_names；旧修订返回 409。浏览器清除旧规则，保留开关、稿件和格式偏好。ASR 偏好使用 v7，兼容迁移旧版本（包括 v0.1.33 的 v4）。
 
 
 ### DOCX 简洁导出 / Concise DOCX export
@@ -1160,3 +1160,23 @@ HTML/Word topic exports accept optional `merge_repeated_topics:false` to use chr
 Browser-local paragraph comparison and compact timeline panels reuse existing result/media reads; they add no endpoints or request fields. Paragraph comparison does not submit optimization, seek media or change export scope. / 浏览器单段对照和紧凑时间轴复用既有读取接口，不新增端点或字段，不提交优化、不改变播放时间或导出范围。
 
 Document narration options are accepted by segmentation preview as a JSON object and by document submission as the `narration_options` JSON form string. New imports default to skipping high-confidence page numbers, note references and note bodies, with short structural pauses. API-only source-range overrides use Unicode code-point offsets and require the current analysis revision. Retained imports can be explicitly reanalyzed using `POST /api/v1/tts/document-imports/{identifier}/reanalyze` with `Idempotency-Key`; old jobs and audio remain unchanged. See [narration annotations and pauses](DOCUMENT_TTS.md#辅助文本与自然停顿--narration-annotations-and-pauses) for fields, errors, defaults and executable examples.
+
+### 文档内容查重
+
+`POST /api/v1/tts/document-imports/lookup` 接受 JSON 对象，字段为小写十六进制 `sha256` 和整数字节数 `size_bytes`，使用文档库相同的鉴权。返回 200 和已有文档对象或 JSON null。命中可调用该 ID 的 retry（失败）或 reanalyze（就绪，需要 Idempotency-Key）。不同幂等键并发上传相同内容，后一次返回 409，响应包含 code=document_exists 和已有 import_id。相同键的正常重放仍返回 200。
+
+### Shared ASR redaction settings
+
+Authenticated example using an existing HTTPX client and a completed ASR task:
+
+```python
+settings_url = "/api/v1/library/redaction"
+settings = client.get(settings_url).raise_for_status().json()
+settings["short_names"] = True
+revision = client.put(settings_url, json=settings).raise_for_status().json()["revision"]
+response = client.post(f"/api/v1/jobs/{job_id}/transcript-export",
+                       headers={"X-Redaction-Revision": revision}, json={"format": "txt"})
+response.raise_for_status()
+```
+
+The optional revision header returns 412 when shared settings have changed since the export dialog opened. An explicit replacements array overrides both library rules and library name matching for that request. Omitting the array uses the current shared settings.

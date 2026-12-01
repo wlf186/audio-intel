@@ -15,7 +15,7 @@ const pendingKey='audio-intel:library-import:v1'
 function pendingId(){try{return sessionStorage.getItem(pendingKey)}catch{return null}}
 function setPending(id?:string){try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey)}catch{/* Monitoring still works without storage. */}}
 
-type Props={tab:'voiceprints'|'hotwords';onTabChange:(tab:'voiceprints'|'hotwords')=>void;maxUploadBytes?:number;onImported:(mode:LibraryMode)=>Promise<void>;children:ReactNode}
+type Props={tab:'voiceprints'|'hotwords'|'redaction';onTabChange:(tab:'voiceprints'|'hotwords'|'redaction')=>void;maxUploadBytes?:number;onImported:(mode:LibraryMode)=>Promise<void>;children:ReactNode}
 export function LibraryPage({tab,onTabChange,maxUploadBytes,onImported,children}:Props){
  const {t}=useTranslation()
  const [open,setOpen]=useState(false)
@@ -120,7 +120,7 @@ export function LibraryPage({tab,onTabChange,maxUploadBytes,onImported,children}
  return <div className="library-page hud-page">
   <div className="library-navigation workspace-toolbar">
   <div className="library-tabs workspace-tabs" role="tablist" aria-label={t('library.sections')} onKeyDown={handleTabKeys}>
-   {(['voiceprints','hotwords'] as const).map(value=><button id={`library-tab-${value}`} key={value} role="tab" aria-selected={tab===value} aria-controls="library-panel" tabIndex={tab===value?0:-1} onClick={()=>onTabChange(value)}>{t(value==='voiceprints'?'voiceprints.title':'hotwords.title')}</button>)}
+   {(['voiceprints','hotwords','redaction'] as const).map(value=><button id={`library-tab-${value}`} key={value} role="tab" aria-selected={tab===value} aria-controls="library-panel" tabIndex={tab===value?0:-1} onClick={()=>onTabChange(value)}>{t(value==='voiceprints'?'voiceprints.title':value==='hotwords'?'hotwords.title':'privacy.title')}</button>)}
   </div>
    <div className="library-tools"><ActionPopover label={t('workspaceUx.libraryTools')} className="library-tool-menu" closeOnAction><p>{t('library.subtitle')}</p><button className="button" onClick={()=>download('/api/v1/library/export')}><Download size={17}/>{t('library.export')}</button><button className="button" onClick={()=>setOpen(true)}><Upload size={17}/>{t('library.import')}</button></ActionPopover></div>
   </div>
@@ -139,7 +139,7 @@ export function LibraryPage({tab,onTabChange,maxUploadBytes,onImported,children}
    {item?<div className="library-import-status"><Archive size={20}/><b>{item.name}</b><span role="status">{t(`library.states.${item.state}`)}</span></div>:null}
    {item?.state==='ready'?<><fieldset className="library-mode"><legend>{t('library.mode')}</legend>{(['merge','replace'] as const).map(value=><label key={value}><input type="radio" name="library-mode" value={value} checked={mode===value} disabled={busy} onChange={()=>setMode(value)}/><span><b>{t(`library.modes.${value}`)}</b><small>{t(`library.modeHelp.${value}`)}</small></span></label>)}</fieldset>
     <ResourceStatePanel state={previewState} loadingLabel={t('library.previewLoading')} errorLabel={t('library.previewFailed')} retry={()=>void requestPreview()}/>
-    {previewState==='ready'&&preview?<>{mode==='replace'?<p className="replace-summary">{removedSummary}</p>:null}<table className="library-preview"><caption>{t('library.preview')}</caption><thead><tr><th>{t('library.contents')}</th><th>{t('library.inPackage')}</th><th>{t('library.existing')}</th><th>{t('library.added')}</th>{mode==='replace'?<th>{t('library.removed')}</th>:null}</tr></thead><tbody>{(['groups','people','samples','hotword_lists'] as const).map(key=><tr key={key}><th>{t(`library.counts.${key}`)}</th><td>{preview.source[key]??t('workspaceUx.notProvided')}</td><td>{preview.target[key]??t('workspaceUx.notProvided')}</td><td>{preview.added[key]??t('workspaceUx.notProvided')}</td>{mode==='replace'?<td>{preview.removed[key]??t('workspaceUx.notProvided')}</td>:null}</tr>)}</tbody></table>
+    {previewState==='ready'&&preview?<>{mode==='replace'?<p className="replace-summary">{removedSummary}</p>:null}<table className="library-preview"><caption>{t('library.preview')}</caption><thead><tr><th>{t('library.contents')}</th><th>{t('library.inPackage')}</th><th>{t('library.existing')}</th><th>{t('library.added')}</th>{mode==='replace'?<th>{t('library.removed')}</th>:null}</tr></thead><tbody>{(['groups','people','samples','hotword_lists','redaction_rules'] as const).map(key=><tr key={key}><th>{key==='redaction_rules'?t('privacy.title'):t(`library.counts.${key}`)}</th><td>{preview.source[key]??t('workspaceUx.notProvided')}</td><td>{preview.target[key]??t('workspaceUx.notProvided')}</td><td>{preview.added[key]??t('workspaceUx.notProvided')}</td>{mode==='replace'?<td>{preview.removed[key]??t('workspaceUx.notProvided')}</td>:null}</tr>)}</tbody></table>
     <p>{t('library.mergeSummary',{people:preview.merged_people,lists:preview.merged_hotword_lists,skipped:preview.skipped_samples,renamed:preview.renamed_samples})}</p>{preview.warnings.length?<ul>{preview.warnings.map((warning,index)=><li key={index}>{warning}</li>)}</ul>:null}</>:null}
    </>:null}
    {item?.backup_url?<button className="button" onClick={()=>download(item.backup_url!)}><Download size={16}/>{t('library.downloadBackup')}</button>:null}

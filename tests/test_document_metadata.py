@@ -40,11 +40,11 @@ def test_voice_snapshot_and_utc_collision(mode, fields, label):
     assert tags({'document': {}}, 'old') == {}
 
 
-def synthesize(client, local, legacy=False):
+def synthesize(client, local, legacy=False, text='# 第一章\n\n你好，世界。\n\n# 第二章\n\n这是第二章。'):
     from audio_intel import db
     from audio_intel.worker import JobContext
     import tts.pipeline as pipeline
-    identifier, preview = import_document(client, '# 第一章\n\n你好，世界。\n\n# 第二章\n\n这是第二章。')
+    identifier, preview = import_document(client, text)
     job, _ = submit_document(client, identifier, preview)
     if legacy:
         request = job['request']
@@ -120,7 +120,7 @@ def legacy_journal_locale(monkeypatch):
 def test_targeted_backfill_and_rollback(document_client, legacy_journal_locale):
     client, local = document_client
     job = synthesize(client, local, legacy=True)
-    other = synthesize(client, local, legacy=True)
+    other = synthesize(client, local, legacy=True, text="# 第一章\n\n另一份文档。\n\n# 第二章\n\n结束。")
     artifacts = job['result']['artifacts']
     originals = {a['name']: Path(a['path']).read_bytes() for a in artifacts}
     others = {a['path']: Path(a['path']).read_bytes() for a in other['result']['artifacts']}

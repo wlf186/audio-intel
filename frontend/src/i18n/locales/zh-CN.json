@@ -360,6 +360,11 @@
         "full": "系统状态",
         "medium": "系统",
         "short": "系统"
+      },
+      "redaction": {
+        "full": "脱敏规则",
+        "medium": "脱敏规则",
+        "short": "脱敏规则"
       }
     },
     "returnToAsr": "返回转写工作台",
@@ -1261,6 +1266,9 @@
   "document": {
     "library": "已导入文档",
     "retention": "导入文档默认保留，可复用或手动删除。已提交任务有独立快照。",
+    "viewExisting": "查看已有记录",
+    "useExisting": "使用已有解析",
+    "duplicateTitle": "文档已存在",
     "refresh": "刷新列表",
     "noImports": "暂无导入文档",
     "useImport": "使用此文档",
@@ -1396,6 +1404,10 @@
       "categories": "全文识别数量"
     },
     "selectionSpoken": "已选 {{count}} 段 · 原文 {{chars, number}} 字符 · 将朗读 {{spoken, number}} 字符"
+      "running_header_footer": "重复页眉页脚",
+      "toc_locator": "目录点线与页码",
+      "bibliography": "参考书目",
+      "book_index": "书末索引",
   },
   "library": {
     "title": "资料库",
@@ -1862,3 +1874,15 @@
     "mergeHelp": "勾选后，将后续重复议题的内容移到该议题首次出现的位置。"
   }
 }
+  },
+  "privacy": {
+    "title": "脱敏规则",
+    "full_names": "匹配声纹全名",
+    "short_names": "匹配去姓称呼",
+    "scope": "仅匹配声纹库中已勾选“加入热词库”的人员，包括只在正文中被提到的人。去姓仅匹配可可靠提取的称呼，例如张小明 → ZXM，小明 → XM。",
+    "saved": "已保存到资料库",
+    "reload": "重新加载",
+    "loading": "正在读取脱敏配置…",
+    "summary": "发言人姓名缩写、备注遮盖；正文应用 {{count}} 条手工规则",
+    "off": "本次按原文导出，保留姓名、备注和正文。",
+    "manage": "管理脱敏规则"

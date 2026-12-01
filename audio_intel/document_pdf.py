@@ -55,6 +55,81 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None
         if len({p for p, r in peers}) >= 3:
             annotations.append(annotation(offsets[index]+row['start'], offsets[index]+row['end'],
                                           'page_number', 'repeated_page_edge_sequence', page=index+1))
+    # Repeated isolated margin lines, allowing alternating left/right pages.
+    groups = {}
+    protected = {h['offset'] for h in document.get('headings', [])
+                 if text.startswith(h['title'], h['offset'])}
+    for index, lines in enumerate(pages):
+        margin_lines = {}
+        for row in lines:
+            vertical = (row['y'] - row['bottom']) / row['height']
+            if not (0 <= vertical < .1 or .9 < vertical <= 1):
+                continue
+            at = offsets[index] + row['start']
+            start = max(offsets[index], text.rfind('\n', offsets[index], at) + 1)
+            finish = text.find('\n', at)
+            if finish <= at or finish-start > 110:
+                continue
+            margin_lines.setdefault((start, finish), []).append(row)
+        for (at, finish), fragments in margin_lines.items():
+            row = fragments[0]
+            vertical = (row['y'] - row['bottom']) / row['height']
+            value = text[at:finish].strip()
+            at += len(text[at:finish]) - len(text[at:finish].lstrip())
+            if len(value) < 4 or any(abs(f['y']-row['y']) > 1 for f in fragments):
+                continue
+            # Require the complete printed line to map to the same baseline.
+            if ''.join(value.split()) != ''.join(''.join(f['text'].split()) for f in fragments):
+                continue
+            # Numeric variants must track physical page numbering. Repeated
+            # recipe quantities, exercise labels and numbered steps do not.
+            number = re.match(r'^(\d{1,5})\s+[|·–-]?\s*(.+)$', value)
+            trailing = re.match(r'^(.+?)\s+[|·–-]?\s*(\d{1,5})$', value)
+            label, delta = value, None
+            if number:
+                label, delta = number[2], int(number[1])-index
+            elif trailing:
+                label, delta = trailing[1], int(trailing[2])-index
+            if len(label) < 4:
+                continue
+            if delta is None:
+                surrounding = [abs(f['y']-row['y']) for f in lines if abs(f['y']-row['y']) > 1]
+                if not surrounding or min(surrounding) < 1.5 * row['size'] or len(value) < 12:
+                    continue
+            groups.setdefault((label, delta, round(vertical * 80), round(row['size'])), []).append((index, at, at+len(value)))
+    for rows in groups.values():
+        indices = {index for index, _, _ in rows}
+        for index, start, end in rows:
+            if index and start not in protected and sum(i in indices for i in range(index-4,index+5)) >= 3:
+                annotations.append(annotation(start, end, 'running_header_footer', 'repeated_margin_line', page=index+1))
+    # Printed contents often have no leaders. Follow consecutive pages only
+    # while a majority of rows carry nondecreasing terminal page numbers.
+    in_contents = False
+    headings = document.get('headings', [])
+    contents_pages = set()
+    for index, start in enumerate(offsets):
+        end = offsets[index+1] if index+1 < len(offsets) else len(text)
+        body = text[start:end]
+        explicit = re.search(r'(?im)^[ \t]*(?:目录|contents|table of contents)[ \t]*$', body)
+        if not (in_contents or explicit):
+            continue
+        entries = list(re.finditer(r'(?m)^([^\n]{2,120}?)[ \t]+(\d{1,4})[ \t]*$', body))
+        # OCR may split a page number (e.g. "43 7"). Keep such a
+        # row intact instead of discarding the evidence from the whole page.
+        entries = [row for row in entries if not re.search(r"\d[ \t]*$", row[1])]
+        numbers = [int(entry[2]) for entry in entries]
+        lines_count = sum(bool(line.strip()) for line in body.splitlines())
+        in_contents = len(numbers) >= 3 and len(numbers)*2 > lines_count and numbers == sorted(numbers)
+        chapter_list = explicit and len(re.findall(r'(?im)^chapter [ivxlcdm]+[ :]',body)) >= 3
+        if in_contents or chapter_list:
+            contents_pages.add(index)
+        if in_contents:
+            annotations.extend(annotation(start+row.start(2), start+row.end(2), 'toc_locator',
+                                          'ordered_contents_page_numbers', page=index+1) for row in entries)
+    if contents_pages:
+        from bisect import bisect_right
+        document['headings'] = [h for h in headings if h.get('basis') != 'heading'
+                                or bisect_right(offsets,h['offset'])-1 not in contents_pages]
     furniture = {(a['start'], a['end']) for a in annotations}
     previous = None
     for index, lines in enumerate(pages):
@@ -115,6 +190,8 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None
     # a mid-page chapter does not move the preceding paragraph into that chapter.
     text = document['text']
     for heading in document.get('headings', []):
+        if heading.get('basis') != 'toc':
+            continue
         start = heading['offset']; index = offsets.index(start)
         end = offsets[index+1] if index+1 < len(offsets) else len(text)
         matches = list(re.finditer(re.escape(heading['title']), text[start:end]))

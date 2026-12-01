@@ -156,3 +156,22 @@ def test_audiobook_highlights_skip_annotations_and_preserve_repeated_unicode():
     assert 'data-at="1.333333" data-end="2.333333">甲</span>' in html
     assert '<summary>原书注释</summary>[1]</details>' in html
     assert 'data-at' not in marked_text('甲',0,['错'],[[0,24]],24,set())
+
+
+def test_book_citations_leave_informative_numbers_in_place():
+    text = ('示例与正文。数组 nodes[1][2]。配方第②步用 85 克。\n'
+            '引述〔1063〕。相关工作[1-2]，见说明。\n资料来源\n1. A. Source\n2. B. Source\n1063. C. Source')
+    d = document(text)
+    assert [text[a:b] for a,b in skipped_ranges(d,NarrationOptions())] == ['〔1063〕','[1-2]']
+
+
+def test_printed_contents_keep_titles_and_recipe_amounts():
+    from audio_intel.document_pdf import analyze
+    contents = '目录\n第一章\n准备工作 2\n购买食材 5\n加工食材 8\n\n'
+    body = '第一章\n4人份\n需要 85 克。'
+    d = {'text':contents+body,'page_offsets':[0,len(contents)],
+         'headings':[{'basis':'heading','offset':3,'title':'第一章'},
+                     {'basis':'heading','offset':len(contents),'title':'第一章'}]}
+    analyze(d,[[],[]])
+    assert [d['text'][a['start']:a['end']] for a in d['annotations']] == ['2','5','8']
+    assert [h['offset'] for h in d['headings']] == [len(contents)]

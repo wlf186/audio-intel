@@ -28,7 +28,7 @@ for(const width of [1440,390])for(const locale of ['zh-CN','en-US'])for(const vi
  const download=await waiting
  expect(download.suggestedFilename()).toBe('转写.docx')
  expect(await download.failure()).toBeNull()
- expect(bodies).toEqual([{format:'docx',redact:true,replacements:[]},{format:'docx',redact:true,replacements:[]}])
+ expect(bodies).toEqual([{format:'docx',redact:true},{format:'docx',redact:true}])
  await expect(page.locator('.transcript-export-modal [role=alert]')).toHaveCount(0)
  await assertReachable(page,width)
  expect(errors).toEqual([])

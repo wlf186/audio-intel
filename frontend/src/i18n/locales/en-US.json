@@ -360,6 +360,11 @@
         "full": "System status",
         "medium": "System",
         "short": "System"
+      },
+      "redaction": {
+        "full": "Redaction rules",
+        "medium": "Redaction rules",
+        "short": "Redaction rules"
       }
     },
     "returnToAsr": "Return to transcription",
@@ -1261,6 +1266,9 @@
   "document": {
     "library": "Imported documents",
     "retention": "Imports are retained until you delete them. Submitted jobs keep independent snapshots.",
+    "viewExisting": "View existing import",
+    "useExisting": "Use existing analysis",
+    "duplicateTitle": "Document already exists",
     "refresh": "Refresh list",
     "noImports": "No imported documents",
     "useImport": "Use document",
@@ -1396,6 +1404,10 @@
       "categories": "Occurrences in the document"
     },
     "selectionSpoken": "{{count}} selected · {{chars, number}} source characters · {{spoken, number}} to read"
+      "running_header_footer": "Repeated headers and footers",
+      "toc_locator": "Contents page locators",
+      "bibliography": "Bibliography",
+      "book_index": "Book index",
   },
   "library": {
     "title": "Library",
@@ -1862,3 +1874,15 @@
     "mergeHelp": "Move later returns to a topic beside its first occurrence."
   }
 }
+  },
+  "privacy": {
+    "title": "Redaction rules",
+    "full_names": "Match full voiceprint names",
+    "short_names": "Match given names",
+    "scope": "Includes people marked “Add to hotwords”, even if only mentioned in the transcript. Given names are matched when reliably derived, e.g. Vince Carter → VC, Vince → V.",
+    "saved": "Saved to library",
+    "reload": "Reload",
+    "loading": "Loading redaction settings…",
+    "summary": "Speaker initials and masked notes. Apply {{count}} custom rules to the transcript.",
+    "off": "Export original names, notes and transcript text.",
+    "manage": "Manage redaction rules"

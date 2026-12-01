@@ -8,6 +8,7 @@ Downloads are streamed to the client; no server-side full export is created.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -57,10 +58,6 @@ def main() -> None:
         parser.error("--inspect-tags requires --output and synthesis/download")
     if not args.list_imports and bool(args.document) == bool(args.import_id):
         parser.error("Provide a document file or --import-id")
-    if args.retry_parse and not args.import_id:
-        parser.error("--retry-parse requires --import-id")
-    if args.reanalyze and not args.import_id:
-        parser.error("--reanalyze requires --import-id")
     narration = json.loads(args.narration_options.read_text(encoding="utf-8")) if args.narration_options else {}
     if args.no_skip: narration['skip_enabled'] = False
     if args.no_natural_pauses: narration['natural_pauses'] = False
@@ -79,6 +76,15 @@ def main() -> None:
         if args.import_id:
             imported = read("/api/v1/tts/document-imports/" + args.import_id)
             if args.reanalyze:
+        if args.document:
+            with args.document.open("rb") as source:
+                sha = hashlib.file_digest(source, "sha256").hexdigest()
+            match = client.post("/api/v1/tts/document-imports/lookup", json={"sha256":sha, "size_bytes":args.document.stat().st_size})
+            match.raise_for_status()
+            existing = match.json()
+            if existing:
+                args.import_id = existing["id"]
+                print("Using existing import:", args.import_id)
                 response = client.post(f"/api/v1/tts/document-imports/{args.import_id}/reanalyze", headers={"Idempotency-Key":uuid.uuid4().hex})
                 response.raise_for_status()
                 imported = response.json()
@@ -101,6 +107,10 @@ def main() -> None:
                     if response.status_code != 429 or attempt == 2:
                         response.raise_for_status()
                         break
+                    if response.status_code == 409:
+                        detail = response.json()
+                        if isinstance(detail, dict) and detail.get("code") == "document_exists":
+                            response = client.get("/api/v1/tts/document-imports/" + detail["import_id"])
                     time.sleep(max(1, int(response.headers.get("Retry-After", "1"))))
             imported = response.json()
         while imported["state"] in {"queued", "running"}:
