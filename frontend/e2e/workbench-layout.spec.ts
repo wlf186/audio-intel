@@ -264,7 +264,7 @@ for(const locale of ['zh-CN','en-US'])test(`compact library and video reading in
  expect(await page.locator('#main-content').evaluate(e=>e.scrollTop)).toBe(main)
  await noOverflow(page,1280)
  await page.screenshot({path:`/tmp/pc-layout-final-library-${locale}.png`})
- await page.locator('.library-tabs button').last().click()
+ await page.locator('#library-tab-hotwords').click()
  await expect(page.locator('h1')).toHaveCount(1)
  await expect(page.locator('.hotword-editor textarea')).toBeVisible()
  const playback=Promise.withResolvers<void>()
