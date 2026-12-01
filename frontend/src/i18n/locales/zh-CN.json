@@ -1264,11 +1264,11 @@
     "hotwordHelp": "同名人员只同步一份姓名，备注不进入热词；仍有同名人员开启同步时会保留该姓名。"
   },
   "document": {
-    "library": "已导入文档",
-    "retention": "导入文档默认保留，可复用或手动删除。已提交任务有独立快照。",
     "viewExisting": "查看已有记录",
     "useExisting": "使用已有解析",
     "duplicateTitle": "文档已存在",
+    "library": "已导入文档",
+    "retention": "导入文档默认保留，可复用或手动删除。已提交任务有独立快照。",
     "refresh": "刷新列表",
     "noImports": "暂无导入文档",
     "useImport": "使用此文档",
@@ -1385,6 +1385,10 @@
       "skip": "跳过辅助文本",
       "page_number": "页码",
       "note_reference": "脚注／引用标记",
+      "running_header_footer": "重复页眉页脚",
+      "toc_locator": "目录点线与页码",
+      "bibliography": "参考书目",
+      "book_index": "书末索引",
       "note_body": "脚注正文",
       "pauses": "自然段落与章节停顿",
       "help": "勾选的内容仍在预览中显示，合成时跳过。",
@@ -1404,10 +1408,6 @@
       "categories": "全文识别数量"
     },
     "selectionSpoken": "已选 {{count}} 段 · 原文 {{chars, number}} 字符 · 将朗读 {{spoken, number}} 字符"
-      "running_header_footer": "重复页眉页脚",
-      "toc_locator": "目录点线与页码",
-      "bibliography": "参考书目",
-      "book_index": "书末索引",
   },
   "library": {
     "title": "资料库",
@@ -1872,8 +1872,6 @@
     "associatedFrames": "关联画面",
     "regenerateAll": "重新生成议题与正文",
     "mergeHelp": "勾选后，将后续重复议题的内容移到该议题首次出现的位置。"
-  }
-}
   },
   "privacy": {
     "title": "脱敏规则",
@@ -1886,3 +1884,5 @@
     "summary": "发言人姓名缩写、备注遮盖；正文应用 {{count}} 条手工规则",
     "off": "本次按原文导出，保留姓名、备注和正文。",
     "manage": "管理脱敏规则"
+  }
+}

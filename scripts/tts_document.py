@@ -73,9 +73,6 @@ def main() -> None:
             response.raise_for_status()
             print(json.dumps(response.json(), ensure_ascii=False, indent=2))
             return
-        if args.import_id:
-            imported = read("/api/v1/tts/document-imports/" + args.import_id)
-            if args.reanalyze:
         if args.document:
             with args.document.open("rb") as source:
                 sha = hashlib.file_digest(source, "sha256").hexdigest()
@@ -85,6 +82,9 @@ def main() -> None:
             if existing:
                 args.import_id = existing["id"]
                 print("Using existing import:", args.import_id)
+        if args.import_id:
+            imported = read("/api/v1/tts/document-imports/" + args.import_id)
+            if args.reanalyze:
                 response = client.post(f"/api/v1/tts/document-imports/{args.import_id}/reanalyze", headers={"Idempotency-Key":uuid.uuid4().hex})
                 response.raise_for_status()
                 imported = response.json()
@@ -104,13 +104,13 @@ def main() -> None:
                             raise
                         time.sleep(1)
                         continue
-                    if response.status_code != 429 or attempt == 2:
-                        response.raise_for_status()
-                        break
                     if response.status_code == 409:
                         detail = response.json()
                         if isinstance(detail, dict) and detail.get("code") == "document_exists":
                             response = client.get("/api/v1/tts/document-imports/" + detail["import_id"])
+                    if response.status_code != 429 or attempt == 2:
+                        response.raise_for_status()
+                        break
                     time.sleep(max(1, int(response.headers.get("Retry-After", "1"))))
             imported = response.json()
         while imported["state"] in {"queued", "running"}:

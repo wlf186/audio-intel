@@ -1264,11 +1264,11 @@
     "hotwordHelp": "People with the same name contribute one term; notes are not hotwords. The name remains while any matching person has synchronization enabled."
   },
   "document": {
-    "library": "Imported documents",
-    "retention": "Imports are retained until you delete them. Submitted jobs keep independent snapshots.",
     "viewExisting": "View existing import",
     "useExisting": "Use existing analysis",
     "duplicateTitle": "Document already exists",
+    "library": "Imported documents",
+    "retention": "Imports are retained until you delete them. Submitted jobs keep independent snapshots.",
     "refresh": "Refresh list",
     "noImports": "No imported documents",
     "useImport": "Use document",
@@ -1385,6 +1385,10 @@
       "skip": "Skip auxiliary text",
       "page_number": "Page numbers",
       "note_reference": "Footnote / citation markers",
+      "running_header_footer": "Repeated headers and footers",
+      "toc_locator": "Contents page locators",
+      "bibliography": "Bibliography",
+      "book_index": "Book index",
       "note_body": "Footnote text",
       "pauses": "Natural paragraph and chapter pauses",
       "help": "Selected content stays visible in the preview and is skipped during synthesis.",
@@ -1404,10 +1408,6 @@
       "categories": "Occurrences in the document"
     },
     "selectionSpoken": "{{count}} selected · {{chars, number}} source characters · {{spoken, number}} to read"
-      "running_header_footer": "Repeated headers and footers",
-      "toc_locator": "Contents page locators",
-      "bibliography": "Bibliography",
-      "book_index": "Book index",
   },
   "library": {
     "title": "Library",
@@ -1872,8 +1872,6 @@
     "associatedFrames": "Associated frames",
     "regenerateAll": "Regenerate topics and draft",
     "mergeHelp": "Move later returns to a topic beside its first occurrence."
-  }
-}
   },
   "privacy": {
     "title": "Redaction rules",
@@ -1886,3 +1884,5 @@
     "summary": "Speaker initials and masked notes. Apply {{count}} custom rules to the transcript.",
     "off": "Export original names, notes and transcript text.",
     "manage": "Manage redaction rules"
+  }
+}
