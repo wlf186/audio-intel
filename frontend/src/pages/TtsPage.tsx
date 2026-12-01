@@ -1,3 +1,4 @@
+import {ConfirmDialog} from '../components/ConfirmDialog'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
 import {SettingToggleRow} from '../components/SettingToggleRow'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -207,6 +208,19 @@ export function TtsPage({
     () => visibleWorkspaceJobs(ttsJobs, selectedSummary?.id),
     [ttsJobs, selectedSummary?.id],
   )
+  const [confirmCancel,setConfirmCancel]=useState<JobSummary>()
+  const [pendingAction,setPendingAction]=useState('')
+  const [actionError,setActionError]=useState({id:'',message:''})
+  const actOnTask=async(job:JobSummary,cancel:boolean)=>{
+    setPendingAction(job.id)
+    setActionError({id:'',message:''})
+    try{
+      if(cancel)await api.cancel(job.id)
+      else await api.retry(job.id)
+      await refreshJobs()
+    }catch(error){setActionError({id:job.id,message:(error as Error).message})}
+    finally{setPendingAction('');setConfirmCancel(undefined)}
+  }
   const draft = { ...preferences, ...content }
   const person =
     voiceprints.find((item) => item.id === draft.personId) || voiceprints[0]
@@ -1245,23 +1259,26 @@ export function TtsPage({
         data-module="RENDER_QUEUE / Q_02"
       >
         <aside className="tts-task-list">
-          <h2>{t('tts.workspace.recentTasks')}</h2>
+          <header className="tts-list-heading"><h2>{t('tts.workspace.recentTasks')}</h2>
+            <button type="button" className="button" aria-label={t('tts.workspace.manageTasks')} onClick={onManageJobs}>{t('tts.workspace.allTasks')} ›</button>
+          </header>
           <ResourceStatePanel state={jobsError?'error':jobsReady?'ready':'loading'} loadingLabel={t('tts.workspace.loadingTasks')} errorLabel={jobsError} retry={()=>void refreshJobs()}/>
           {jobsReady&&visibleJobs.length?<>
             <label className="tts-task-picker">{t('tts.workspace.selectTask')}<select value={selectedSummary?.id||''} onChange={event=>{const job=visibleJobs.find(item=>item.id===event.target.value);if(job)onSelect(job)}}>
               {!selectedSummary?<option value="">{t('tts.workspace.selectTask')}</option>:null}
               {visibleJobs.map(job=><option key={job.id} value={job.id}>{job.display_name} · {t(`jobs.states.${job.state}`)}</option>)}
             </select></label>
-            <div className="tts-recent-jobs">{visibleJobs.map(job=><JobMini key={job.id} job={job} isSelected={job.id===selectedSummary?.id} onOpen={onSelect}/>)}</div>
+            <div className="tts-recent-jobs">{visibleJobs.map(job=><JobMini key={job.id} job={job} resultList isSelected={job.id===selectedSummary?.id} onOpen={onSelect}/>)}</div>
           </>:jobsReady&&!jobsError?<p>{t('tts.results.empty')}</p>:null}
-          <button type="button" className="button tts-manage-jobs" onClick={onManageJobs}>{t('tts.workspace.manageTasks')}</button>
+
         </aside>
         <div className="tts-result-detail" hidden={!jobsReady&&!selectedSummary}>
-        <h2>{t('tts.workspace.taskDetail')}</h2>
+        {confirmCancel&&<ConfirmDialog title={t('document.cancelPrompt')} description={confirmCancel.display_name} confirmLabel={t('jobs.history.cancelTask')} danger busy={!!pendingAction} onClose={()=>setConfirmCancel(undefined)} onConfirm={()=>void actOnTask(confirmCancel,true)}/>}
         {selectedSummary&&selectedSummary.state!=='succeeded'?<div className="tts-task-status" role="status">
           <JobMini job={selectedSummary} onOpen={onManageJobs}/>
           {selectedSummary.error_message?<p className="error">{selectedSummary.error_message}</p>:null}
-          <p>{t(selectedSummary.state==='queued'||selectedSummary.state==='running'?'tts.workspace.pendingResult':'tts.workspace.terminalResult')}</p>
+          {['queued','running'].includes(selectedSummary.state)?<button disabled={!!pendingAction||selectedSummary.stage==='cancelling'} onClick={()=>setConfirmCancel(selectedSummary)}>{t('jobs.history.cancelTask')}</button>:<button disabled={!!pendingAction} onClick={()=>void actOnTask(selectedSummary,false)}>{t('common.actions.retry')}</button>}
+          {actionError.id===selectedSummary.id&&<p role="alert">{actionError.message}</p>}
         </div>:selectedJobId&&!selectedSummary&&jobsReady?<p role="status">{t('tts.workspace.taskUnavailable')}</p>:!jobsReady&&!selectedSummary?<ResourceStatePanel state={jobsError?'error':'loading'} loadingLabel={t('tts.workspace.loadingTasks')} errorLabel={jobsError} retry={()=>void refreshJobs()}/>:
         selectedSummary && (!jobDetails[selectedSummary.id] || jobDetails[selectedSummary.id]?.state === 'loading') ? (
           <div className="empty small" role="status">
@@ -1276,16 +1293,18 @@ export function TtsPage({
           </div>
         ) : selected?.result ? (
           <div className="audio-card">
-            <div>
-              <b>{selected.display_name}</b>
+            <header className="tts-result-head"><div><h2>{selected.display_name}</h2>
+              <small>{t('jobs.states.succeeded')} · {selected.result.document?`${selected.result.document.sections.length} ${t('document.chapters')} · `:''}{typeof selected.result.duration==='number'?formatTime(selected.result.duration,false):''}</small></div>
+              {selected.result.document&&<a className="button primary" href={`/api/v1/jobs/${selected.id}/document/download?mode=reader`} target="_blank" rel="noreferrer">{t('document.openBook')}</a>}</header>
+            <details className="tts-synthesis-info"><summary>{t('document.synthesisDetails')}</summary>
               <span>
                 {selected.result.sequence ? t('tts.results.sequence',{count:selected.result.sequence.items.length}) : (typeof selected.request.voiceprint_person_name==='string'?voiceprintPersonLabel({name:selected.request.voiceprint_person_name,note:typeof selected.request.voiceprint_person_note==='string'?selected.request.voiceprint_person_note:undefined}):selected.result.speaker) || (selected.request.voice_mode === 'voice_design' ? t('tts.results.designedVoice') : t('tts.results.clonedVoice'))} ·{' '}
-                {selected.result.model_name || selected.result.model || (selected.request.model as string | undefined) || 'Qwen3-TTS 0.6B'} ·{' '}
+                {selected.result.model_name || selected.result.model || (selected.request.model as string | undefined) || ''} ·{' '}
                 {selected.result.duration}s ·{' '}
                 {(
                   selected.result.compute_device ||
                   selected.request.compute_device ||
-                  'gpu'
+                  ''
                 )
                   .toString()
                   .toUpperCase()}{' '}
@@ -1298,7 +1317,7 @@ export function TtsPage({
               {selected.result.instruct ? (
                 <small className="tts-result-instruction">{t('tts.results.instruction',{value:selected.result.instruct})}</small>
               ) : null}
-            </div>
+            </details>
             {selected.result.document ? <DocumentResults key={selected.id} jobId={selected.id} result={selected.result.document} artifacts={selected.result.artifacts} active={workspaceView==='results'}/> : selected.result.sequence ? (
               <ol className="tts-sequence-results">
                 {selected.result.sequence.items.map(item => (

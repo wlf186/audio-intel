@@ -159,6 +159,22 @@ def test_document_contract_checkpoint_resume_streams_and_purge(document_client,m
     endpoint = f"/api/v1/jobs/{job['id']}/document/download"
     whole = client.get(endpoint, params={"mode":"html_complete"})
     assert whole.status_code == 200 and 'data-at="' in whole.text
+    import av
+    import re
+    for mode in ("complete", "html_complete"):
+        response = client.get(endpoint, params={"mode":mode, "quality":"compact"})
+        assert response.status_code == 200
+        assert "-lite." in response.headers["content-disposition"]
+        payloads = [response.content] if mode == "complete" else [
+            base64.b64decode(block, validate=True) for block in
+            re.findall(rb'<script type="application/octet-stream" id="audio\d+">(.*?)</script>', response.content)
+        ]
+        assert len(payloads) == (1 if mode == "complete" else len(files))
+        for payload in payloads:
+            with av.open(io.BytesIO(payload)) as audio:
+                assert audio.streams.audio[0].bit_rate == 32000
+                assert next(audio.decode(audio=0)).samples > 0
+    assert client.get(endpoint, params={"mode":"reader", "quality":"compact"}).status_code == 422
     archived = client.get(endpoint, params={"mode":"html_sections"})
     with zipfile.ZipFile(io.BytesIO(archived.content)) as archive:
         for section, (name, path) in zip(result['document']['sections'], files, strict=True):

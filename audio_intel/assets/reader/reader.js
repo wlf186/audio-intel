@@ -40,6 +40,49 @@
     if(!options.contains(event.target) && !get('more').contains(event.target))showOptions(false)
     if(nav.classList.contains('open') && !nav.contains(event.target) && !menu.contains(event.target))drawer(false)
   })
+  const manual=get('copy-manual')
+  const field=manual.querySelector('textarea')
+  manual.querySelector('button').onclick=()=>manual.close()
+  manual.onclose=()=>{field.value='';get('copy').focus()}
+  function transcriptText(version){
+    const selector=version==='original'?'[data-copy="original"]':'[data-copy="primary"],[data-copy="draft"]'
+    const lines=[]
+    for(const paragraph of article.querySelectorAll(selector)){
+      const copy=paragraph.cloneNode(true)
+      copy.querySelectorAll('.stamp,.source-time').forEach(node=>node.remove())
+      const text=copy.textContent
+      if(!text.trim())continue
+      const speech=paragraph.closest('.speech')
+      const start=speech.querySelector('.clock summary').textContent
+      const speaker=speech.querySelector('header strong').textContent
+      lines.push('['+start+'] '+(speaker?speaker+'：':'')+text)
+    }
+    return lines.join('\n\n')
+  }
+  let feedbackTimer
+  for(const button of document.querySelectorAll('[data-copy-version]')){
+    button.onclick=async()=>{
+      const text=transcriptText(button.dataset.copyVersion)
+      const en=document.documentElement.lang==='en-US'
+      const status=get('copy-status')
+      clearTimeout(feedbackTimer)
+      showOptions(false)
+      if(!text){status.textContent=en?'No transcript text':'没有可复制的发言';return}
+      status.textContent=''
+      try{
+        await navigator.clipboard.writeText(text)
+      }catch{
+        field.value=text
+        manual.showModal()
+        field.focus()
+        field.select()
+        try{if(!document.execCommand('copy'))return}catch{return}
+        manual.close()
+      }
+      status.textContent=en?'Copied':'已复制'
+      feedbackTimer=setTimeout(()=>{status.textContent=''},2400)
+    }
+  }
   const box=get('lightbox')
   const zoom=get('zoom')
   function imageSize(actual){

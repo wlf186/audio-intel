@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .ui_theme import stylesheet
-from .document_download import Sink
+from .document_download import Sink, compact_mp3
 from .document_narration import NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
@@ -101,7 +101,7 @@ class Book:
         self.skips = OmittedRanges(skipped_ranges(self.manifest, NarrationOptions.model_validate(options)) if options else [])
         self.notes = sorted((a['start'],a['end']) for a in self.manifest.get('annotations',[]) if a['kind']=='note_body')
 
-    def html(self, sections, *, online=False, single=False):
+    def html(self, sections, *, online=False, single=False, compact=False):
         title = sections[0]['title'] if single else self.title
         js = (ASSETS/'book.js').read_text(encoding='utf-8')
         css = stylesheet() + (ASSETS/'book.css').read_text(encoding='utf-8')
@@ -123,7 +123,7 @@ class Book:
         show_title = not single or self.text[first['start']:first['end']].split('\n',1)[0].strip() != title
         masthead = f'<h1>{escape(title)}</h1>' if show_title else ''
         seconds = round(sum(s['duration'] for s in sections))
-        yield f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; media-src {media}; base-uri 'none'; form-action 'none'"><title>{escape(title)}</title><style>{css}</style><body data-book="{escape(self.id)}" data-single="{int(single)}"><header><button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button></header><nav id="toc" aria-label="章节目录"><strong>目录</strong>{nav}</nav><main>{heading}{masthead}<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'''.encode()
+        yield f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; media-src {media}; base-uri 'none'; form-action 'none'"><title>{escape(title)}</title><style>{css}</style><body data-book="{escape(self.id)}" data-single="{int(single)}"><header><button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button><div class="font-tools"><button id="smaller" aria-label="缩小字号">A−</button><button id="font-reset" aria-label="恢复默认字号">100%</button><button id="larger" aria-label="放大字号">A+</button></div></header><nav id="toc" aria-label="章节目录"><strong>目录</strong>{nav}</nav><main>{heading}{masthead}<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'''.encode()
         for i,s in enumerate(sections):
             name = s['artifact_name']
             source = self.source[s['id']]
@@ -159,11 +159,21 @@ class Book:
             yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(s["title"])}">{subtitle}<button class="chapter">从本段听</button><article>{body}</article></section>'.encode()
             if not online:
                 yield b'<script type="application/octet-stream" id="audio'+str(i).encode()+b'">'
-                with self.paths[name].open('rb') as audio:
-                    while block := audio.read(3*65536):
-                        yield base64.b64encode(block)
+                if compact:
+                    remainder = b''
+                    for block in compact_mp3([(name, self.paths[name])]):
+                        data = remainder + block
+                        end = len(data) - len(data) % 3
+                        yield base64.b64encode(data[:end])
+                        remainder = data[end:]
+                    if remainder:
+                        yield base64.b64encode(remainder)
+                else:
+                    with self.paths[name].open('rb') as audio:
+                        while block := audio.read(3*65536):
+                            yield base64.b64encode(block)
                 yield b'</script>'
-        yield ('''</main><footer><div class="now"><span id="status" role="status"></span><button id="follow" hidden>回到正在朗读</button></div><input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置"><div class="buttons"><button id="play">开始听</button><button id="back">回听 10 秒</button><select id="speed" aria-label="倍速">'''+''.join(f'<option value="{n}" {"selected" if n==1 else ""}>{n}×</option>' for n in (.75,1,1.25,1.5,1.75,2))+'''</select><time></time><button id="more" aria-expanded="false">更多</button></div><div id="extras" hidden><button id="prev" disabled>上一片段</button><button id="restart" disabled>重播本片段</button><button id="next" disabled>下一片段</button><button id="undo" disabled>返回跳播前</button></div></footer><audio preload="metadata"></audio><script>'''+js+'</script></body></html>').encode()
+        yield ('''</main><footer><div class="now"><span id="status" role="status"></span><button id="follow" hidden>回到正在朗读</button></div><input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置"><div class="buttons"><button id="play">开始听</button><button id="back">回听 10 秒</button><button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">倍速 1.0×</button><time></time><button id="more" aria-expanded="false">更多</button></div><div id="speed-panel" hidden><label for="speed">播放倍速</label><input id="speed" type="range" min=".5" max="3" step=".1" value="1"><button id="speed-reset">恢复 1.0×</button><label id="pitch-option"><input id="lower-pitch" type="checkbox">慢放时让声音更低沉</label></div><div id="extras" hidden><button id="prev" disabled>上一片段</button><button id="restart" disabled>重播本片段</button><button id="next" disabled>下一片段</button><button id="undo" disabled>返回跳播前</button></div></footer><audio preload="metadata"></audio><script>'''+js+'</script></body></html>').encode()
 
     def archive(self):
         sink = Sink()

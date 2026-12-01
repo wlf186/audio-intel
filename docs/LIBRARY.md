@@ -2,7 +2,7 @@
 
 在主导航打开“资料库”，用“声纹库 / 热词库 / 脱敏规则”子页管理资料。声纹人员和各模块的人员下拉框按完整拼音或拉丁字母排序，同名按备注、ID 稳定排序；中文姓氏采用常见姓氏读音（如单 shan、曾 zeng、区 ou），数字和符号放到最后的 `#` 组。人员列表右侧仅显示有人员的字母 / # 索引只滚动人员列表，不改变当前选中人员。旧 `#voiceprints`、`#hotwords` 链接会转到对应资料库子页。
 
-The Library navigation contains Voiceprints and Hotwords tabs. Person lists and pickers share server-side full-pinyin/Latin ordering, common surname readings and stable name/note/ID ties. Numbers and symbols belong to the final `#` group. The alphabet rail scrolls the person list without changing the selected person. Legacy hashes redirect to the matching tab.
+The Library navigation contains Voiceprints, Hotwords and Redaction Rules tabs. Person lists and pickers share server-side full-pinyin/Latin ordering, common surname readings and stable name/note/ID ties. Numbers and symbols belong to the final `#` group. The alphabet rail scrolls the person list without changing the selected person. Legacy hashes redirect to the matching tab.
 
 ## 从 A 服务器恢复到 B / Restore on another server
 
@@ -56,11 +56,11 @@ A `completed` receipt records the committed database transaction. While retired-
 
 每人只属于一个分组；升级前已有人员默认“未分组”；界面新增人员默认当前分组（全部人员视图默认“未分组”），新建／编辑弹窗可指定归属。可新增、重命名自建分组，并在“全部人员”或分组视图中勾选、全选当前列表、批量移动或确认后永久删除。批量移动失败不部分生效；批量删除逐人报告失败并保留勾选，活动样本导入和音频读取仍受保护。删除分组只将人员移回“未分组”，不删除人员或样本；内置组不可重命名或删除。拼音索引只作用于当前人员列表。
 
-ZIP v2 包含分组及归属，仍接受 v1。v1 新人员进入“未分组”；v2 合并按规范化组名匹配，已有同身份人员保留目标端分组并提示差异，替换恢复包内归属。分组变化使旧预览失效，需重新预览。导入统计中的分组数只计自建组。资料库替换备份与升级临时 SQLite 备份分别管理。
+v2 起，资料包包含分组及归属。v1 新人员进入“未分组”；v2/v3 合并按规范化组名匹配，已有同身份人员保留目标端分组并提示差异，替换恢复包内归属。分组变化使旧预览失效，需重新预览。导入统计中的分组数只计自建组。资料库替换备份与升级临时 SQLite 备份分别管理。
 
 ASR 默认使用全部分组，手动多选会长期记忆，提交时固定人员 ID；之后移动或新增人员不改变排队任务。资料库替换及恢复 ASR 默认配置恢复全部分组。已完成识别、TTS 参考及历史请求快照保持原样。从音视频转写结果添加样本时，新建人员可选择已有分组，默认“未分组”，与资料库筛选无关；弹窗重新打开后重置，选择已有人员不会改变其分组。
 
-English: Each person belongs to one group. Ungrouped is built-in and is the default for existing people and new people created in the all-people view. Library creation/editing can choose a group; new people default to the currently filtered group. Audio/video enrollment defaults new people to Ungrouped regardless of library filtering, allows selecting an existing group, and resets the draft on reopening; existing people keep their membership. Filter and select people for atomic batch moves or confirmed per-person deletes. Group deletion moves members to Ungrouped without removing samples. ZIP v2 preserves groups, with v1 imports supported. Merge matches group names, retains existing target memberships with warnings, and replacement restores source membership; changed groups invalidate previews. Group counts exclude Ungrouped. ASR scope is snapshotted at acceptance. Persistent browser choices reset to all on library replacement; historical tasks remain unchanged.
+English: Each person belongs to one group. Ungrouped is built-in and is the default for existing people and new people created in the all-people view. Library creation/editing can choose a group; new people default to the currently filtered group. Audio/video enrollment defaults new people to Ungrouped regardless of library filtering, allows selecting an existing group, and resets the draft on reopening; existing people keep their membership. Filter and select people for atomic batch moves or confirmed per-person deletes. Group deletion moves members to Ungrouped without removing samples. ZIP v2 and v3 preserve groups. Merge matches group names, retains existing target memberships with warnings, and replacement restores source membership; changed groups invalidate previews. Group counts exclude Ungrouped. ASR scope is snapshotted at acceptance. Persistent browser choices reset to all on library replacement; historical tasks remain unchanged.
 
 ## 查找与导入操作 / Finding people and importing
 
@@ -82,4 +82,4 @@ English: Enrollment offers Original (default on every open) and Enhanced indepen
 
 ## 脱敏规则 / Redaction rules
 
-完整包包括共享关键词、全名和去姓开关。合并以目标库已有规则和开关为准，未配置的目标采用包内设置；替换恢复包内配置。v1/v2 包保留当前脱敏配置。两种人名形式都来自已勾选「加入热词库」的人员，按实际称呼缩写。手工规则最多 100 条，同词优先；支持空替换值。关闭脱敏后按原文导出。
+完整包包括共享关键词、全名和去姓开关。合并追加目标库尚未配置的原词；同一原词的冲突保留目标库替换值。人名开关沿用目标库配置，目标从未保存配置时采用包内设置；替换恢复包内配置。v1/v2 包保留当前脱敏配置。两种人名形式都来自已勾选「加入热词库」的人员，按实际称呼缩写。手工规则最多 100 条，同词优先；支持空替换值。关闭脱敏后按原文导出。

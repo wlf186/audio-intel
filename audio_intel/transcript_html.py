@@ -7,7 +7,7 @@ from threading import Lock
 
 from .ui_theme import stylesheet
 from .reading_outline import sections, export_headings
-from .transcript import comparison_source_text, insight_label, paragraphs, join_text
+from .transcript import insight_label, paragraphs, join_text
 from .transcript_diff import text_changes
 from .utils import timecode
 
@@ -153,15 +153,19 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
                     fragments.append(escape(text))
                 content = ''.join(fragments)
             if 'original_text' in p:
-                source = escape(comparison_source_text(p))
+                source = '\n'.join(
+                    f'<span class="source-time">[{period(row)}] </span>{escape(row["text"])}'
+                    for row in p.get('sources', [])
+                ) or escape(p['original_text'])
                 if result.get('optimization_policy', 0) < 6:
                     left, right = text_changes(p['original_text'], p['text'])
                     def changed(tokens, tag):
                         return ''.join(f'<{tag}>{escape(t)}</{tag}>' if flag else escape(t) for t, flag in tokens)
                     source, content = changed(left, 'del'), changed(right, 'ins')
-                add(f'<div class="pair"><details class="source" open><summary>{tr("对应原文","Original")}</summary><p>{source}</p></details><div><b>{tr("优化稿","Optimized")}</b><p>{content}</p></div></div>')
+                draft_attr = '' if p.get('omitted') else ' data-copy="draft"'
+                add(f'<div class="pair"><details class="source" open><summary>{tr("对应原文","Original")}</summary><p data-copy="original">{source}</p></details><div><b>{tr("优化稿","Optimized")}</b><p{draft_attr}>{content}</p></div></div>')
             else:
-                add(f'<p>{content}</p>')
+                add(f'<p data-copy="primary">{content}</p>')
             if p.get('review_note'):
                 add(f'<details open><summary>{tr("核对说明","Review notes")}</summary><p>{escape(p["review_note"])}</p></details>')
             if 'class="stamp"' in content:
@@ -205,6 +209,10 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     search_icon = icon('<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>')
     menu_icon = icon('<path d="M3 6h18M3 12h18M3 18h18"/>')
     print_icon = icon('<path d="M7 8V3h10v5M7 16H4V9h16v7h-3M7 14h10v7H7z"/>')
+    original = result.get('text_version', 'original') == 'original'
+    copy_label = tr('复制原文', 'Copy original') if original else tr('复制优化稿', 'Copy draft')
+    secondary = (f'<button data-copy-version="original">{tr("复制原文","Copy original")}</button>'
+                 if result.get('text_version') == 'comparison' else '')
     add(f'''<!doctype html><html lang="{locale}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'">
@@ -216,8 +224,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
 <button id="find" aria-expanded="false" aria-controls="searchbox">{search_icon}{tr("搜索","Search")}</button>
 <div id="searchbox">{search_icon}<input id="query" type="search" aria-label="{tr("搜索文稿","Search transcript")}" placeholder="{tr("搜索文稿","Search transcript")}">
 <output id="count"></output><button id="prev" hidden aria-label="{tr("上一处","Previous match")}">↑</button><button id="next" hidden aria-label="{tr("下一处","Next match")}">↓</button></div>
-{summary_control}<button id="more" aria-expanded="false" aria-controls="options">··· {tr("更多","More")}</button><div id="options" hidden><button id="print">{print_icon}{tr("打印","Print")}<span> / {tr("另存为 PDF","Save as PDF")}</span></button></div></div>
-<div class="masthead"><h1>{title}</h1><small>{version}{duration}</small></div>
+<button id="copy" data-copy-version="primary">{copy_label}</button>{summary_control}<button id="more" aria-expanded="false" aria-controls="options">··· {tr("更多","More")}</button><div id="options" hidden>{secondary}<button id="print">{print_icon}{tr("打印","Print")}<span> / {tr("另存为 PDF","Save as PDF")}</span></button></div></div>
+<output id="copy-status" role="status"></output><dialog id="copy-manual"><label>{tr("请手动复制已选文字","Copy the selected text manually")}<textarea readonly></textarea></label><button>{tr("关闭","Close")}</button></dialog><div class="masthead"><h1>{title}</h1><small>{version}{duration}</small></div>
 <article>{escape(result.get("review_notice") or "")}''')
     parts.append(body)
     add(f'</article></main><dialog id="lightbox" aria-label="{tr("查看画面","View frame")}"><div class="viewer-tools"><button id="frame-close" autofocus>{tr("关闭","Close")}</button><button id="zoom" data-fit="{tr("适应屏幕","Fit to screen")}" data-actual="{tr("原始尺寸","Actual size")}"></button></div><div class="frame-view"><img alt=""></div></dialog><script>{js}</script></html>')

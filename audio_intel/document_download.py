@@ -153,3 +153,27 @@ def mp3_stream(files: list[tuple[str, Path]], metadata: dict[str, str] | None = 
                         yield sink.drain()
     if sink.pending:
         yield sink.drain()
+
+
+def compact_mp3(files: list[tuple[str, Path]], metadata: dict[str, str] | None = None) -> Iterator[bytes]:
+    """Encode continuously across chapter boundaries, retaining only a small output buffer."""
+    import av
+
+    sink = Sink()
+    with av.open(sink, "w", format="mp3", options={"write_xing": "0", "id3v2_version": "3"}) as target:
+        target.metadata.update(metadata or {})
+        stream = target.add_stream("libmp3lame", rate=24000)
+        stream.layout = "mono"
+        stream.bit_rate = 32000
+        for _, path in files:
+            with av.open(str(path)) as source:
+                for frame in source.decode(audio=0):
+                    frame.pts = None
+                    for packet in stream.encode(frame):
+                        target.mux(packet)
+                    if len(sink.pending) >= 16384:
+                        yield sink.drain()
+        for packet in stream.encode():
+            target.mux(packet)
+    if sink.pending:
+        yield sink.drain()

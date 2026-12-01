@@ -43,3 +43,14 @@ nav .subhead{padding-left:32px;color:var(--muted)}
 .note{font-size:15px}
 article h1,article h2{margin-bottom:.5em}
 #status{max-width:75%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+header,.font-tools{display:flex;align-items:center}
+.font-tools{margin-left:auto;font:15px var(--font-reading)}
+main{font-size:calc(1em * var(--book-scale,1))}
+main h1{font-size:calc(clamp(32px,3.5vw,48px) * var(--book-scale,1))}
+main h2{font-size:calc(clamp(23px,2vw,29px) * var(--book-scale,1))}
+main h3{font-size:calc(19px * var(--book-scale,1))}
+main .note,main .note summary{font-size:calc(15px * var(--book-scale,1))}
+#speed-panel{position:absolute;bottom:100%;right:0;width:min(290px,100%);padding:12px;background:var(--reader-paper);border:1px solid var(--line)}
+#speed-panel input[type=range]{display:block;width:100%;height:44px;accent-color:var(--green)}
+#pitch-option:not([hidden]){display:flex;align-items:center;min-height:44px}

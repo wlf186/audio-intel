@@ -28,6 +28,7 @@ def main() -> None:
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--retry-parse", action="store_true", help="Explicitly retry a failed retained import")
     parser.add_argument("--section-id", help="Section for html_section (defaults to the first selected section)")
+    parser.add_argument("--quality", choices=("original", "compact"), default="original")
     parser.add_argument("--download-mode", choices=("sections", "complete", "html_complete", "html_sections", "html_section"), default="sections")
     parser.add_argument("--base-url", default="http://127.0.0.1:20810")
     parser.add_argument("--device", choices=("cpu", "gpu"), default="gpu")
@@ -47,6 +48,8 @@ def main() -> None:
     parser.add_argument("--output", type=Path, help="Local destination for the selected HTML, MP3 or ZIP download")
     parser.add_argument("--inspect-tags", action="store_true", help="Read MP3 metadata from the saved download (requires --output)")
     args = parser.parse_args()
+    if args.quality == "compact" and args.download_mode not in {"complete", "html_complete"}:
+        parser.error("Compact quality requires --download-mode complete or html_complete")
     reference = {}
     if args.reference_start_seconds is not None or args.reference_end_seconds is not None:
         start, end = args.reference_start_seconds, args.reference_end_seconds
@@ -149,7 +152,7 @@ def main() -> None:
             name = job["result"]["document"]["sections"][0]["artifact_name"]
             print(json.dumps(read(f"/api/v1/jobs/{job['id']}/artifacts/{quote(name, safe='')}/waveform")))
         if args.output:
-            with client.stream("GET", f"/api/v1/jobs/{job['id']}/document/download", params={"mode": args.download_mode, **({"section_id": args.section_id or job["result"]["document"]["sections"][0]["id"]} if args.download_mode=="html_section" else {})}) as response:
+            with client.stream("GET", f"/api/v1/jobs/{job['id']}/document/download", params={"quality": args.quality, "mode": args.download_mode, **({"section_id": args.section_id or job["result"]["document"]["sections"][0]["id"]} if args.download_mode=="html_section" else {})}) as response:
                 response.raise_for_status()
                 with args.output.open("wb") as target:
                     for chunk in response.iter_bytes(256 * 1024):

@@ -260,3 +260,32 @@
 .document-narration-dialog .document-narration-kinds input{width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:var(--cyan)}
 .document-narration-kinds small{white-space:nowrap}
 .document-narration-kinds:disabled label{opacity:.65;cursor:default}
+
+.tts-result-detail .audio-card{display:flex;flex-direction:column;gap:16px;padding:clamp(12px,2vw,28px)}
+.tts-result-detail .audio-card::before{content:none}
+.tts-result-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.tts-result-head h2{font-size:clamp(19px,2vw,28px);margin:0 0 4px}
+.tts-result-head .button{width:auto;flex:none;margin:0}
+.tts-synthesis-info{order:5}
+.tts-synthesis-info small{display:block}
+.tts-result-detail summary{cursor:pointer;min-height:44px;padding:12px 0}
+.book-exports{width:100%;border-collapse:collapse;margin:16px 0}
+.book-exports caption{text-align:start;font-weight:700;padding:8px 0}
+.book-exports th,.book-exports td{border-bottom:1px solid var(--line);padding:5px;text-align:start}
+.book-exports thead th{color:var(--muted);font-weight:500}
+.audio-card .book-exports .button{margin:0;text-align:center;white-space:normal;font-variant-numeric:tabular-nums}
+.tts-task-list .job-mini.succeeded .progress,.tts-task-list .job-mini.succeeded em{display:none}
+.tts-task-list .job-mini.selected{outline:1px solid var(--cyan)}
+@media(max-width:600px){.book-exports{font-size:13px}.book-exports td{padding:3px}.book-exports .button{padding:6px 3px}.tts-task-list h2{display:none}.tts-task-list .tts-manage-jobs{width:auto;margin-top:4px}}
+.tts-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.tts-list-heading h2{margin:0}
+.tts-list-heading .button{color:var(--cyan);min-height:44px}
+@media(max-width:1199px){.tts-task-list{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}.tts-task-list .tts-list-heading{grid-column:2;grid-row:1;margin:0}.tts-task-list .tts-list-heading h2{display:none}.tts-task-picker{grid-column:1;grid-row:1}.tts-task-list>[role]{grid-column:1/-1}}
+.tts-result-detail .tts-result-head > .button{width:auto;max-width:50%;margin:0;padding:10px 14px;white-space:normal}
+.tts-result-head > div{min-width:0}
+
+.book-extra fieldset{min-width:0;margin:12px 0;padding:12px;border:1px solid var(--line)}
+.book-extra legend{max-width:100%;padding:0 6px;color:var(--text);font-weight:600}
+.book-extra fieldset p{margin:0 0 8px}
+.part-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+.audio-card .part-links .button{margin:0;min-height:44px;white-space:normal}

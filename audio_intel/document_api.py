@@ -150,7 +150,7 @@ def capabilities(config: Any) -> dict[str, Any]:
             "default_target_section_chars": 10000, "min_target_section_chars": 1000, "max_target_section_chars": 50000,
             "narration": {"version": narration.VERSION, "skip_kinds": list(narration.KINDS), "defaults": narration.NarrationOptions().model_dump(), "reanalysis": True, "max_overrides": 1000, "offset_unit": "unicode_codepoint"},
             "segmentation_modes": ["auto", "length"], "audio_format": "mp3", "resume": True,
-            "download_modes": ["sections", "complete", "html_complete", "html_sections", "html_section"], "streaming_downloads": True, "batch_download_range": False}
+            "compact_download_modes": ["complete", "html_complete"], "download_modes": ["sections", "complete", "html_complete", "html_sections", "html_section"], "streaming_downloads": True, "batch_download_range": False}
 
 
 def import_root(config: Any, identifier: str) -> Path:
@@ -559,14 +559,17 @@ def register(app: FastAPI, api: Any) -> None:
         mode: Annotated[Literal["sections", "complete", "html_complete", "html_sections", "html_section", "reader"],
                         Query(description="下载或在线阅读 / MP3 ZIP (sections), complete MP3, standalone book (html_complete), chapter HTML ZIP (html_sections), standalone chapter (html_section), or online reader.")],
         section_id: Annotated[str | None, Query(description="单章 ID / Required only for html_section. Use the id from result.document.sections.")] = None,
+        quality: Literal["original", "compact"] = "original",
         _: None = auth,
     ):
-        from .document_download import lease, zip_stream, mp3_stream, validate_mp3
+        from .document_download import compact_mp3, lease, zip_stream, mp3_stream, validate_mp3
         job = await run_in_threadpool(api.job_or_404, job_id)
         if job["request"].get("purpose") != "tts_document" or job["state"] != "succeeded":
             raise HTTPException(409, "Document synthesis has not completed")
         if (mode == "html_section") != (section_id is not None):
             raise HTTPException(422, "Only html_section requires section_id")
+        if quality == "compact" and mode not in {"complete", "html_complete"}:
+            raise HTTPException(422, "Compact quality is available for complete MP3 and HTML downloads")
         selected_name = None
         if section_id is not None:
             selected_name = next((s["artifact_name"] for s in job["result"]["document"]["sections"] if s["id"] == section_id), None)
@@ -597,17 +600,21 @@ def register(app: FastAPI, api: Any) -> None:
             if mode in {"complete", "sections"}:
                 from .document_metadata import tags
                 metadata = tags(job["request"], job["request"]["document"]["title"] + " · 完整音频")
-                iterator = zip_stream(files) if zipped else mp3_stream(files, metadata)
+                encoder = compact_mp3 if quality == "compact" else mp3_stream
+                iterator = zip_stream(files) if zipped else encoder(files, metadata)
             else:
                 from .audiobook import Book
                 try:
                     book = await run_in_threadpool(Book, job, config.jobs_dir / job_id, files, section_id)
                 except (OSError, ValueError) as exc:
                     raise HTTPException(409, "Document snapshot unavailable") from exc
-                iterator = book.archive() if zipped else book.html(book.sections, online=mode=="reader", single=bool(selected_name))
+                iterator = book.archive() if zipped else book.html(book.sections, online=mode=="reader", single=bool(selected_name), compact=quality=="compact")
                 media_type = "application/zip" if zipped else "text/html"
                 filename = (Path(selected_name).with_suffix(".html").name if selected_name else
                             api.safe_filename(book.title) + ("-HTML.zip" if zipped else ".html"))
+
+            if quality == "compact":
+                filename = Path(filename).stem + "-lite" + Path(filename).suffix
 
             def next_chunk():
                 return next(iterator, None)
@@ -643,7 +650,7 @@ def enrich_document_docs(schema: dict[str, Any]) -> None:
         ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按偏移读取正文，每次最多 20000 字符。", "Lazily read canonical text by character offset, at most 20000 characters per response."),
         ("/api/v1/tts/document-jobs", "post"): ("提交文档分段 TTS，共享现有队列及音色能力。完成段持久化为 MP3，重试时保留。", "Submit document_import_id, preview_revision and unique section_ids with the preview segmentation settings. One shared model, language, device and voice configuration; existing voice capabilities apply. Reject undeclared fields. MP3 only; completed sections persist across manual retry. Requires Idempotency-Key (202/200/409) and normal queue/disk admission (429). Full text is snapshotted on disk rather than request JSON."),
         ("/api/v1/jobs/{job_id}/document/sections", "get"): ("分页查看分段检查点及完成状态。", "Read paginated section checkpoints, including pending/generating/complete state, retry count and completed artifact metadata."),
-        ("/api/v1/jobs/{job_id}/document/download", "get"): ("按需流式下载 MP3、有声书 HTML 或各自的分段 ZIP。reader 在线阅读，html_section 需 section_id。", "Stream ZIP64 sections, complete MP3, self-contained HTML or a ZIP of independent section HTML files. Mode reader opens an inline audiobook; html_section requires section_id. No re-synthesis, re-encoding or stored export. Batch downloads do not support Range; restart interrupted batch downloads from the beginning. Individual MP3 artifacts support Range. Bounded backpressure, download concurrency admission (429), disconnect cleanup and purge exclusion apply."),
+        ("/api/v1/jobs/{job_id}/document/download", "get"): ("按需流式下载 MP3、有声书 HTML 或各自的分段 ZIP。reader 在线阅读，html_section 需 section_id。", "Stream ZIP64 sections, complete MP3, self-contained HTML or a ZIP of independent section HTML files. Mode reader opens an inline audiobook; html_section requires section_id. Use quality=compact for 32 kbps MP3 in complete and html_complete. On-demand CPU transcoding with no stored export. Batch downloads do not support Range; restart interrupted batch downloads from the beginning. Individual MP3 artifacts support Range. Bounded backpressure, download concurrency admission (429), disconnect cleanup and purge exclusion apply."),
     }
     for (path, method), (zh, en) in descriptions.items():
         operation = schema["paths"][path][method]

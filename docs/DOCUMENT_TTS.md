@@ -8,7 +8,7 @@
 
 每个任务使用同一模型、语言、设备和音色配置，并进入现有 TTS 队列。所有现有音色能力限制继续适用。服务只持久保存逐段的单声道 96 kbps MP3、文档快照和检查点，不保存长 WAV、完整 MP3 或 ZIP。每段完成后记录大小及 SHA-256；取消、失败或服务重启后手动重试，验证并复用完成段，未完成段重新生成。内存/临时资源不足先执行现有批次降级，再最多自动等待 30 秒、120 秒重试；完整旧执行进程树退出后才启动替代进程。自动重试期间任务保持运行并占有队列位置。用户取消、磁盘空间不足、缺失模型或无效输入不会自动重试。手动重试重置未完成段的自动重试预算。
 
-分段 ZIP 使用 ZIP_STORED 和 ZIP64，完整 MP3 仅重封装现有音频包；两者即时流式传输，背压限制缓冲，不额外写入服务器 SSD。默认同时最多两项批量下载。断开连接释放文件和下载名额，下载中不能删除任务。批量下载不支持 Range，失败后从头下载；单段 MP3 支持 Range。MP3 编码帧可能在章节边界留下少量填充，不承诺无缝播放。反向代理应遵循 `X-Accel-Buffering: no` 并允许长连接。
+分段 ZIP 使用 ZIP_STORED 和 ZIP64，原版完整 MP3 仅重封装现有音频包；两者即时流式传输，背压限制缓冲，不额外写入服务器 SSD。默认同时最多两项批量下载。断开连接释放文件和下载名额，下载中不能删除任务。批量下载不支持 Range，失败后从头下载；单段 MP3 支持 Range。MP3 编码帧可能在章节边界留下少量填充，不承诺无缝播放。反向代理应遵循 `X-Accel-Buffering: no` 并允许长连接。
 
 ## API 调用与资源限制 / API workflow and limits
 
@@ -16,7 +16,7 @@
 
 新建文档任务的 MP3 自动携带 ID3v2.3 标签。专辑名为 `文档标题 · 音色名称或声纹人员姓名 · YYMMDDHHmm`，时间固定为任务创建时的 UTC。同一分钟的同名任务追加 `· 2`、`· 3`。Artist 和 Album Artist 均使用音色名称；Title 使用分段标题；Track 按本任务实际选择的分段顺序写入 `1/N` 至 `N/N`。声音档案使用提交时保存的档案名称；参考音频克隆和声音设计分别标为“参考音频克隆”“声音设计”。
 
-服务端在创建事务内保存可选的 `request.document.audio_metadata`（`version: 1`、`album`、`artist`、`album_artist`），不接受调用方传入这些字段。后续声纹改名、删除、任务重试和幂等重放不会改变专辑。标题沿用保存的文档标题，不自动缩短或改写书名。分段 ZIP 与单段下载包含相同标签；完整 MP3 使用相同专辑，Title 为“文档标题 · 完整音频”，不写分段曲序，仍即时流式重封装。
+服务端在创建事务内保存可选的 `request.document.audio_metadata`（`version: 1`、`album`、`artist`、`album_artist`），不接受调用方传入这些字段。后续声纹改名、删除、任务重试和幂等重放不会改变专辑。标题沿用保存的文档标题，不自动缩短或改写书名。分段 ZIP 与单段下载包含相同标签；完整 MP3 使用相同专辑，Title 为“文档标题 · 完整音频”，不写分段曲序，即时流式导出。
 
 旧任务默认保持原样。需要定向补写时，先用 `.runtime/api/bin/python scripts/tag_document_audio.py --job-id JOB_ID` 只读预览；停止使用该数据目录的服务后添加 `--apply`。工具校验原始检查点，备份 SQLite 和该任务文件，验证补写前后的编码音频包和解码内容一致，再更新该任务的文件大小及 SHA-256。备份位于 `data/backups/document-metadata/`；停服状态下使用 `--job-id JOB_ID --rollback BACKUP_DIRECTORY` 可恢复。支持 `--data-dir`，不支持全量补写；已经完整写入时重复执行不修改文件。已有客户端文件需要重新下载。
 
@@ -51,11 +51,15 @@ English: Document TTS accepts EPUB, TXT, Markdown, text PDFs, DOCX, XLSX and PPT
 
 文档分段列表宽屏每页 20 项、小屏每页 10 项，选择跨页保留。正文预览和导入管理使用可访问弹窗；正文按页获取，关闭阅读窗口后恢复焦点及列表位置。切换三个页签保留文本草稿、文档选择、分页位置与声音设置。
 
-提交后保留当前编辑页，并选中本次任务；“查看本次任务”定位提交返回的任务 ID。结果页展示最近 5 个合成任务及较早的选中任务，桌面采用列表与详情两栏，小屏采用任务选择器。排队、运行、失败及取消任务展示各自状态，成功后展示结果，不使用其他任务的旧音频替代。后续进度更新不会抢走用户选中的任务；列表与详情提供独立的加载、错误和重试状态。完整历史及取消、重试等操作进入全局任务管理。
+提交后保留当前编辑页，并选中本次任务；“查看本次任务”定位提交返回的任务 ID。结果页展示最近 5 个合成任务及较早的选中任务，桌面采用列表与详情两栏，小屏采用任务选择器。排队、运行、失败及取消任务展示各自状态，成功后展示结果，不使用其他任务的旧音频替代。后续进度更新不会抢走用户选中的任务；列表与详情提供独立的加载、错误和重试状态。可直接确认取消或重试当前任务，「全部任务」打开完整历史。
+
+整本下载可选择原版或 32 kbps 轻量版 MP3、离线 HTML。轻量版按次使用 CPU 转码，直接发送到浏览器，历史任务可复用已有章节。CLI 在整本下载模式加 `--quality compact`。
+
+「按分段下载」提供当前分段的 MP3 音频或 HTML 听读网页，也可下载本次合成的全部分段，每段一个文件，打包为 ZIP。分段下载使用原版音质。
 
 结果包含章节选择、播放器、单段下载、完整 MP3 和分段 ZIP，沿用原有流式下载及错误处理。离开结果页暂停播放，返回保留所选任务及章节。恢复默认配置重置合成参数、指令及当前声纹样本的自定义参考区间，不清空文本、文档草稿或切换页签；移除文档使用文档区的明确操作。文档草稿继续使用现有 sessionStorage，TTS 参数沿用现有存储；页签和折叠状态仅保存在当前页面内。
 
-English: The synthesis page has three fixed tabs: Text, Document, and Tasks & results. Both input types share one settings panel (a 340 px desktop sidebar, expandable below the input under 1200 px). Submission controls occupy their own layout space. Document selection persists across pages (20 sections on wide screens, 10 on smaller screens); text previews and import management use accessible dialogs. Switching tabs preserves drafts, section selection, pagination and voice settings. Submitting retains the editor and selects the accepted task; View submitted task opens that exact task. Results show five recent synthesis tasks plus an older selected task, with a mobile task picker. Pending and unsuccessful tasks show their own status rather than another task’s audio. List and detail loading, errors and retries remain distinct. Full history and task management use the existing global Tasks page. Playback and downloads share the existing streaming APIs; leaving results pauses playback and retains the selected section. Restore defaults resets synthesis settings, instructions and the current voiceprint sample’s custom reference range, preserving text, document drafts and the current tab. Existing draft/preference storage lifetimes remain unchanged; navigation and expansion state are page-local.
+English: The synthesis page has three fixed tabs: Text, Document, and Tasks & results. Both input types share one settings panel (a 340 px desktop sidebar, expandable below the input under 1200 px). Submission controls occupy their own layout space. Document selection persists across pages (20 sections on wide screens, 10 on smaller screens); text previews and import management use accessible dialogs. Switching tabs preserves drafts, section selection, pagination and voice settings. Submitting retains the editor and selects the accepted task; View submitted task opens that exact task. Results show five recent synthesis tasks plus an older selected task, with a mobile task picker. Pending and unsuccessful tasks show their own status rather than another task’s audio. List and detail loading, errors and retries remain distinct. Cancel or retry the selected task in place, or open All tasks for the full history. Playback and downloads share the existing streaming APIs; leaving results pauses playback and retains the selected section. Restore defaults resets synthesis settings, instructions and the current voiceprint sample’s custom reference range, preserving text, document drafts and the current tab. Existing draft/preference storage lifetimes remain unchanged; navigation and expansion state are page-local.
 
 ### 文档来源、分段与阅读
 
@@ -89,7 +93,7 @@ English: Upload new document imports a local file; Imported documents reuses or 
 
 Office 解析只安装在 API 环境，采用固定版本 python-docx、openpyxl 和 python-pptx；不需要安装 Office 或 LibreOffice。Excel 流式遍历实际存在的单元格，避免稀疏表格的巨大空白范围。压缩包先校验成员数、展开大小、类型、重复成员、路径及 XML DTD/实体，再进入受时间和内存限制的独立解析进程。
 
-DOC/XLS/PPT 等旧版二进制格式需先另存为 DOCX/XLSX/PPTX；加密文档需先解密。图片/OCR、图表含义和宏执行不属于文本提取范围。新导入使用解析版本 2，已有版本 1 文档正文及未受空白合并影响的预览修订、分段 ID 保持稳定；任务请求/结果契约仍为版本 1，SQLite 仍为 v11，本次不迁移数据库。
+DOC/XLS/PPT 等旧版二进制格式需先另存为 DOCX/XLSX/PPTX；加密 Office 文档需先解密。PDF 可直接打开且允许提取文本或辅助读取时可导入。图片/OCR、图表含义和宏执行不属于文本提取范围。新导入使用解析版本 2，已有版本 1 文档正文及未受空白合并影响的预览修订、分段 ID 保持稳定；Office 格式支持沿用已有任务契约，未引入数据库迁移。
 
 English: Office files share the native document import, preview, job and streaming download APIs. Word preserves body/table order and custom outline styles while omitting automatic TOC duplication. Excel reads visible sheets and sparse physical cells, pairs headers with row values, and formats saved formula caches; missing results are explicitly marked without recalculation. PowerPoint reads visible slide text/tables in geometric order, excludes speaker notes, and warns about image-only pages. Review warnings and text before synthesis. Legacy binary Office files require conversion; OCR is not included. Existing parsed snapshots and task contracts remain compatible.
 
@@ -145,7 +149,7 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 ## 辅助文本与自然停顿 / Narration annotations and pauses
 
-新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）。网页提供总开关和类别多选，默认类别以能力接口为准；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
+新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）、`running_header_footer`（重复页眉页脚）和 `toc_locator`（目录点线与定位页码）。参考书目和书末索引可选跳过。网页提供总开关和类别多选，默认类别以能力接口为准；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
 
 PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记需要引用关系等依据。仅有数字、方括号或较小字号不充分。普通数字、金额、日期、列表、表格及参考文献条目默认保留。不能可靠判断的内容继续朗读，可通过 API 纠正。文本 PDF 的排版折行和跨页续句连接；真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
 
@@ -156,7 +160,7 @@ PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记�
 ```json
 {
   "skip_enabled": true,
-  "skip_kinds": ["page_number", "note_reference", "note_body"],
+  "skip_kinds": ["page_number", "note_reference", "note_body", "running_header_footer", "toc_locator"],
   "natural_pauses": true,
   "analysis_revision": "从预览或正文接口取得的版本",
   "overrides": [
@@ -181,7 +185,7 @@ PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记�
 .runtime/api/bin/python scripts/tts_document.py book.pdf --no-skip --no-natural-pauses --device gpu
 ```
 
-English: New imports retain the complete extracted source and annotate high-confidence page numbers, note/citation markers and note bodies, skipped by default. Ordinary numeric content and bibliography entries remain spoken. The browser offers category checkboxes and a natural-pause toggle; source-range overrides are API-only and bound to the analysis revision. PDF layout wraps and page continuations are distinct from paragraph breaks. Natural pauses add 350 ms at paragraphs and 700 ms at chapters; ordinary chunk gaps stay 180 ms. Reanalysis is explicit and uses the retained source, preserves the previous successful parse on failure, and never rewrites historical jobs/audio. Snapshot v2 freezes the narration plan for retries. Draft storage remains session-scoped. See the JSON and CLI examples above for request shape, offset units and opt-outs.
+English: New imports retain the complete extracted source and annotate high-confidence page numbers, note/citation markers, note bodies, recurring headers/footers and table-of-contents locators, skipped by default. Ordinary numeric content and bibliography entries remain spoken. The browser offers category checkboxes and a natural-pause toggle; source-range overrides are API-only and bound to the analysis revision. PDF layout wraps and page continuations are distinct from paragraph breaks. Natural pauses add 350 ms at paragraphs and 700 ms at chapters; ordinary chunk gaps stay 180 ms. Reanalysis is explicit and uses the retained source, preserves the previous successful parse on failure, and never rewrites historical jobs/audio. Snapshot v2 freezes the narration plan for retries. Draft storage remains session-scoped. See the JSON and CLI examples above for request shape, offset units and opt-outs.
 
 在文档工作区，「调整分段」与「朗读处理」并排显示。已解析文档可在朗读设置底部重新分析，旧版文档可通过「启用朗读处理」进入。设置中显示整份文档识别到的数量；选段栏与提交区显示所选片段的原文及朗读字符数。连续阅读中的「原书第 … 页」指文档页码，预览翻页按当前分段的文本窗口计算。
 
@@ -204,3 +208,5 @@ New jobs preserve whitespace between sentences packed into the same chunk. To ap
 新解析默认跳过可靠识别的页码、注号、脚注、重复页眉页脚以及目录条目的点线与定位页码。参考书目和书末索引可单独选择跳过。新增类别分别为 `running_header_footer`、`toc_locator`、`bibliography`、`book_index`。跳读仅作用于朗读计划；预览保留提取原文。PDF 可直接打开且允许文本提取或辅助读取时可导入。
 
 上传前按文件字节计算 SHA-256。文件改名后仍可复用已有记录，重新解析只访问服务器保留的原件。CLI 示例：`python scripts/tts_document.py manuscript.epub --reanalyze --preview-only`。
+
+有声书顶栏可调整字号（80%～200%），点击百分比恢复默认。点击底栏倍速可在 0.5×～3.0× 间按 0.1× 调整。慢放默认保持音高，若人声发颤，可勾选「慢放时让声音更低沉」试听。字号、倍速和慢放选择随当前浏览器的续听设置保存。旧倍速就近取到十分位。历史任务重新下载 HTML 即可使用。

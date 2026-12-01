@@ -12,7 +12,7 @@ ASR 和 TTS 比例分别保存在当前站点的 `audio-intel:workbench-layout:v
 
 ASR and TTS ratios are stored independently in this site's `audio-intel:workbench-layout:v1` localStorage across reloads, navigation, browser restarts and sign-out. They are not transferred in library archives or synchronized across browsers. Parameter resets and library replacement preserve layout; the divider reset affects only the current workbench. Clearing site data removes both ratios. Narrow screens stack the panes and hide the divider without overwriting desktop preferences. Resizing still works for the current page if storage is unavailable. Existing saved ratios remain effective. Input/draft lifetimes are unchanged; reading and person-navigation lifetimes are described below.
 
-五个模块由顶栏主导航标识，内容区不重复显示大标题；读屏仍有唯一一级标题与主区域名称。转写、合成直接展示子页签；资料库的声纹库／热词库页签与资料库工具同行，窄屏允许换行。任务记录保留数量和筛选，系统状态直接展示资源信息。PC 人员列表和样本区分别在可用高度内滚动；仅显示实际有人员的字母索引只滚动人员列表，不切换当前人员。迁移与排序规则见[资料库指南](LIBRARY.md)。
+五个模块由顶栏主导航标识，内容区不重复显示大标题；读屏仍有唯一一级标题与主区域名称。转写、合成直接展示子页签；资料库的声纹库／热词库／脱敏规则页签与资料库工具同行，窄屏允许换行。任务记录保留数量和筛选，系统状态直接展示资源信息。PC 人员列表和样本区分别在可用高度内滚动；仅显示实际有人员的字母索引只滚动人员列表，不切换当前人员。迁移与排序规则见[资料库指南](LIBRARY.md)。
 
 The top navigation identifies all five modules without duplicate visible page headings; a single accessible heading and named main region remain. Transcription and synthesis start with their tabs. Library tabs share a row with Library tools and wrap on narrow screens. Task history retains counts and filters; System status starts with its resources. Desktop people and sample panes scroll within the available height; alphabet navigation scrolls the people list without changing the selected person. See the [library guide](LIBRARY.md) for transfer and ordering rules.
 
@@ -30,11 +30,11 @@ English: Desktop voiceprints use equal-width, independently scrolling people and
 
 转写下载默认开启脱敏；开关下方显示本次生效的正文规则。在「资料库 → 脱敏规则」维护共享规则和全名、去姓选项。升级后首次进入新版将直接清除旧浏览器规则。浏览器仅长期保存脱敏开关、最近稿件版本和各版本格式；规则编辑草稿仅驻留当前页面内存。
 
-识别分组用单选区分“全部分组（包含以后新增的分组）”与“指定分组”。指定模式下，“全选当前分组”支持全选、半选和全不选；手动选满也不包含未来分组。切换模式清空指定选择，关闭弹窗及刷新保留当前设置；开启声纹识别且指定范围为空时阻止提交。从转写结果向声纹库添加样本时，新建人员可选已有分组，默认“未分组”；弹窗内保留选择，重新打开重置，不跟随声纹库筛选，也不修改已有人员的分组。
+转写参数区直接显示声纹识别开关和分组入口。识别分组用单选区分“全部分组（包含以后新增的分组）”与“指定分组”。指定模式下，“全选当前分组”支持全选、半选和全不选；手动选满也不包含未来分组。切换模式清空指定选择，关闭弹窗及刷新保留当前设置；开启声纹识别且指定范围为空时阻止提交。从转写结果向声纹库添加样本时，新建人员可选已有分组，默认“未分组”；弹窗内保留选择，重新打开重置，不跟随声纹库筛选，也不修改已有人员的分组。
 
-六种转写格式均按任务名主体加扩展名下载，包括脱敏导出。文档内部标题和正文继续按原规则脱敏；旧下载 URL 和磁盘产物名不变。
+六种转写格式均按任务名主体加扩展名下载，包括脱敏导出。HTML 和 Word 的内部标题沿用上传文件名主体，正文按本次导出策略处理；旧下载 URL 和磁盘产物名不变。
 
-English: ASR v7 preferences migrate older settings, including published v0.1.33 schema v4, and persist either all future groups or explicit IDs. Scope uses All groups / Specific groups radios. Specific mode has a tri-state select-all for current groups only; switching modes clears specific choices, while closing/reloading retains saved settings. An empty specific scope blocks submissions when recognition is enabled. Invalid choices never widen scope. Library replacement resets group selection to all. In the library, new people default to the filtered group, or Ungrouped in the all-people view. Audio/video enrollment instead defaults new people to Ungrouped, allows choosing an existing group, and resets that modal draft on reopening; existing memberships remain unchanged. All six transcript download formats use the task basename plus extension even with redaction enabled; internal titles/content remain redacted. Export v1 preferences independently persist toggle/editor contents across logout and replacement; Clear replacement rules preserves the redaction toggle and offers exact-text undo until the next rule edit or page unmount. Loading/error/retry states remain explicit.
+English: ASR v7 preferences migrate older settings, including published v0.1.33 schema v4, and persist either all future groups or explicit IDs. Scope uses All groups / Specific groups radios. Specific mode has a tri-state select-all for current groups only; switching modes clears specific choices, while closing/reloading retains saved settings. An empty specific scope blocks submissions when recognition is enabled. Invalid choices never widen scope. Library replacement resets group selection to all. In the library, new people default to the filtered group, or Ungrouped in the all-people view. Audio/video enrollment instead defaults new people to Ungrouped, allows choosing an existing group, and resets that modal draft on reopening; existing memberships remain unchanged. All six transcript download formats use the task basename plus extension even with redaction enabled; HTML and Word titles use the upload basename. The browser remembers the export toggle, text version and format choices. The Library stores shared replacement rules. Loading/error/retry states remain explicit.
 
 ## 处理选项 / Processing options
 
@@ -125,7 +125,7 @@ English: Narrow screens use a separate person detail route, with Back/browser hi
 
 任务记录显示每项任务文件占用，勾选与删除确认显示已知项合计及未知项数量；零字节、统计中与统计失败分开显示，可手动刷新。统计任务专属输入、输出、临时文件，排除共享资料库、模型和数据库；活动任务数据最多缓存5秒，终态30秒。删除后的实际释放可能因数据库压缩、正在写入文件而不同。窄屏在任务名称下显示占用。
 
-English: Enhancement status and saved strengths occupy one compact summary; details show each operation, with partial fallback always visible. History shows per-task owned disk usage and a selection subtotal with unknown counts. Loading/errors never imply zero. Refresh remeasures owned inputs/outputs/temp files, excluding shared libraries/models/database; actual reclaimed space may differ. Clear replacement rules preserves redaction and offers transient exact-text undo; preference storage lifetime is unchanged.
+English: Enhancement status and saved strengths occupy one compact summary; details show each operation, with partial fallback always visible. History shows per-task owned disk usage and a selection subtotal with unknown counts. Loading/errors never imply zero. Refresh remeasures owned inputs/outputs/temp files, excluding shared libraries/models/database; actual reclaimed space may differ.
 
 新视频默认使用自动模式的均衡档。结果页「画面检测」显示任务已应用的设置，精简档优先保留完整页，均衡档保留关键讲解步骤，详细档还保留逐项揭示。自定义模式可调整变化比例与保持时间，先预览、再应用，详见[视频转写](VIDEO_TRANSCRIPTION.md#结果页画面检测--picture-detection-in-results)。成功应用后记住本浏览器后续视频参数，当前任务仍保留自己的设置；默认值重置只修改待预览值。弹窗关闭丢弃草稿，不占用主阅读区高度。
 
@@ -156,3 +156,5 @@ English: Text version and reading mode are independent. Desktop comparisons show
 优化稿中的“对照此段”只展开该段原文和优化稿，可独立收起；顶部“对照”切换整篇。局部展开不改变播放位置、不纳入持久存储，刷新、切换任务、整篇模式或优化运行后收起。播放失败直接在结果标题区显示重试与源文件下载。
 
 English: Result controls separate playback/audio options, reading modes and search/speaker filters. At height ≤850 CSS px or width ≤700 CSS px, the timeline opens in a panel; closing/reopening retains its current-task zoom, and task changes reset it. Source selection temporarily replaces the timeline with enrollment/clear actions without hiding filters; repeated source IDs are enrolled once. Compare this paragraph expands only the selected paragraph; the toolbar comparison remains document-wide. Local expansion does not seek playback or add persistent storage. Playback failures show retry and source-download actions directly.
+
+在合成工作台的任务结果中，可确认取消排队或运行中的任务，或重试失败、已取消的任务。完成的文档任务可直接打开有声书；模型与设备信息可在合成详情中展开。

@@ -11,11 +11,11 @@ export function DocumentResults({jobId,result,artifacts,active=true}:{jobId:stri
  const [requested,setRequested]=useState(false)
  const frames=useRef(new Map<string,HTMLIFrameElement>())
  useEffect(()=>()=>{for(const frame of frames.current.values())frame.remove();frames.current.clear()},[jobId])
- const download=(mode:string,sectionId?:string)=>{
+ const download=(mode:string,sectionId?:string,quality="original")=>{
   setError('');setRequested(true)
-  const params=new URLSearchParams({mode,...(sectionId?{section_id:sectionId}:{})})
-  let frame=frames.current.get(mode)
-  if(!frame){frame=document.createElement('iframe');frame.hidden=true;frame.title=t('document.downloadWindow');document.body.appendChild(frame);frames.current.set(mode,frame)}
+  const params=new URLSearchParams({mode,quality,...(sectionId?{section_id:sectionId}:{})})
+  let frame=frames.current.get(mode+quality)
+  if(!frame){frame=document.createElement('iframe');frame.hidden=true;frame.title=t('document.downloadWindow');document.body.appendChild(frame);frames.current.set(mode+quality,frame)}
   const target=frame
   target.onload=()=>{
    try{
@@ -33,18 +33,43 @@ export function DocumentResults({jobId,result,artifacts,active=true}:{jobId:stri
   target.src=`/api/v1/jobs/${jobId}/document/download?${params}`
  }
  const item=result.sections[index]||result.sections[0]
- const totalBytes=artifacts?.reduce((sum,a)=>sum+Math.ceil(a.size_bytes/3)*4,0)
- const estimate=totalBytes?` · ≈ ${(totalBytes/1e6).toFixed(1)} MB`:''
+ const original=artifacts?.reduce((sum,a)=>sum+a.size_bytes,0)
+ const compact=result.sections.reduce((sum,s)=>sum+s.duration*4000,0)
+ const root=`/api/v1/jobs/${jobId}/document/download`
+ const audio=t('document.audioFormat')
+ const webpage=t('document.offlineHtml')
+ const current=item?t('document.currentPart',{number:item.index,title:item.title}):''
+ const all=t('document.allParts',{count:result.sections.length})
+ const sectionLink=(scope:string,format:string,mode?:string,sectionId?:string)=>{
+  const label=t('document.downloadFormat',{format})
+  const href=mode?root+'?'+new URLSearchParams({mode,...(sectionId?{section_id:sectionId}:{})}):artifactUrl(jobId,item.artifact_name)
+  return <a className="button" href={href} aria-label={label+' · '+scope}
+   onClick={mode?event=>{event.preventDefault();download(mode,sectionId)}:undefined}>{label}</a>
+ }
  return <section className="document-results">
   <label>{t('document.selectAudio')}<select value={index} onChange={e=>setIndex(Number(e.target.value))}>{result.sections.map((s,i)=><option key={s.id} value={i}>{s.index}. {s.title}</option>)}</select></label>
-  {item?<><AudioTransport active={active} key={`${jobId}:${item.id}`} src={artifactUrl(jobId,item.artifact_name)} duration={item.duration}/><a className="button" href={artifactUrl(jobId,item.artifact_name)}>{t('tts.results.download',{format:'MP3'})} · {item.title}</a></>:null}
-  <div className="document-downloads"><a className="button primary" href={`/api/v1/jobs/${jobId}/document/download?mode=reader`} target="_blank" rel="noreferrer">{t('document.openBook')}</a>
-   <details><summary>{t('document.bookDownloads')}</summary>
-    <a className="button" onClick={e=>{e.preventDefault();download('html_complete')}} href={`/api/v1/jobs/${jobId}/document/download?mode=html_complete`}>{t('document.fullHtml')}{estimate}</a>
-    <a className="button" onClick={e=>{e.preventDefault();download('html_sections')}} href={`/api/v1/jobs/${jobId}/document/download?mode=html_sections`}>{t('document.sectionHtmlZip',{count:result.sections.length})}{estimate}</a>
-    {item&&<a className="button" onClick={e=>{e.preventDefault();download('html_section',item.id)}} href={`/api/v1/jobs/${jobId}/document/download?mode=html_section&section_id=${encodeURIComponent(item.id)}`}>{t('document.oneHtml')}</a>}
-   </details></div>
-  <div className="document-downloads"><a className="button" href={`/api/v1/jobs/${jobId}/document/download?mode=sections`} onClick={event=>{event.preventDefault();download('sections')}}>{t('document.zip')}</a><a className="button" href={`/api/v1/jobs/${jobId}/document/download?mode=complete`} onClick={event=>{event.preventDefault();download('complete')}}>{t('document.complete')}</a></div>
+  {item&&<AudioTransport active={active} key={item.id} src={artifactUrl(jobId,item.artifact_name)} duration={item.duration}/>}
+  <table className="book-exports"><caption>{t('document.whole')}</caption>
+   <thead><tr>{(['format','compact','original'] as const).map(key=><th key={key} scope="col">{t(`document.${key}`)}</th>)}</tr></thead>
+   <tbody>{['complete','html_complete'].map(mode=><tr key={mode}><th scope="row">{mode==='complete'?audio:webpage}</th>
+    {(['compact','original'] as const).map(quality=>{
+     const bytes=quality==='original'?original:compact
+     const estimatedBytes=bytes && bytes*(mode==='complete'?1:4/3)
+     const size=estimatedBytes && (estimatedBytes<100000 ? `${Math.ceil(estimatedBytes/1000)} kB` : `${(estimatedBytes/1e6).toFixed(1)} MB`)
+     const label=t('document.whole')+' · '+(mode==='complete'?audio:webpage)+' · '+t(`document.${quality}`)
+     return <td key={quality}><a className="button" aria-label={label} href={root+'?'+new URLSearchParams({mode,quality})} onClick={e=>{e.preventDefault();download(mode,undefined,quality)}}>↓ {size?`≈ ${size}`:t(`document.${quality}`)}</a></td>
+    })}</tr>)}</tbody></table>
+  <details className="book-extra"><summary>{t('document.parts')}</summary>
+   {item&&<fieldset><legend>{current}</legend><div className="part-links">
+    {sectionLink(current,audio)}
+    {sectionLink(current,webpage,'html_section',item.id)}
+   </div></fieldset>}
+   <fieldset><legend>{all}</legend><p>{t('document.zipContents')}</p><div className="part-links">
+    {sectionLink(all,audio,'sections')}
+    {sectionLink(all,webpage,'html_sections')}
+   </div></fieldset>
+   <p>{t('document.partQuality')}</p>
+  </details>
   {error?<p role="alert">{error}</p>:requested?<p role="status">{t('document.downloadRequested')}</p>:null}
   <details><summary>{t('document.downloadHelp')}</summary><p>{t('document.streamNote')}</p></details>
  </section>

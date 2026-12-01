@@ -142,11 +142,13 @@ print("Database maintenance:", result["database_compaction_status"])
 
 `GET /api/v1/voiceprints/groups` 查询分组；新增人员默认“未分组”，删除自建分组将人员移回默认组。批量移动 `/api/v1/voiceprints/people/batch-move` 原子执行，批量删除 `/api/v1/voiceprints/people/batch-delete` 返回逐人结果并要求 `purge=true`。
 
-Audio and compatible submissions accept `voiceprint_group_ids` as JSON-array form text; video takes a JSON array. Omission selects all. Eligible person IDs are fixed on first acceptance; replay and retry preserve the scope. Group moves do not rewrite historical results. Library ZIP v2 includes membership and continues to accept v1 imports.
+Audio and compatible submissions accept `voiceprint_group_ids` as JSON-array form text; video takes a JSON array. Omission selects all. Eligible person IDs are fixed on first acceptance; replay and retry preserve the scope. Group moves do not rewrite historical results. Library ZIP v3 includes group membership and shared redaction settings. Import accepts v1/v2 archives and retains the target redaction settings for those versions.
 
 `POST /api/v1/jobs/{job_id}/transcript-export` 支持 HTML/DOCX/JSON/TXT/SRT/VTT，默认 `redact=true`，姓名缩写、备注遮盖居中一半；省略 replacements 时应用资料库共享规则与启用的声纹人名选项；显式数组覆盖本次正文规则。最多 100 对 `{source,target}` 字面关键词替换，每项最多 8000 字，区分大小写、最长优先、不连锁。关闭开关仅停止文字处理，HTML/DOCX 仍遵循画面隐藏设置；任务原数据、音频和画面保持原样。
 
 HTML 和 Word 文内标题使用上传文件名主体，开启脱敏时同样显示。所有转写下载的附件名使用任务名主体加导出扩展名，例如 `Recording_10.m4a` → `Recording_10.html`，脱敏开关不隐藏文件名中的任务名称。ASR transcript.json/txt/srt/vtt 产物下载同样适用，URL 与磁盘产物名不变。浏览器遵循响应头；客户端显式指定输出路径时仍使用该路径。
+
+When a redacted export omits `replacements`, the server applies shared keyword rules and enabled full-name or given-name matching. An explicit array overrides both for this request. A stale optional `X-Redaction-Revision` returns 412 when shared settings apply.
 
 Redacted downloads abbreviate names, mask notes, replace configured transcript keywords and remove auxiliary original identity snapshots from JSON. Turning redact off preserves original text; HTML/DOCX still honor export-hidden pictures with brief notices and retained text. Document generation uses bounded resources; binary downloads use normal authentication and Retry-After recovery. Legacy artifact routes remain available; retired PDF GET/HEAD return 410 and explicit PDF requests return 422. Only export copies change.
 

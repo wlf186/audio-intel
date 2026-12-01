@@ -143,7 +143,7 @@ English: In **Illustrated reading**, choose **Add to voiceprint library** beside
 
 ## 分组与脱敏导出 / Groups and redacted export
 
-音视频任务均可选择多个声纹分组，默认全部，提交时固定人员 ID。HTML、DOCX、JSON、TXT、SRT、VTT 下载默认脱敏，可关闭；只处理下载副本，原始结果、音频和截图不改写。关键词每行 `原词=替换词`，最多 100 对，浏览器长期记忆开关和规则。具体算法、边界和接口见 [API 指南](API.md#on-demand-redacted-transcript-export--按需脱敏导出)。
+音视频任务均可选择多个声纹分组，默认全部，提交时固定人员 ID。HTML、DOCX、JSON、TXT、SRT、VTT 下载默认脱敏，可关闭；只处理下载副本，原始结果、音频和截图不改写。关键词每行 `原词=替换词`，最多 100 对，规则保存在共享资料库，浏览器记住脱敏开关。具体算法、边界和接口见 [API 指南](API.md#on-demand-redacted-transcript-export--按需脱敏导出)。
 
 CLI 的 `--voiceprint-group ID` 可重复选择分组，省略使用全部；`--html` 默认脱敏，`--no-redact` 导出原文，`--replacements rules.json` 接收 UTF-8 `{source,target}` 数组。中断后沿用原续传记录和已接受任务，不重新计算任务范围；导出选项在下载时应用。
 
@@ -155,9 +155,9 @@ English: Select voiceprint groups for audio/video; eligible people are fixed at 
 
 手工更换截图、拆分和调整结束时间现在仅通过 API 提供，时间参数使用秒数。截图时刻允许等于分段起点，必须小于终点；拆分与边界必须严格在对应范围内。服务端继续校验范围与修订号。
 
-桌面和手机均使用「导出转写」弹窗选择内容版本、格式及脱敏规则。菜单支持点击外部或 Escape 关闭，不改变阅读滚动。规则错误即时显示；仅在脱敏开启时阻止下载，关闭开关可继续导出原文。声纹入库分两步，显示已选数量、固定操作区，回到上一步保留勾选。
+桌面和手机均使用「导出转写」弹窗选择稿件版本、格式及脱敏开关，并查看生效规则摘要。菜单支持点击外部或 Escape 关闭，不改变阅读滚动。通过弹窗中的资料库入口编辑共享规则。声纹入库分两步，显示已选数量、固定操作区，回到上一步保留勾选。
 
-English: Each task/view retains its reading anchor and loaded count across navigation/reload, including segment filters. Edited sections restore a nearby ID/time anchor. Refresh keeps old content visible, disables editing and provides retry on failure. Current-tab sessionStorage clears on logout/auth invalidation. Manual frame/section edits are API-only and accept seconds; server time-range and revision validation remains authoritative. Narrow screens consolidate transcript formats/redaction/rules into one export dialog. Desktop menus dismiss on outside click/Escape. Invalid rules block downloads only when redaction is enabled. Enrollment preselects clicked-paragraph sentences, retains selections between its two steps and keeps footer actions reachable.
+English: Each task/view retains its reading anchor and loaded count across navigation/reload, including segment filters. Edited sections restore a nearby ID/time anchor. Refresh keeps old content visible, disables editing and provides retry on failure. Current-tab sessionStorage clears on logout/auth invalidation. Manual frame/section edits are API-only and accept seconds; server time-range and revision validation remains authoritative. The export dialog shows the selected format, redaction toggle and shared rule summary. Desktop menus dismiss on outside click/Escape. Edit shared rules in the Library. Enrollment preselects clicked-paragraph sentences, retains selections between its two steps and keeps footer actions reachable.
 
 高级设置分别配置 `speech_enhancement_strength`（0–2，默认 1）与 `background_denoise_strength`（0–1，GTCRN 默认 0.5），视频提交 JSON 保存两项力度。Capabilities 公布实际范围／默认值；仅影响新提交任务，暂停上传保留原参数。Advanced strengths and reset share audio ASR preferences; paused uploads keep their saved snapshot.
 
@@ -281,3 +281,5 @@ The preview endpoint accepts mode and an optional [start, end] time_range in med
 ```
 
 六小时转写、预览耗时、磁盘写入和真实片段画面命中数据见[画面检测验证记录](VIDEO_DETECTION_VALIDATION.md)。
+
+离线 HTML 顶栏可复制整份发言纯文本，每段保留起始时间、导出时的说话人及正文。对照版主按钮复制优化稿，「更多」中可复制原文。剪贴板受限时可手动复制已选文字。

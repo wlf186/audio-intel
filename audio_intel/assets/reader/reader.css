@@ -668,3 +668,8 @@ dialog img {
     border-top:1px solid var(--reader-rule);
   }
 }
+
+#copy-manual textarea{display:block;width:min(70vw,600px);height:35vh;font:inherit}
+#copy-status:not(:empty){position:fixed;right:1rem;bottom:1rem;background:var(--paper);padding:5px 12px;border:1px solid var(--line);z-index:3}
+@media(max-width:959px){.tools{flex-wrap:wrap;gap:2px}.tools button{padding-inline:5px}.tools:has(#searchbox.open) #copy{display:none}}
+@media print{#copy-status{display:none}}

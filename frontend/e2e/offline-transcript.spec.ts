@@ -130,3 +130,30 @@ p.write_bytes(render('编辑部周会',result,p.parent))
  await page.locator('#brief').click()
  expect(Math.abs(position-await page.evaluate(()=>window.scrollY))).toBeLessThanOrEqual(1)
 })
+
+test('copies each transcript version as plain text offline',async({page,context},info)=>{
+ const file=info.outputPath('copy.html')
+ execFileSync(python,['-c',fixture,file],{cwd:root})
+ await context.setOffline(true)
+ await page.addInitScript(()=>{
+  Object.defineProperty(navigator,'clipboard',{value:{writeText:async(text:string)=>{
+   document.documentElement.dataset.copied=text
+  }},configurable:true})
+ })
+ await page.goto(pathToFileURL(file).href)
+ await page.locator('#brief').click()
+ await page.getByRole('button',{name:'复制优化稿'}).click()
+ const expected=(source:boolean)=>Array.from({length:8},(_,n)=>
+  '['+String(n*5).padStart(2,'0')+':00] 林悦：'+(source?'Source passage '+n:'我们将分批上线，首周跟踪反馈。')).join('\n\n')
+ await expect(page.locator('html')).toHaveAttribute('data-copied',expected(false))
+ await page.locator('#more').click()
+ await page.getByRole('button',{name:'复制原文'}).click()
+ await expect(page.locator('html')).toHaveAttribute('data-copied',expected(true))
+ await page.evaluate(()=>{
+  Object.defineProperty(navigator,'clipboard',{value:undefined})
+  document.execCommand=()=>false
+ })
+ await page.getByRole('button',{name:'复制优化稿'}).click()
+ await expect(page.locator('#copy-manual textarea')).toHaveValue(expected(false))
+ await expect(page.locator('#copy-manual')).toBeVisible()
+})

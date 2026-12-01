@@ -11,10 +11,40 @@
   try { resume = JSON.parse(localStorage.getItem(key)) } catch {}
   const clock = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2,'0')
   const snapshot = () => ({id:sections[index]?.dataset.id, time:audio.currentTime, speed:Number(el('speed').value)})
+  const speed = el('speed')
+  let font = Number.isInteger(resume?.font) ? Math.max(80,Math.min(200,resume.font)) : 100
+  speed.value = Number.isFinite(resume?.speed) ? Math.round(resume.speed*10)/10 : 1
+  const pitch = el('lower-pitch')
+  pitch.checked = resume?.lowerPitch === true
+  el('pitch-option').hidden = !('preservesPitch' in audio)
+  function applyRate(){
+    const rate = Number(speed.value)
+    if(audio.defaultPlaybackRate!==rate)audio.defaultPlaybackRate=rate
+    if(audio.playbackRate!==rate)audio.playbackRate=rate
+    if('preservesPitch' in audio)audio.preservesPitch=!(rate<1 && pitch.checked)
+    el('speed-toggle').textContent='倍速 '+rate.toFixed(1)+'×'
+    speed.setAttribute('aria-valuetext',rate.toFixed(1)+'倍')
+  }
+  function applyFont(){
+    document.body.style.setProperty('--book-scale',font/100)
+    el('font-reset').textContent=font+'%'
+    el('larger').disabled=font>=200
+    el('smaller').disabled=font<=80
+  }
+  function persist(state){
+    try { localStorage.setItem(key,JSON.stringify({...state,speed:Number(speed.value),font,lowerPitch:pitch.checked})) } catch {}
+  }
+  function preferences(){persist(index>=0 && audio.readyState ? snapshot() : resume)}
+  for(const [id,delta] of [['smaller',-10],['larger',10],['font-reset',0]]){
+    el(id).onclick=()=>{font=delta?font+delta:100;applyFont();preferences()}
+  }
+  applyFont()
+  applyRate()
   function save() {
     if (index < 0 || !audio.readyState) return
     const state = snapshot()
-    try { localStorage.setItem(key,JSON.stringify(state)) } catch {}
+    resume=state
+    persist(state)
     lastSave = Date.now()
   }
   const message = value => { el('status').textContent = value }
@@ -104,7 +134,7 @@
       objectUrl=URL.createObjectURL(new Blob(parts,{type:'audio/mpeg'}))
     }
     audio.src=objectUrl||sections[i].dataset.src
-    audio.playbackRate=Number(el('speed').value)
+    applyRate()
     audio.onloadedmetadata=()=>{
       if(token!==revision)return
       audio.currentTime=Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
@@ -123,7 +153,6 @@
   if(resume && sections.some(s=>s.dataset.id===resume.id)){
     el('play').textContent='继续 '+clock(resume.time)
     message(sections.find(s=>s.dataset.id===resume.id).dataset.title)
-    if([...el('speed').options].some(o=>Number(o.value)===resume.speed))el('speed').value=resume.speed
   }
   el('play').onclick=()=>{if(index<0){if(!restore(resume))open(0)}else if(audio.paused)void play();else audio.pause()}
   audio.onplay=()=>{el('play').textContent='暂停'}
@@ -132,7 +161,22 @@
   audio.onerror=()=>message('音频无法播放，请重新打开文件或下载当前分段。')
   el('back').onclick=()=>{if(index>=0)audio.currentTime=Math.max(0,audio.currentTime-10)}
   el('seek').oninput=()=>{if(index>=0)audio.currentTime=Number(el('seek').value)}
-  el('speed').onchange=()=>{audio.playbackRate=Number(el('speed').value);sync();save()}
+  const panel=el('speed-panel')
+  el('speed-toggle').onclick=()=>{
+    panel.hidden=!panel.hidden
+    el('speed-toggle').setAttribute('aria-expanded',String(!panel.hidden))
+    if(!panel.hidden)speed.focus()
+  }
+  speed.oninput=()=>{applyRate();sync()}
+  speed.onchange=preferences
+  pitch.onchange=()=>{applyRate();preferences()}
+  el('speed-reset').onclick=()=>{speed.value=1;applyRate();sync();preferences()}
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && !panel.hidden){el('speed-toggle').click();el('speed-toggle').focus()}
+  })
+  document.addEventListener('click',e=>{
+    if(!panel.hidden && !e.target.closest('#speed-panel,#speed-toggle'))el('speed-toggle').click()
+  })
   function move(direction){
     if(index<0)return
     const times=starts[index]

@@ -106,7 +106,7 @@ for(const width of [1440,390])test(`primary audio downloads retain readable cont
    expect(Math.min(bounds.width,bounds.height)).toBeGreaterThanOrEqual(44)
   }
   const downloads=kind==='document'
-   ? [page.getByRole('link',{name:'打开有声书',exact:true}),page.getByRole('link',{name:'下载分段 ZIP',exact:true})]
+   ? [page.getByRole('link',{name:'打开有声书',exact:true}),page.getByRole('link',{name:'整本下载 · 音频（MP3） · 轻量版',exact:true})]
    : [page.locator('.audio-card a.primary')]
   for(const download of downloads){
    await expect(download).toBeVisible()
@@ -233,7 +233,21 @@ for(const width of [1440,390]){
   await expect(canvas).not.toHaveClass(/waveform-empty/)
   expect(state.waveformReads).toHaveLength(2)
   await expect(page.locator('.document-results audio')).toHaveAttribute('src',/part-1/)
+  await page.getByText('按分段下载',{exact:true}).click()
+  const parts=page.locator('.book-extra')
+  const current=parts.getByRole('group',{name:'当前分段 · 第 2 段《章节 2》'})
+  await expect(current.getByRole('link',{name:/下载音频/})).toHaveAttribute('href',/artifacts\/part-1\.mp3$/)
+  await expect(current.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_section&section_id=part-1$/)
+  const all=parts.getByRole('group',{name:'本次合成的全部 2 段'})
+  await expect(all.getByRole('link',{name:/下载音频/})).toHaveAttribute('href',/mode=sections$/)
+  await expect(all.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_sections$/)
+  for(const link of await parts.getByRole('link').all()){
+   await expect(link).toBeVisible()
+   expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  }
   await page.locator('.document-results select').selectOption('0')
+  await expect(parts.getByRole('link',{name:/下载音频.*第 1 段/})).toHaveAttribute('href',/artifacts\/part-0\.mp3$/)
+  await expect(parts.getByRole('link',{name:/下载听读网页.*第 1 段/})).toHaveAttribute('href',/section_id=part-0$/)
   await expect(canvas).not.toHaveClass(/waveform-empty/)
   expect(state.waveformReads).toHaveLength(2)
   await page.getByRole('tab',{name:'文本合成',exact:true}).click()
@@ -312,4 +326,30 @@ test('single text uses its persisted waveform without another request',async({pa
  await expect(page.locator('.audio-card canvas')).not.toHaveClass(/waveform-empty/)
  expect(state.waveformReads).toEqual([])
  expect(errors).toEqual([])
+})
+
+test('cancel and retry the selected task in place',async({page})=>{
+ const {state}=await fixture(page)
+ const job=state.jobs[0]
+ job.state='running'
+ job.stage='synthesis'
+ const calls:string[]=[]
+ for(const action of ['cancel','retry']){
+  await page.route(`**/jobs/${job.id}/${action}`,async route=>{
+   calls.push(action)
+   job.state=action==='cancel'?'cancelled':'queued'
+   job.stage=job.state
+   job.updated_at=new Date().toISOString()
+   await route.fulfill({json:job})
+  })
+ }
+ await page.reload()
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ const status=page.locator('.tts-task-status')
+ await status.getByRole('button',{name:'取消任务',exact:true}).click()
+ await page.getByRole('dialog').getByRole('button',{name:'取消任务',exact:true}).click()
+ await expect(status).toContainText('已取消')
+ await status.getByRole('button',{name:'重试',exact:true}).click()
+ await expect(status).toContainText('等待处理')
+ expect(calls).toEqual(['cancel','retry'])
 })

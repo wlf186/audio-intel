@@ -236,7 +236,7 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
                     'sentences': [replacer.text(text) for text in detail.get('sentences', [])],
                     'generation_method': detail.get('generation_method')}
                     for detail in summary['subgroups']]
-        for key in ('scene_ids', 'segment_ids', 'merged_source_count', 'generation_method', 'review_outcome', 'reading_block_id'):
+        for key in ('scene_ids', 'segment_ids', 'merged_source_count', 'generation_method', 'review_outcome', 'reading_block_id', 'omitted'):
             if key in segment:
                 item[key] = deepcopy(segment[key])
         if 'sources' in segment:
@@ -339,6 +339,7 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
                 if notes:
                     item['review_note'] = notes
         if paragraph['omitted']:
+            item['omitted'] = True
             item['text'] = '已省略纯占位语 / Filler omitted'
         if policy.text_version == 'comparison':
             item['original_text'] = paragraph['original_text']

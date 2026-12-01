@@ -1,5 +1,13 @@
 # 升级指南
 
+## v0.1.49 之后的开发版 / Development after v0.1.49
+
+从 v0.1.49 的 SQLite v28 更新到 v29 时，停服并按[升级备份范围](#upgrade-backup-scope)备份数据库。重建前端，恢复原有服务并完成验收后清理此次临时备份。已经迁移到 v29 的实例仅更新 HTML 阅读器时无需额外升级备份。
+
+新版首次读取浏览器导出偏好时会清除本地关键词规则。需要保留的规则请在升级前自行留存，升级后录入「资料库 → 脱敏规则」。资料包 v3 可迁移共享配置。已完成的 ASR 和文档 TTS 任务重新下载 HTML 即可使用新控件；要将新的跳读规则应用于旧书录音，需重新分析原件并提交新的合成任务。
+
+Upgrading from v0.1.49 to schema v29 requires a SQLite snapshot. Save any browser-local keyword rules before upgrading and enter them in the shared Library afterwards. Download existing transcripts or audiobooks again to get the current HTML controls.
+
 ## 从 v0.1.48 升级至 v0.1.49 / Upgrading from v0.1.48 to v0.1.49
 
 SQLite 从 v26 依次迁移到 v27（优化耗时与 Token 统计）和 v28（转写完成后的优化预约）。首次启动前停服，按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致快照即可；迁移保留已有稿件和媒体。完成部署验收后清理此次临时备份。旧优化稿的一次性清理仅发生在从 v18 或更早版本跨入 v19 时。
@@ -740,7 +748,3 @@ English: No new database migration, automatic historical parse refresh or audio 
 
 SQLite v28 新增自动优化预约记录。升级前使用 SQLite 一致性备份，验收成功后清理该临时备份。历史转写和媒体继续使用原有数据。
 SQLite v28 adds pending optimization requests. Take a consistent database-only backup before upgrade and remove the temporary backup after deployment acceptance.
-
-### ASR 共享脱敏配置
-
-升级前停止服务并备份 SQLite。新建共享配置表；旧任务和历史文件保留。用户首次访问新版时浏览器直接清除旧关键词规则，保留脱敏开关、稿件和格式偏好。规则和两个声纹人名开关由服务器保存，详见[资料库迁移](LIBRARY.md)。

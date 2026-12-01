@@ -310,3 +310,9 @@ $env:AUDIO_INTEL_LOAD_ENV="0"
 Replace the source with your saved WAV. `samples_equal` verifies identical decoded samples; `wav_bytes` and `range_bytes` measure temporary chunk file bytes, while `wav_seconds` and `range_seconds` measure this I/O comparison only. These are not end-to-end inference timings or SSD NAND-write/lifetime measurements. Cache effects and hardware affect timings. The separate `benchmark_asr_storage.py` measures float-cache/decode storage instead.
 
 中文：替换示例源路径，使用新的输出目录。基准只读源 WAV，但会在报告目录创建并清理旧路径对照分块；不运行推理、不下载模型。`samples_equal` 检查采样一致，字节字段只计临时分块，耗时只涵盖本次 I/O 对照；不能据此推算端到端加速或 SSD 寿命。浮点缓存／解码写入仍由另一存储基准计量。
+
+## 文档导入失败或提示已存在
+
+- EPUB 报“Downloaded file is a web page, not an EPUB”时，原件实际是网页（例如下载站的错误页）。先取得可用的 EPUB 再上传。对同一份错误页重新解析会得到相同结果。
+- PDF 报“requires an opening password”时，需要可直接打开的副本；报“permissions restrict text reading”时，需要允许文本提取或辅助读取的副本。纯扫描件需先做 OCR。
+- 选择相同内容的文件时，可复用已有导入。就绪文档可从服务器原件重新分析，失败导入可重试。已有 TTS 任务使用提交时的快照。详见[文档合成指南](DOCUMENT_TTS.md)。
