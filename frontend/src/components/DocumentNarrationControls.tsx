@@ -9,7 +9,7 @@ type Props={
  disabled:boolean
  onChange:(value:NarrationOptions)=>void
 }
-const kinds:NarrationKind[]=['page_number','note_reference','note_body','running_header_footer','toc_locator','bibliography','book_index']
+const kinds:NarrationKind[]=['page_number','note_reference','note_body','running_header_footer','toc_locator','bibliography','book_index','url']
 
 export function DocumentNarrationControls({options,counts,disabled,onChange}:Props){
  const {t}=useTranslation()

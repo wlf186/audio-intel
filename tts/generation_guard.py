@@ -185,6 +185,8 @@ class GenerationGuard:
             if not isinstance(row, dict) or type(row.get("retries")) is not int or not 0 <= row["retries"] <= MAX_RETRIES:
                 raise RuntimeError("Invalid TTS generation retry counter")
             self.state["chunks"][path.stem] = row
+        self.accept_row = None
+        self.recovery_view = None
         self.activity_sequence = 0
         self.progress_value = float(context.job.get("progress") or 0.01)
         self.reference_hashes: dict[str, str] = {}
@@ -263,15 +265,32 @@ class GenerationGuard:
                 "chunk_keys": keys, "texts_sha256": [_digest(text) for text in texts],
                 "references": [self._reference(item) for item in metadata], "rows": attempt.rows, "rng": attempt.saved_rng(),
             })
+        if self.accept_row:
+            for i, accepted in enumerate(valid):
+                if accepted:
+                    self.accept_row(index+i, texts[i], audio[i], rate)
+        missing = []
         for i, accepted in enumerate(valid):
             if accepted:
                 continue
             row = records[i]
             retry_text = recovery_text(texts[i])
+            document = scope.startswith("document:")
+            if document and self.recovery_view:
+                retry_text = self.recovery_view(index+i, retry_text)
+            parts = [retry_text]
+            recovered_parts = []
             while row["retries"] < MAX_RETRIES:
+                if document and row["retries"] == 1 and len(parts) == 1:
+                    cuts = [m.end() for m in re.finditer(r'(?<=[。！？；，])|(?<=[.!?;,])\s+|\s+(?=\d+\.\s)', retry_text)]
+                    cuts = [cut for cut in cuts if retry_text[:cut].strip() and retry_text[cut:].strip()]
+                    if cuts:
+                        cut = min(cuts, key=lambda value: abs(len(retry_text)/2-value))
+                        parts = [retry_text[:cut].strip(), retry_text[cut:].strip()]
+                piece = parts[len(recovered_parts)]
                 row["retries"] += 1
                 seed = secrets.randbits(63)
-                row["attempts"].append({"retry": row["retries"], "seed": seed, "text_sha256": _digest(retry_text), "reason": "started"})
+                row["attempts"].append({"retry": row["retries"], "seed": seed, "text_sha256": _digest(piece), "reason": "started"})
                 self._save([keys[i]])
                 self.activity_sequence += 1
                 def report(current: int) -> None:
@@ -288,21 +307,31 @@ class GenerationGuard:
                     torch.random.default_generator.manual_seed(seed)
                     for cuda_device in devices:
                         torch.cuda.default_generators[cuda_device].manual_seed(seed)
-                    retry = GenerationAttempt(self.model, [retry_text])
+                    retry = GenerationAttempt(self.model, [piece])
                     with retry.observe():
-                        recovered, new_rate = invoke(self.model, request, [retry_text], retry_prompt,
+                        recovered, new_rate = invoke(self.model, request, [piece], retry_prompt,
                             lambda current: reporter.report({"current": current}), [metadata[i]])
                     good = retry.validate(recovered)[0]
                 row["attempts"][-1].update(retry.rows[0])
-                row["accepted"] = good
+                if good:
+                    recovered_parts.append(recovered[0])
+                row["accepted"] = len(recovered_parts) == len(parts)
                 self._save([keys[i]])
                 if new_rate != rate:
                     raise RuntimeError("TTS sample rate changed during recovery")
-                if good:
-                    audio[i] = recovered[0]
+                if row["accepted"]:
+                    import numpy as np
+                    audio[i] = np.concatenate(recovered_parts) if len(parts)>1 else recovered_parts[0]
+                    if self.accept_row:
+                        self.accept_row(index+i, texts[i], audio[i], rate)
                     break
             if not row["accepted"]:
+                if self.accept_row:
+                    missing.append(index+i+1)
+                    continue
                 raise TtsGenerationGuardError(f"TTS chunk {scope}:{index + i + 1} did not produce valid, naturally ended audio after {MAX_RETRIES} retries")
+        if missing:
+            raise TtsGenerationGuardError(f"TTS chunks {scope} {missing} exhausted recovery")
         return audio, rate
 
 

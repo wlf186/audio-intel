@@ -12,9 +12,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-VERSION = 2
+from .document_urls import addresses
+
+VERSION = 3
 LEGACY_KINDS = ('page_number', 'note_reference', 'note_body')
-DEFAULT_KINDS = (*LEGACY_KINDS, 'running_header_footer', 'toc_locator')
+V2_KINDS = (*LEGACY_KINDS, 'running_header_footer', 'toc_locator')
+DEFAULT_KINDS = (*V2_KINDS, 'url')
 KINDS = (*DEFAULT_KINDS, 'bibliography', 'book_index')
 
 
@@ -28,7 +31,7 @@ class NarrationOverride(BaseModel):
 class NarrationOptions(BaseModel):
     model_config = ConfigDict(extra='forbid')
     skip_enabled: bool = True
-    skip_kinds: list[Literal['page_number', 'note_reference', 'note_body', 'running_header_footer', 'toc_locator', 'bibliography', 'book_index']] = Field(default_factory=lambda: list(DEFAULT_KINDS))
+    skip_kinds: list[Literal['page_number', 'note_reference', 'note_body', 'running_header_footer', 'toc_locator', 'bibliography', 'book_index', 'url']] = Field(default_factory=lambda: list(DEFAULT_KINDS))
     natural_pauses: bool = True
     analysis_revision: str | None = Field(None, max_length=64)
     overrides: list[NarrationOverride] = Field(default_factory=list, max_length=1000)
@@ -141,6 +144,7 @@ def finish_analysis(document: dict[str, Any]) -> None:
         prefix = text[max(0, match.start()-8):match.start()].rstrip()
         if match.start() not in entry_starts and match[1] in bibliography and prefix and prefix[-1] in '。！？.!?；;”’」』':
             annotations.append(annotation(match.start(), match.end(), 'note_reference', 'citation_with_bibliography'))
+    annotations.extend(annotation(start, end, 'url', 'visible_web_address') for start, end, _ in addresses(text, pdf=document.get('source_format') == 'pdf'))
     _book_annotations(document, annotations)
     unique = {(a['start'], a['end'], a['kind']): a for a in annotations if 0 <= a['start'] < a['end'] <= len(text)}
     document['annotations'] = sorted(unique.values(), key=lambda a: (a['start'], a['end'], a['kind']))
@@ -162,7 +166,10 @@ def options_for(document: dict[str, Any], options: NarrationOptions | None) -> N
         if options is not None:
             raise ValueError('Reanalyze this document before using narration options / 请先重新分析文档')
         return None
-    value = options or (NarrationOptions(skip_kinds=list(LEGACY_KINDS)) if document['narration_version'] == 1 else NarrationOptions())
+    defaults = {1: LEGACY_KINDS, 2: V2_KINDS}.get(document['narration_version'], DEFAULT_KINDS)
+    value = options or NarrationOptions(skip_kinds=list(defaults))
+    if 'url' in value.skip_kinds and document['narration_version'] < 3:
+        raise ValueError('Reanalyze the document to skip URLs / 请重新分析文档以跳过网址')
     if value.analysis_revision and value.analysis_revision != document['analysis_revision']:
         raise LookupError('Document analysis changed; preview again / 文档分析已更新，请重新预览')
     if any(item.end > len(document['text']) for item in value.overrides):
@@ -211,13 +218,25 @@ def chunks_for(document: dict[str, Any], section: dict[str, Any], options: Narra
     skipped = skipped_ranges(document, options)
     start, end = section['start'], section['end']
     boundaries = {b['offset']: b['kind'] for b in document.get('boundaries', []) if start < b['offset'] < end and not any(low <= b['offset'] < high for low,high in skipped)} if options.natural_pauses else {}
-    points = [start, *sorted(boundaries), end]
+    entry_points = set()
+    if document.get('narration_version', 0) >= 3:
+        entries = list(re.finditer(r'(?m)^[ \t]*(\d{1,4})[.)、][ \t]+(?=\S)', document['text'][start:end]))
+        for left, right in zip(entries, entries[1:]):
+            if int(right[1]) == int(left[1]) + 1:
+                entry_points.update((start + left.start(), start + right.start()))
+    points = sorted({start, end, *boundaries, *entry_points})
     result = []
     pending_pause = 0
     for low, high in zip(points, points[1:]):
         if low != start:
-            pending_pause = max(pending_pause, 700 if boundaries[low] == 'chapter' else 350)
+            pending_pause = max(pending_pause, 700 if boundaries.get(low) == 'chapter' else 350 if options.natural_pauses else 180)
         value = spoken_slice(document['text'], low, high, skipped, reflow=document.get('source_format') == 'pdf')
+        if value and document.get('source_format') == 'pdf' and document.get('narration_version', 0) >= 3:
+            source = document['text'][low:high]
+            for first, last, canonical in addresses(source, pdf=True):
+                wrapped = ' '.join(source[first:last].split())
+                if wrapped != canonical:
+                    value = value.replace(wrapped, canonical)
         if not value: continue
         for index, chunk in enumerate(split(value)):
             result.append({'text': chunk, 'pause_before_ms': (180 if index else pending_pause) if result else 0,

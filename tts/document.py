@@ -74,6 +74,7 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
         prompt = model.create_voice_clone_prompt(ref_audio=request["reference_audio_path"], ref_text=request["reference_text"], x_vector_only_mode=False)
     configured = int(acceleration["target_batch_size"]) if acceleration["requested"] else 1
     artifacts = []; results = []; completed_chars = 0; fallbacks = []; actual = 1
+    gaps = []
     activity_sequence = 0
     total_chars = request["document"]["total_chars"]
     for number, item in enumerate(items, 1):
@@ -95,6 +96,24 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
             reading_samples = []
             section_fallbacks = []
             index = 0; samples = 0; rate = 24000; section_actual = 1; peaks: list[float] = []
+            from .document_cache import SectionAudio
+            from audio_intel.document_urls import addresses, spoken_urls
+            cache = SectionAudio(context.output_dir.parent / 'document-cache', item['id'])
+            gap_path = cache.path.with_suffix(".gaps.json")
+            guard = pipeline.generation_guard.current_guard()
+            def recovery_view(position, value):
+                if plan:
+                    source = text[plan[position]['source_start']:plan[position]['source_end']]
+                    if '\n' in source:
+                        for low, high, canonical in addresses(source, pdf=True):
+                            wrapped = ' '.join(source[low:high].split())
+                            if wrapped != canonical:
+                                value = value.replace(wrapped, canonical)
+                return spoken_urls(value)
+            if guard:
+                guard.accept_row = cache.save
+                guard.recovery_view = recovery_view
+            section_gaps = []
             try:
                 metadata = tags(request, item["title"], number, len(items))
                 options = {"id3v2_version": "3", "write_id3v1": "0"} if metadata else {}
@@ -128,17 +147,38 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
                                 "document_synthesis", number - 1, len(items), stage_progress=index / len(chunks), unit="document_section",
                                 activity={"sequence": activity_sequence, "current": current, "unit": "codec_frame", "basis": "observed"})
                         reporter = ThrottledProgress(lambda value: progress(value["current"]))
-                        if config.mock_mode:
+                        cached = cache.read(index, chunks[index])
+                        if cached:
+                            batch = chunks[index:index+1]
+                            waveform, new_rate = cached
+                            generated = [waveform]
+                            rate = new_rate
+                        else:
+                            for offset in range(1,len(batch)):
+                                if cache.read(index+offset, batch[offset]):
+                                    batch = batch[:offset]
+                                    break
+                        if not cached and config.mock_mode:
                             generated = []
                             for chunk in batch:
-                                audio, rate = pipeline.mock_speech(chunk)
+                                try:
+                                    audio, rate = pipeline.mock_speech(chunk)
+                                except pipeline.generation_guard.TtsGenerationGuardError:
+                                    section_gaps.append(index+len(generated)+1)
+                                    generated.append(None)
+                                    continue
+                                cache.save(index+len(generated), chunk, audio, rate)
                                 generated.append(audio)
-                        else:
+                        elif not cached:
                             try:
                                 generated, new_rate = pipeline._generate_tts_batch(model, request, batch, prompt, progress_callback=lambda current: reporter.report({"current": current}))
                                 if stream is not None and new_rate != rate:
                                     raise ValueError("TTS sample rate changed inside a document")
                                 rate = new_rate
+                            except pipeline.generation_guard.TtsGenerationGuardError:
+                                section_gaps.extend(index+i+1 for i, chunk in enumerate(batch) if not cache.read(index+i, chunk))
+                                index += len(batch)
+                                continue
                             except Exception as exc:
                                 import torch
                                 if not isinstance(exc, torch.OutOfMemoryError) or len(batch) <= 1:
@@ -152,6 +192,8 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
                         if len(generated) != len(batch):
                             raise RuntimeError("TTS returned the wrong number of document chunks")
                         for batch_index, audio in enumerate(generated):
+                            if audio is None:
+                                continue
                             if samples:
                                 pause = plan[index + batch_index]["pause_before_ms"] / 1000 if plan is not None else .18
                                 write(np.zeros(int(rate * pause), dtype=np.float32))
@@ -163,6 +205,8 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
                                 peaks = [max(peaks[i:i + 2]) for i in range(0, len(peaks), 2)]
                         actual = max(actual, len(batch)); section_actual = max(section_actual, len(batch))
                         index += len(batch)
+                    if section_gaps:
+                        raise pipeline.generation_guard.TtsGenerationGuardError(f"{item['title']}: {section_gaps}")
                     if stream is None:
                         raise ValueError("Document section contains no speakable text")
                     trailing = sections_by_id[item["id"]].get("trailing_pause_ms", 0)
@@ -184,11 +228,18 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
                 except OSError:
                     pass  # The audio checkpoint remains usable with section-level seeking.
                 store.checkpoint(context.job_id, item["id"], "complete", artifact)
-            except pipeline.generation_guard.TtsGenerationGuardError:
+            except pipeline.generation_guard.TtsGenerationGuardError as exc:
+                atomic_json(gap_path, section_gaps)
+                gaps.append(str(exc))
                 store.checkpoint(context.job_id, item["id"], "pending")
-                raise
+                continue
             finally:
+                cache.db.close()
+                if guard:
+                    guard.accept_row = guard.recovery_view = None
                 partial.unlink(missing_ok=True)
+            gap_path.unlink(missing_ok=True)
+            cache.path.unlink(missing_ok=True)
         if valid:
             prepare_optional(path)
         actual = max(actual, artifact.get("batch_size", 1))
@@ -197,6 +248,8 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
         results.append({"id": item["id"], "index": number, "title": item["title"], "artifact_name": artifact["name"], "duration": artifact["duration"], "sample_rate": artifact["sample_rate"]})
         completed_chars += count
         context.progress(.15 + .8 * completed_chars / total_chars, "document_synthesis", number, len(items), stage_progress=1.0, unit="document_section")
+    if gaps:
+        raise pipeline.generation_guard.TtsGenerationGuardError("; ".join(gaps))
     return {"document": {"contract_version": 1, "title": request["document"]["title"], "sections": results,
                 "downloads": {mode: f"/api/v1/jobs/{context.job_id}/document/download?mode={mode}" for mode in ("sections", "complete")}},
             "duration": round(sum(a["duration"] for a in artifacts), 3), "format": "mp3", "sample_rate": artifacts[0]["sample_rate"],

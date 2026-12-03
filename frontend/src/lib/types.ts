@@ -56,7 +56,7 @@ export type AuthSession={required:boolean;authenticated:boolean}
 export type TlsBootstrap={protocol:'http'|'https';ca_installation_available:boolean;ca_sha256_fingerprint?:string;ca_download_urls?:{cer:string;pem:string}}
 export type Health={status:string;version:string;offline:boolean;deployment:DeploymentCapability;bind:string;services:string[];workers:Array<{id:string;kind:string;state:string;current_job_id?:string;heartbeat_at:string}>;hardware:{cpu_percent?:number;memory_used?:number;memory_total?:number;disk_used?:number;disk_total?:number;gpu?:{name:string;memory_used_mib:number;memory_free_mib?:number;memory_total_mib:number;memory_system_reserved_mib?:number;utilization:number}};models:Array<{name:string;device:string;installed:boolean;state:'missing'|'empty_marker'|'revision_mismatch'|'incomplete'|'installed';revision:string;actual_revision?:string;missing_files:string[];path:string}>;storage:Record<string,string>}
 
-export type NarrationKind='page_number'|'note_reference'|'note_body'|'running_header_footer'|'toc_locator'|'bibliography'|'book_index'
+export type NarrationKind='page_number'|'note_reference'|'note_body'|'running_header_footer'|'toc_locator'|'bibliography'|'book_index'|'url'
 export type NarrationOptions={skip_enabled:boolean;skip_kinds:NarrationKind[];natural_pauses:boolean;analysis_revision?:string|null;overrides?:{start:number;end:number;action:'speak'|'skip'}[]}
 export type DocumentAnnotation={start:number;end:number;kind:NarrationKind;reason:string;page?:number}
 export type DocumentText={text:string;start:number;total_chars:number;analysis_revision?:string|null;source_format?:string|null;annotations?:DocumentAnnotation[];boundaries?:{offset:number;kind:'paragraph'|'chapter'}[]}
@@ -67,7 +67,7 @@ export type DocumentPreview={analysis_revision?:string|null;analysis_required?:b
 export type DocumentSelection={narration_options?:NarrationOptions;selected_chars?:number;spoken_chars?:number;importId:string;name:string;preview_revision:string;segmentation_mode:'auto'|'length';target_section_chars:number;section_ids:string[]}
 export type DocumentResult={contract_version:1;title:string;sections:Array<{id:string;index:number;title:string;artifact_name:string;duration:number;sample_rate:number}>;downloads:{sections:string;complete:string}}
 
-export type DocumentJobSection=DocumentSection&{job_id:string;position:number;start_offset:number;end_offset:number;state:'pending'|'generating'|'complete';retries:number;artifact:Artifact|null;updated_at:string}
+export type DocumentJobSection=DocumentSection&{job_id:string;position:number;start_offset:number;end_offset:number;state:'pending'|'generating'|'complete';retries:number;missing_chunks?:number[]|null;artifact:Artifact|null;updated_at:string}
 export type DocumentSectionPage={items:DocumentJobSection[];total:number;offset:number;limit:number}
 
 export type JobStorageItem={id:string;status:'ready'|'error'|'not_found';bytes:number|null;checked_at:string;basis:'allocated'|'logical'|null}

@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import psutil
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -105,6 +105,7 @@ class JobDocumentSection(DocumentSection):
     end_offset: int
     state: Literal["pending", "generating", "complete"]
     retries: int
+    missing_chunks: list[int] | None = None
     artifact: dict[str, Any] | None
     updated_at: str
 
@@ -544,13 +545,46 @@ def register(app: FastAPI, api: Any) -> None:
         except (OSError, ValueError) as exc:
             raise HTTPException(409, "Document snapshot is unavailable") from exc
         items = []
-        for position, section in enumerate(manifest["sections"], 1):
+        for position, section in enumerate(manifest["sections"][offset:offset+limit], offset+1):
             checkpoint = checkpoints.get(section["id"], {})
-            items.append({**section, "job_id": job_id, "position": position,
+            missing = None
+            report = config.jobs_dir / job_id / "document-cache" / (section["id"] + ".gaps.json")
+            if checkpoint.get("state") != "complete":
+                try:
+                    missing = json.loads(report.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    pass
+            items.append({"missing_chunks": missing, **section, "job_id": job_id, "position": position,
                 "start_offset": section["start"], "end_offset": section["end"],
                 "state": checkpoint.get("state", "pending"), "retries": checkpoint.get("retries", 0),
                 "artifact": checkpoint.get("artifact"), "updated_at": checkpoint.get("updated_at", job["created_at"])})
-        return {"items": items[offset:offset + limit], "total": len(items), "offset": offset, "limit": limit}
+        return {"items": items, "total": len(manifest["sections"]), "offset": offset, "limit": limit}
+
+    @app.get("/api/v1/jobs/{job_id}/document/sections/{section_id}/audio", tags=[api.TTS_TAG],
+             response_class=FileResponse, operation_id="downloadDocumentSectionAudio", summary="播放或下载已完成章节 / Play or download a completed section",
+             responses={200: {"content": {"audio/mpeg": {}}}, 206: {"description": "MP3 byte range"}})
+    def section_audio(job_id: str, section_id: str, _: None = auth):
+        job = api.job_or_404(job_id)
+        if job["request"].get("purpose") != "tts_document":
+            raise HTTPException(404, "Document job not found")
+        section = next((s for s in store.sections(job_id) if s["id"] == section_id), None)
+        if not section or section["state"] != "complete" or not section.get("artifact"):
+            raise HTTPException(404, "Completed section not found")
+        artifact = section["artifact"]
+        path = Path(artifact["path"]).resolve()
+        if path.parent != (config.jobs_dir / job_id / "output").resolve() or not path.is_file() or path.stat().st_size != artifact["size_bytes"]:
+            raise HTTPException(404, "Section audio unavailable")
+        from .document_download import reader_lease
+
+        class ChapterResponse(FileResponse):
+            async def __call__(self, scope, receive, send):
+                try:
+                    with reader_lease(job_id):
+                        await super().__call__(scope, receive, send)
+                except FileNotFoundError as exc:
+                    raise HTTPException(404, "Section audio unavailable") from exc
+
+        return ChapterResponse(path, media_type="audio/mpeg", filename=artifact["name"])
 
     @app.get("/api/v1/jobs/{job_id}/document/download", tags=[api.TTS_TAG], response_class=StreamingResponse,
               responses={**responses, **api.ADMISSION_RESPONSE, 200: {"description": "Streaming audio or independent audiobook HTML downloads", "content": {"text/html": {"schema": {"type": "string"}}, "application/zip": {"schema": {"type": "string", "format": "binary"}}, "audio/mpeg": {"schema": {"type": "string", "format": "binary"}}}}})
@@ -649,6 +683,7 @@ def enrich_document_docs(schema: dict[str, Any]) -> None:
         ("/api/v1/tts/document-imports/{identifier}/preview", "post"): ("按结构或目标字数切分；结构模式的目标字数仅用于无可靠结构的正文或章前内容。返回版本及分段偏移，不包含全文。", "Choose auto or length segmentation with a 1000–50000 character target. In auto mode the target is a fallback for unstructured text or a preface, not a cap on structural chapters. Returns immutable preview revision, section IDs, offsets, character counts and boundary basis. Concatenating sections reproduces canonical spoken text. Review extraction warnings and forced boundaries before submission."),
         ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按偏移读取正文，每次最多 20000 字符。", "Lazily read canonical text by character offset, at most 20000 characters per response."),
         ("/api/v1/tts/document-jobs", "post"): ("提交文档分段 TTS，共享现有队列及音色能力。完成段持久化为 MP3，重试时保留。", "Submit document_import_id, preview_revision and unique section_ids with the preview segmentation settings. One shared model, language, device and voice configuration; existing voice capabilities apply. Reject undeclared fields. MP3 only; completed sections persist across manual retry. Requires Idempotency-Key (202/200/409) and normal queue/disk admission (429). Full text is snapshotted on disk rather than request JSON."),
+        ("/api/v1/jobs/{job_id}/document/sections/{section_id}/audio", "get"): ("通过已完成的章节检查点读取 MP3，支持字节范围。", "Stream a committed chapter MP3, including while the rest of the book is running or awaiting recovery. Supports Range."),
         ("/api/v1/jobs/{job_id}/document/sections", "get"): ("分页查看分段检查点及完成状态。", "Read paginated section checkpoints, including pending/generating/complete state, retry count and completed artifact metadata."),
         ("/api/v1/jobs/{job_id}/document/download", "get"): ("按需流式下载 MP3、有声书 HTML 或各自的分段 ZIP。reader 在线阅读，html_section 需 section_id。", "Stream ZIP64 sections, complete MP3, self-contained HTML or a ZIP of independent section HTML files. Mode reader opens an inline audiobook; html_section requires section_id. Use quality=compact for 32 kbps MP3 in complete and html_complete. On-demand CPU transcoding with no stored export. Batch downloads do not support Range; restart interrupted batch downloads from the beginning. Individual MP3 artifacts support Range. Bounded backpressure, download concurrency admission (429), disconnect cleanup and purge exclusion apply."),
     }

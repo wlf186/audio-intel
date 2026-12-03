@@ -141,6 +141,9 @@ def test_document_contract_checkpoint_resume_streams_and_purge(document_client,m
     with pytest.raises(MemoryError):pipeline.process_job(context)
     rows=document_store.sections(job['id'])
     assert [p['state'] for p in rows]==['complete','generating']
+    audio_url = f"/api/v1/jobs/{job['id']}/document/sections/{rows[0]['id']}/audio"
+    assert client.get(audio_url,headers={"Range":"bytes=0-9"}).status_code == 206
+    assert client.get(audio_url.replace(rows[0]['id'],rows[1]['id'])).status_code == 404
     first=Path(rows[0]['artifact']['path']);before=(first.stat().st_mtime_ns,first.read_bytes())
     assert not list(context.output_dir.glob('*.partial'))
     assert retry_delay(job,MemoryError())==30
@@ -811,3 +814,21 @@ def test_import_lookup_uses_content_even_after_rename(document_client):
     assert duplicate.status_code == 409
     assert duplicate.json()['import_id'] == identifier
     assert client.post(url+'/lookup',json={**query,'sha256':'0'*64}).json() is None
+
+
+def test_document_chunk_cache_detects_damage_and_resumes(tmp_path):
+    import numpy as np
+    from tts.document_cache import SectionAudio
+    path = tmp_path / 'document-cache'
+    cache = SectionAudio(path, 'section')
+    original = np.array([0.25, -0.75], dtype=np.float32)
+    cache.save(3, 'original', original, 24000)
+    cache.db.close()
+    cache = SectionAudio(path, 'section')
+    samples, rate = cache.read(3, 'original')
+    assert rate == 24000 and np.array_equal(samples, original)
+    assert cache.read(3, 'changed') is None
+    with cache.db:
+        cache.db.execute("UPDATE audio SET pcm=x'0102' WHERE idx=3")
+    assert cache.read(3, 'original') is None
+    cache.db.close()

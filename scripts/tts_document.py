@@ -41,7 +41,7 @@ def main() -> None:
     parser.add_argument("--target", type=int, default=10000)
     parser.add_argument("--preview-only", action="store_true")
     parser.add_argument("--reanalyze", action="store_true", help="Reanalyze a retained import without changing existing jobs")
-    parser.add_argument("--narration-options", type=Path, help="UTF-8 JSON narration options, including optional range overrides")
+    parser.add_argument("--narration-options", type=Path, help='UTF-8 JSON narration options, including skip_kinds (e.g. ["url"]) and optional range overrides')
     parser.add_argument("--no-skip", action="store_true", help="Read auxiliary text too")
     parser.add_argument("--no-natural-pauses", action="store_true", help="Use legacy 180 ms chunk gaps")
     parser.add_argument("--waveform", action="store_true", help="Print the first section waveform using the authenticated artifact API")

@@ -175,3 +175,12 @@ def test_printed_contents_keep_titles_and_recipe_amounts():
     analyze(d,[[],[]])
     assert [d['text'][a['start']:a['end']] for a in d['annotations']] == ['2','5','8']
     assert [h['offset'] for h in d['headings']] == [len(contents)]
+
+
+def test_visible_urls_keep_source_offsets_and_spelling():
+    from audio_intel.document_urls import addresses, spoken_urls
+    text = "视频 http\ns://example.com/watch?v=Az_5。以及 www.example.org. mail@book.com"
+    links = list(addresses(text, pdf=True))
+    assert [value for _, _, value in links] == ["https://example.com/watch?v=Az_5", "www.example.org"]
+    assert text[links[0][0]:links[0][1]].startswith("http\ns:")
+    assert "capital alfa zulu underscore five" in spoken_urls(links[0][2])

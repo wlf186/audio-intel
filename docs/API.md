@@ -1187,3 +1187,6 @@ response.raise_for_status()
 ```
 
 The optional revision header returns 412 when shared settings have changed since the export dialog opened. An explicit replacements array overrides both library rules and library name matching for that request. Omitting the array uses the current shared settings.
+
+
+文档朗读分析 v3 在 `narration_options.skip_kinds` 中支持 `url`，新分析默认跳过网址。读取 `GET /api/v1/jobs/{job_id}/document/sections` 查看已完成章节及 `missing_chunks`。可对已完成章节调用 `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio`，接收支持 Range 的 MP3。

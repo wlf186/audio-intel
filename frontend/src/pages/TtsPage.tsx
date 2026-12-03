@@ -1,3 +1,4 @@
+import {DocumentCheckpoints} from '../components/DocumentCheckpoints'
 import {ConfirmDialog} from '../components/ConfirmDialog'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
 import {SettingToggleRow} from '../components/SettingToggleRow'
@@ -1276,6 +1277,7 @@ export function TtsPage({
         {confirmCancel&&<ConfirmDialog title={t('document.cancelPrompt')} description={confirmCancel.display_name} confirmLabel={t('jobs.history.cancelTask')} danger busy={!!pendingAction} onClose={()=>setConfirmCancel(undefined)} onConfirm={()=>void actOnTask(confirmCancel,true)}/>}
         {selectedSummary&&selectedSummary.state!=='succeeded'?<div className="tts-task-status" role="status">
           <JobMini job={selectedSummary} onOpen={onManageJobs}/>
+          {selectedSummary.purpose==='tts_document'&&<DocumentCheckpoints key={selectedSummary.id} jobId={selectedSummary.id} running={selectedSummary.state==='running'||selectedSummary.state==='queued'}/>}
           {selectedSummary.error_message?<p className="error">{selectedSummary.error_message}</p>:null}
           {['queued','running'].includes(selectedSummary.state)?<button disabled={!!pendingAction||selectedSummary.stage==='cancelling'} onClick={()=>setConfirmCancel(selectedSummary)}>{t('jobs.history.cancelTask')}</button>:<button disabled={!!pendingAction} onClick={()=>void actOnTask(selectedSummary,false)}>{t('common.actions.retry')}</button>}
           {actionError.id===selectedSummary.id&&<p role="alert">{actionError.message}</p>}

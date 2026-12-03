@@ -1266,6 +1266,7 @@
     "hotwordHelp": "同名人员只同步一份姓名，备注不进入热词；仍有同名人员开启同步时会保留该姓名。"
   },
   "document": {
+    "missingChunks": "待补片段",
     "viewExisting": "查看已有记录",
     "useExisting": "使用已有解析",
     "duplicateTitle": "文档已存在",
@@ -1406,6 +1407,7 @@
       "note_reference": "脚注／引用标记",
       "running_header_footer": "重复页眉页脚",
       "toc_locator": "目录点线与页码",
+      "url": "网址",
       "bibliography": "参考书目",
       "book_index": "书末索引",
       "note_body": "脚注正文",

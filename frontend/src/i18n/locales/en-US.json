@@ -1266,6 +1266,7 @@
     "hotwordHelp": "People with the same name contribute one term; notes are not hotwords. The name remains while any matching person has synchronization enabled."
   },
   "document": {
+    "missingChunks": "Pending chunks",
     "viewExisting": "View existing import",
     "useExisting": "Use existing analysis",
     "duplicateTitle": "Document already exists",
@@ -1406,6 +1407,7 @@
       "note_reference": "Footnote / citation markers",
       "running_header_footer": "Repeated headers and footers",
       "toc_locator": "Contents page locators",
+      "url": "Web addresses",
       "bibliography": "Bibliography",
       "book_index": "Book index",
       "note_body": "Footnote text",

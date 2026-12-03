@@ -195,3 +195,17 @@ def test_journal_partials_are_cleaned_without_resetting_committed_counts(tmp_pat
     clean_partials('job',root)
     assert not list(directory.rglob('*.partial'))
     assert saved.read_text()=='{"retries":3}'
+
+
+def test_document_saves_good_batch_mate_and_recovers_two_pieces(runtime):
+    r = runtime
+    controller = guard.GenerationGuard(r.context, r.model)
+    saved = []
+    controller.accept_row = lambda index, text, audio, rate: saved.append((index, text, len(audio)))
+    controller.location = ('document:section', 44)
+    r.pending.extend([[[1, 2], [1, 9]], [[1, 2]], [[1, 9]], [[1, 9]]])
+    with controller.activate():
+        audio, _ = controller.generate(r.invoke, r.request, ['First. Second.', 'Next'], None, None, None)
+    assert [call[0] for call in r.calls] == [['First. Second.', 'Next'], ['First. Second.'], ['First.'], ['Second.']]
+    assert saved == [(45, 'Next', 1), (44, 'First. Second.', 2)]
+    assert len(audio[0]) == 2
