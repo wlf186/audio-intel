@@ -11,12 +11,15 @@ from contextlib import contextmanager
 import json
 import math
 import re
+import httpx
 
 from fastapi import HTTPException
 
 from . import db, optimization_store as store, optimization_engine as engine
-from . import optimization_budget as calls
+from . import optimization_provider as provider
+from . import optimization_budget as calls, optimization_compact_topics as compact
 from .optimization_summary_policy import meaningful, candidate_error, extract_source
+from .optimization_concurrency import ordered_maps
 
 VERSION = 3
 FUSION_MODELS: frozenset[str] = frozenset()
@@ -232,9 +235,12 @@ def pack(config: dict, items: list[dict], *, merge=False) -> list[list[dict]]:
 
 
 def estimate(config: dict, atoms: list[dict], run_id: str | None = None) -> int:
-    packets = pack(config, [{'id': a['id'], 'source': a['text']} for a in atoms])
-    # A conservative catalogue allowance, not a promise of semantic success.
-    total = len(packets) + (max(1, math.ceil(len(atoms) / 12)) if len(packets) > 1 else 0)
+    if config.get('compact_workflow_version') == 1:
+        total = compact.estimate(config, atoms)
+    else:
+        packets = pack(config, [{'id': a['id'], 'source': a['text']} for a in atoms])
+        # A conservative catalogue allowance, not a promise of semantic success.
+        total = len(packets) + (max(1, math.ceil(len(atoms) / 12)) if len(packets) > 1 else 0)
     if run_id:
         with db.connect() as c:
             complete = c.execute('SELECT count(*) FROM optimization_topic_nodes WHERE run_id=? AND value_json IS NOT NULL', (run_id,)).fetchone()[0]
@@ -310,12 +316,12 @@ def wire(value, items):
             'assignments': {i['id']: [f't{n}' for n, t in enumerate(value['topics']) if i['id'] in t.get('source_ids', [])] for i in items}}
 
 
-def checked(value, indexed: dict, *, merge=False, raw_sources: dict | None = None, primary_only=False):
+def checked(value, indexed: dict, *, merge=False, raw_sources: dict | None = None, primary_only=False, compact_labels=False, extract_titles=False):
     if not isinstance(value, dict) or set(value) != {'topics', 'unclassified'} or not isinstance(value['topics'], list) or not isinstance(value['unclassified'], list):
         raise engine.InvalidOutput('Invalid topic result structure')
     covered, output = set(), []
     for topic in value['topics']:
-        if not isinstance(topic, dict) or set(topic) - {'summary_method'} != {'title', 'summary', 'source_ids'}:
+        if not isinstance(topic, dict) or set(topic) - ({'summary_method', 'title_method'} if compact_labels else {'summary_method'}) != {'title', 'summary', 'source_ids'}:
             raise engine.InvalidOutput('Invalid topic fields')
         ids = topic['source_ids']
         if not isinstance(ids, list) or not ids or any(not isinstance(i, str) or i not in indexed for i in ids) or len(set(ids)) != len(ids):
@@ -328,7 +334,17 @@ def checked(value, indexed: dict, *, merge=False, raw_sources: dict | None = Non
             text = topic[key]
             issue = candidate_error(source, text, kind) if isinstance(text, str) and text.strip() else 'empty text'
             if issue:
-                if key == 'summary':
+                if compact_labels and (key == 'summary' or extract_titles):
+                    hints = ' '.join(v for v in (topic.get('title'), topic.get('summary')) if isinstance(v, str))
+                    excerpt = compact.safe_excerpt(source, hints, kind)
+                    if excerpt:
+                        topic = {**topic, key: excerpt}
+                        if key == 'title':
+                            topic['title_method'] = 'source_excerpt'
+                        else:
+                            method = 'source_excerpt'
+                        continue
+                elif key == 'summary':
                     excerpts = extract_source(source, 'group')
                     if excerpts:
                         topic = {**topic, 'summary': excerpts[0]}
@@ -372,13 +388,16 @@ async def process(run_id: str, result: dict):
         raise ValueError('Topic source changed; regenerate / 议题来源已变化，请重新生成')
     indexed_atoms = {a['id']: a for a in atoms}
     config = {**run['config']}
+    compact_workflow = config.get('compact_workflow_version') == 1
+    pack_nodes = compact.pack if compact_workflow else pack
+    node_request = compact.request if compact_workflow else request
     if analysis['version'] >= 2:
         manifest = json.loads(analysis['refs_json'])
         if 'context' not in manifest:
             from . import optimization_summaries as insights
             manifest['context'] = scene_context(result, atoms, insights.read(run_id)['scenes']) if result.get('video') else {}
             config['_topic_scene_context'] = manifest['context']
-            packets = pack(config, [{'id': a['id'], 'source': a['text']} for a in atoms])
+            packets = pack_nodes(config, [{'id': a['id'], 'source': a['text']} for a in atoms])
             with transaction() as c:
                 c.execute('UPDATE optimization_topics SET refs_json=? WHERE run_id=?', (store.encode(manifest), run_id))
                 c.executemany('INSERT INTO optimization_topic_nodes(run_id,node_key,ids_json) VALUES(?,?,?)', [(run_id, f'map:0:{i}', store.encode([a['id'] for a in packet])) for i, packet in enumerate(packets)])
@@ -391,8 +410,17 @@ async def process(run_id: str, result: dict):
     def live(c):
         return c.execute("SELECT 1 FROM transcript_optimizations r JOIN optimization_topics t ON t.run_id=r.id WHERE r.id=? AND r.topic_state='running' AND t.generation=? AND (r.state='running' OR r.state='succeeded')", (run_id, analysis['generation'])).fetchone()
 
-    async def node(key, items, *, merge=False):
-        raw_sources = {i['id']: '\n'.join(indexed_atoms[a]['text'] for a in candidates[int(i['id'])]['source_ids']) if merge else indexed_atoms[i['id']]['text'] for i in items}
+    async def node(key, items, *, merge=False, operation=None, original_sources=None):
+        if operation == 'representatives':
+            make_request, decode = compact.representatives_request, compact.representatives
+        elif operation == 'labels':
+            make_request, decode = compact.labels_request, compact.labels
+        else:
+            make_request = lambda cfg, entries: node_request(cfg, entries, merge=merge)
+            decode = compact.decode if compact_workflow else internal
+        raw_sources = original_sources if original_sources is not None else {
+            i['id']: '\n'.join(indexed_atoms[a]['text'] for a in candidates[int(i['id'])]['source_ids'])
+            if merge else indexed_atoms[i['id']]['text'] for i in items}
         if key in saved and json.loads(saved[key]['ids_json']) != [i['id'] for i in items]:
             raise engine.ContextWindowError('议题请求计划已变化，请重新生成 / Topic request plan changed; regenerate')
         if key in saved and saved[key]['value_json']:
@@ -402,13 +430,34 @@ async def process(run_id: str, result: dict):
                 if not live(c): raise asyncio.CancelledError()
                 c.execute('INSERT INTO optimization_topic_nodes(run_id,node_key,ids_json) VALUES(?,?,?)', (run_id, key, store.encode([i['id'] for i in items])))
                 c.execute('UPDATE transcript_optimizations SET topic_total_nodes=topic_total_nodes+1,topic_revision=topic_revision+1 WHERE id=?', (run_id,))
+        def validate(value, *, fallback=False):
+            return checked(value, {i['id']: i for i in items}, merge=merge, raw_sources=raw_sources,
+                           primary_only=config.get('reading_plan_version') == 2,
+                           compact_labels=compact_workflow, extract_titles=fallback)
+
+        def commit(value):
+            with transaction() as c:
+                if not live(c): raise asyncio.CancelledError()
+                c.execute('UPDATE optimization_topic_nodes SET value_json=? WHERE run_id=? AND node_key=?',
+                          (store.encode(value), run_id, key))
+                c.execute('UPDATE transcript_optimizations SET topic_completed_nodes=topic_completed_nodes+1,topic_revision=topic_revision+1 WHERE id=?',
+                          (run_id,))
+            return value
+
         error, previous_value = None, None
         if saved.get(key, {}).get('partial_json'):
             previous_value = json.loads(saved[key]['partial_json'])
-            try: checked(previous_value, {i['id']: i for i in items}, merge=merge, raw_sources=raw_sources, primary_only=config.get('reading_plan_version') == 2)
+            try:
+                if compact_workflow and operation != 'representatives':
+                    with db.connect() as c:
+                        attempts = c.execute("""SELECT count(*) FROM optimization_calls WHERE run_id=? AND node_key=?
+                            AND (?=0 OR state='completed')""", (run_id, key, config.get('joint_workflow_version') == 2)).fetchone()[0]
+                    if attempts >= 2:
+                        return commit(validate(previous_value, fallback=True))
+                validate(previous_value)
             except engine.InvalidOutput as exc: error = exc
         for attempt in range(3):
-            if error and 'changed source language' in str(error):
+            if not compact_workflow and error and 'changed source language' in str(error):
                 # A wrong-language packet can affect every heading. Rebuild this
                 # packet with the correct example, retaining committed siblings.
                 previous_value = None
@@ -416,33 +465,48 @@ async def process(run_id: str, result: dict):
             target_index = int(target[1]) if target else None
             prior = previous_value['topics'][target_index] if target_index is not None else None
             subset = [i for i in items if i['id'] in prior['source_ids']] if prior else items
-            payload = request(config, subset, merge=merge)
-            if error and previous_value:
+            fixed_group = compact_workflow and prior is not None
+            if fixed_group:
+                # Re-label one already assigned group. The model cannot move or drop sources.
+                evidence = ([note for item in subset for note in item['notes']] if operation == 'labels'
+                            else [raw_sources[item['id']] for item in subset])
+                label_subset = [{'id': '1', 'notes': evidence, 'number_free_title': 'number' in str(error).lower()}]
+                payload = compact.labels_request(config, label_subset)
+            else:
+                payload = make_request(config, subset)
+            if error and (compact_workflow or previous_value):
                 defect = re.sub(r'^Topic \d+ ', 'Topic 0 ', str(error)) if prior else str(error)
                 remedy = ' For a numeric mismatch, omit the unsupported number or version from the title; do not change its value or expand membership.' if 'introduced or changed a number' in defect else ''
                 # The selected sources are sufficient for this repair. Repeating
                 # the invalid heading can anchor a small model on that same error.
-                if not prior:
+                if not prior and not compact_workflow:
                     payload['messages'].append({'role': 'assistant', 'content': json.dumps(wire(previous_value, subset), ensure_ascii=False)})
                 payload['messages'].append({'role': 'user', 'content': 'Repair ONLY the identified defect, preserving valid topics and source references; return the complete corrected JSON: ' + defect[:250] + remedy})
             try:
                 with calls.scope(run_id, 'topics', key):
-                    response = internal(await engine.structured(config, payload), subset)
+                    wire_value = await engine.structured(config, payload)
+                    if fixed_group:
+                        heading = compact.labels(wire_value, label_subset)['topics'][0]
+                        response = {'topics': [{**heading, 'source_ids': prior['source_ids']}], 'unclassified': []}
+                    else:
+                        response = decode(wire_value, subset)
                     if prior:
                         try:
-                            repaired = checked(response, {i['id']: i for i in subset}, merge=merge, raw_sources=raw_sources, primary_only=config.get('reading_plan_version') == 2)
+                            repaired = checked(response, {i['id']: i for i in subset}, merge=merge,
+                                              raw_sources=raw_sources, primary_only=config.get('reading_plan_version') == 2,
+                                              compact_labels=compact_workflow, extract_titles=fixed_group)
                         except engine.InvalidOutput as exc:
                             raise engine.InvalidOutput(re.sub(r'^Topic \d+ ', f'Topic {target_index} ', str(exc))) from exc
                         previous_value['topics'][target_index:target_index + 1] = repaired['topics']
                         previous_value['unclassified'].extend(repaired['unclassified'])
                     else:
                         previous_value = response
-                    value = checked(previous_value, {i['id']: i for i in items}, merge=merge, raw_sources=raw_sources, primary_only=config.get('reading_plan_version') == 2)
-                with transaction() as c:
-                    if not live(c): raise asyncio.CancelledError()
-                    c.execute('UPDATE optimization_topic_nodes SET value_json=? WHERE run_id=? AND node_key=?', (store.encode(value), run_id, key))
-                    c.execute('UPDATE transcript_optimizations SET topic_completed_nodes=topic_completed_nodes+1,topic_revision=topic_revision+1 WHERE id=?', (run_id,))
-                return value
+                    if operation == 'representatives':
+                        # This checkpoint stores only memberships and previously verified map labels.
+                        value = previous_value
+                    else:
+                        value = validate(previous_value)
+                return commit(value)
             except (engine.InvalidOutput, engine.ContextWindowError) as exc:
                 error = exc
                 # Retain only the bounded structured proposal, never requests or token logs.
@@ -450,30 +514,48 @@ async def process(run_id: str, result: dict):
                     with transaction() as c:
                         if not live(c): raise asyncio.CancelledError()
                         c.execute("UPDATE optimization_topic_nodes SET partial_json=? WHERE run_id=? AND node_key=? AND COALESCE(partial_json,'')!=?", (store.encode(previous_value), run_id, key, store.encode(previous_value)))
-            except Exception as exc:
-                import httpx
-                if not isinstance(exc, (httpx.HTTPError, TimeoutError)): raise
-                error = exc
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429: raise
+            except (httpx.HTTPError, TimeoutError) as exc:
+                # In v2 a transport failure does not replace the content defect:
+                # the next attempt must still repair only the original label.
+                if config.get('joint_workflow_version') != 2:
+                    error = exc
+                if not provider.retryable_failure(exc): raise
+                if config.get('joint_workflow_version') == 2 and attempt == 2:
+                    raise
                 if attempt < 2: await asyncio.sleep(2 ** attempt)
+        if compact_workflow and previous_value and operation != 'representatives':
+            return commit(validate(previous_value, fallback=True))
         raise engine.InvalidOutput('议题节点失败，可继续重试 / Topic node failed: ' + str(error)[:250])
 
     try:
         candidates, unknown = [], []
-        for key, row in sorted(saved.items(), key=lambda pair: int(pair[0].split(':')[-1])):
-            if not key.startswith('map:'): continue
+        rows = sorted((row for key, row in saved.items() if key.startswith('map:')),
+                      key=lambda row: int(row['node_key'].split(':')[-1]))
+
+        async def run_map(row):
             items = [{'id': i, 'source': indexed_atoms[i]['text']} for i in json.loads(row['ids_json'])]
-            value = await node(key, items)
-            candidates.extend(value['topics']); unknown.extend(value['unclassified'])
+            return await node(row['node_key'], items)
+
+        values = (await ordered_maps(rows, config.get('compact_concurrency', 2), run_map) if compact_workflow
+                  else [await run_map(row) for row in rows])
+        for value in values:
+            candidates.extend(value['topics'])
+            unknown.extend(value['unclassified'])
         # A single source packet already has a complete catalogue.
         if sum(k.startswith('map:') for k in saved) > 1:
             for level in range(8):
                 partition = {frozenset(t['source_ids']) for t in candidates}
                 # Keep a single global view when it fits. Duplicating candidate
                 # prose in separate title/summary/source fields needlessly splits it.
-                compact = [{'id': str(i), 'source': t['title'] + '\n' + t['summary'],
+                notes = [{'id': str(i), 'source': t['title'] + '\n' + t['summary'],
                             'evidence': indexed_atoms[t['source_ids'][0]]['text'][:60], **({'scene_ids': list(dict.fromkeys(key for a in t['source_ids'] for key in config['_topic_scene_context']['sources'].get(a, [])))} if config.get('_topic_scene_context') else {})} for i, t in enumerate(candidates)]
-                packets = pack(config, compact, merge=True)
+                if compact_workflow:
+                    for item, candidate in zip(notes, candidates, strict=True):
+                        item['original_topic'] = {k: candidate[k] for k in ('title', 'summary', 'summary_method', 'title_method') if k in candidate}
+                    if notes:
+                        candidates = await compact.reconcile(notes, candidates, indexed_atoms, node)
+                    break
+                packets = pack_nodes(config, notes, merge=True)
                 combined = []
                 for index, packet in enumerate(packets):
                     value = await node(f'merge:{level}:{index}', packet, merge=True)
@@ -496,7 +578,7 @@ async def process(run_id: str, result: dict):
         unknown = [i for i in unknown if i not in covered]
         if covered | set(unknown) != set(indexed_atoms):
             raise engine.InvalidOutput('Final topic source coverage incomplete')
-        final = {'topics': [{'id': f't{i+1}', 'title': t['title'], 'summary': t['summary'], 'summary_method': t.get('summary_method', 'model'), 'ranges': ranges(t['source_ids'], indexed_atoms)} for i, t in enumerate(ordered)],
+        final = {'topics': [{'id': f't{i+1}', 'title': t['title'], 'summary': t['summary'], 'summary_method': t.get('summary_method', 'model'), **({'title_method': t['title_method']} if 'title_method' in t else {}), 'ranges': ranges(t['source_ids'], indexed_atoms)} for i, t in enumerate(ordered)],
                  'unclassified': ranges(unknown, indexed_atoms), 'no_substantive_content': not atoms}
         with transaction() as c:
             if not live(c): raise asyncio.CancelledError()

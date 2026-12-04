@@ -1659,6 +1659,19 @@
     "viewSources": "查看 {{count}} 条原文",
     "hideSources": "收起原文",
     "showChanges": "显示改动",
+    "reviewMethods": {
+      "independent_model": "模型独立复核",
+      "local_check": "本地规则检查",
+      "source_restored": "保留原文",
+      "reviewedAndRestored": "模型独立复核 · 保留原文"
+    },
+    "restorationReasons": {
+      "deadline": "复核时间不足",
+      "call_budget": "复核调用额度不足",
+      "missing_verdict": "未取得有效复核结论",
+      "uncertain": "候选改写存疑",
+      "fact": "候选改写有事实差异"
+    },
     "factConcern": "事实疑点",
     "basicCleanup": "含基础整理",
     "relatedPictures": "关联画面",

@@ -31,6 +31,7 @@ def transcript(count=1, *, length=1, video=False):
 
 @pytest.fixture
 def packet_model(local, monkeypatch):
+    monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW', '1')
     store.save_settings({**PROFILE, 'model': 'qwen3.5:9b', 'packet_presence_penalty': 0})
     requests = []
     async def completion(connection, body, activity=None):
@@ -351,28 +352,19 @@ def test_packet_sampling_is_verified_and_advanced_override_wins():
         {**profile, 'extra_body': {'presence_penalty': None}}, payload)
 
 
-def test_only_validated_model_profiles_enable_packets_without_mutating_saved_settings(local):
-    unsupported = {**PROFILE, 'model': 'qwen3.5:4b'}
-    policy.configure(unsupported)
-    assert unsupported['packet_version'] is None
-    assert 'packet_presence_penalty' not in unsupported
-    supported = {**PROFILE, 'model': 'qwen3.5:9b'}
-    store.save_settings(supported)
-    policy.configure(supported)
-    assert supported['packet_version'] is None
-    assert 'packet_presence_penalty' not in store.settings()
-    supported['packet_presence_penalty'] = 0  # Returned by the new synthetic verification.
-    policy.configure(supported)
-    assert supported['packet_version'] == 1
-    store.save_settings(supported)
-    assert not policy.capabilities(unsupported)['enabled']
-    assert policy.capabilities(supported)['max_items'] == 12
+@pytest.mark.parametrize('model', ['qwen3.5:9b', 'qwen3.5:4b', 'arbitrary/provider-model'])
+def test_all_verified_models_advertise_the_production_workflow(local, model):
+    saved = {**PROFILE, 'model': model}
+    store.save_settings(saved)
+    profile = dict(saved)
+    policy.configure(profile)
+    assert profile['joint_workflow_version'] == 2
+    assert 'joint_workflow_version' not in store.settings()
     with TestClient(api.create_app()) as client:
-        value = client.get('/api/v1/capabilities').json()['asr']['transcript_optimization']['batching']
-        assert value['enabled'] and value['eligible_models'] == ['qwen3.5:9b']
-        store.save_settings(unsupported)
-        value = client.get('/api/v1/capabilities').json()['asr']['transcript_optimization']['batching']
-        assert not value['enabled'] and value['max_items'] == 1
+        batching = client.get('/api/v1/capabilities').json()['asr']['transcript_optimization']['batching']
+        assert batching['enabled'] and batching['model_independent']
+        assert batching['eligible_models'] == []
+        assert batching['max_items'] == 48
 
 
 @pytest.mark.parametrize('stage', ['review', 'finalization', 'joint'])

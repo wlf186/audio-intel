@@ -56,3 +56,21 @@ def test_create_returns_only_completed_published_workflow(monkeypatch, capsys, l
     runpy.run_path('scripts/optimize_transcript.py', run_name='__main__')
     assert submissions == [{'regenerate': False, **({'max_llm_calls': limit} if limit is not None else {})}]
     assert json.loads(capsys.readouterr().out) == {'complete': True, 'review_state': 'completed'}
+
+
+def test_estimate_returns_preflight_without_creating_a_draft(monkeypatch, capsys):
+    requests = []
+
+    def urlopen(request, **kwargs):
+        requests.append(request)
+        return Response({'estimated_calls': 24})
+
+    monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(sys, 'argv', [
+        'optimize_transcript.py', '--url', 'http://test', '--job', 'job', '--estimate',
+        '--rewrite-mode', 'polish', '--analyze-topics', '--max-llm-calls', '45',
+    ])
+    runpy.run_path('scripts/optimize_transcript.py', run_name='__main__')
+    assert len(requests) == 1 and requests[0].full_url.endswith('/transcript-optimization/estimate')
+    assert json.loads(requests[0].data) == {'rewrite_mode': 'polish', 'analyze_topics': True, 'max_llm_calls': 45}
+    assert json.loads(capsys.readouterr().out) == {'estimated_calls': 24}

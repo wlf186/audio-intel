@@ -1659,6 +1659,19 @@
     "viewSources": "View {{count}} source segments",
     "hideSources": "Hide sources",
     "showChanges": "Show changes",
+    "reviewMethods": {
+      "independent_model": "Independent model review",
+      "local_check": "Local rule check",
+      "source_restored": "Source wording retained",
+      "reviewedAndRestored": "Independent model review · Source wording retained"
+    },
+    "restorationReasons": {
+      "deadline": "Review time limit",
+      "call_budget": "Review call limit",
+      "missing_verdict": "No valid review verdict",
+      "uncertain": "Uncertain candidate wording",
+      "fact": "Factual difference in candidate"
+    },
     "factConcern": "Factual concern",
     "basicCleanup": "Includes basic cleanup",
     "relatedPictures": "Related pictures",

@@ -126,3 +126,54 @@ test('regeneration reads and exports the old published draft until complete',asy
  expect(requested.every(id=>id==='published')).toBeTruthy()
  expect(errors).toEqual([])
 })
+
+for(const [width,height] of [[1280,720],[390,844]])test('recorded paragraph checks in reading and comparison '+width,async({page})=>{
+ await page.setViewportSize({width,height})
+ const {state,errors}=await uxFixture(page)
+ state.job.purpose='transcription'
+ delete state.job.result!.video
+ const checks=[{method:'source_restored',independent_model:true,restoration_reason:'fact'},{method:'local_check'},{method:'independent_model'},{method:'source_restored',restoration_reason:'deadline'},{}]
+ const paragraphs=checks.map((check,index)=>{
+  const base=group(index)
+  return {...base,text:check.method==='source_restored'?base.original_text:base.text,
+   candidate_text:check.method==='source_restored'?'已撤下的候选句':null,review_details:{stage:'review',issues:[],...check}}
+ })
+ const run={id:'recorded-checks',state:'succeeded',phase:'complete',published:true,model:'qwen3.5:9b',rewrite_mode:'rewrite',completed_units:5,total_units:5,revision:1,review_state:'completed'}
+ await page.route('**/api/v1/jobs/*/transcript-optimization',route=>route.fulfill({json:{enabled:true,published:run,candidate:null}}))
+ await page.route('**/transcript-optimization/result?*',route=>route.fulfill({json:{run_id:run.id,complete:true,model:run.model,paragraphs,scenes:[]}}))
+ await page.goto('/#asr')
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ await page.getByRole('button',{name:'优化稿',exact:true}).click()
+ const reader=page.locator('.optimization-reader')
+ const first=reader.locator('[data-reader-id="g0"]')
+ await expect(first).toContainText('模型独立复核 · 保留原文 · 候选改写有事实差异')
+ await expect(reader.locator('[data-reader-id="g1"]')).toContainText('本地规则检查')
+ await expect(reader.locator('[data-reader-id="g2"]')).toContainText('模型独立复核')
+ await expect(reader.locator('[data-reader-id="g3"]')).toContainText('保留原文 · 复核时间不足')
+ await expect(reader.locator('[data-reader-id="g4"] header')).not.toContainText(/模型独立复核|本地规则检查|保留原文/)
+ const compare=first.getByRole('button',{name:'对照此段'})
+ expect((await compare.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+ await compare.click()
+ await expect(first.locator('.optimization-pair-columns')).toContainText(paragraphs[0].original_text)
+ await expect(first).not.toContainText('已撤下的候选句')
+ if(width>=1024){
+  const {visible,panel}=await reader.evaluate(node=>{
+   const rect=node.getBoundingClientRect()
+   let top=Math.max(0,rect.top),bottom=Math.min(innerHeight,rect.bottom)
+   for(let parent=node.parentElement;parent;parent=parent.parentElement){
+    if(/auto|hidden|scroll|clip/.test(getComputedStyle(parent).overflowY)){
+     const clip=parent.getBoundingClientRect()
+     top=Math.max(top,clip.top);bottom=Math.min(bottom,clip.bottom)
+    }
+   }
+   return {visible:bottom-top,panel:node.closest('.result-panel')!.getBoundingClientRect().height}
+  })
+  expect(visible).toBeGreaterThanOrEqual(360)
+  expect(visible/panel).toBeGreaterThanOrEqual(.6)
+ }
+ await page.getByRole('button',{name:'对照',exact:true}).click()
+ await expect(first).toContainText('模型独立复核 · 保留原文 · 候选改写有事实差异')
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+ expect(await reader.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy()
+ expect(errors).toEqual([])
+})

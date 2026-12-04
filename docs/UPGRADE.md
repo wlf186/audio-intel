@@ -224,6 +224,19 @@ English: Choose the smallest necessary upgrade backup scope: no extra backup wit
 
 New and regenerated drafts use their own recommended limit. Clients that relied on a fixed settings value can send `max_llm_calls` on each creation request. The deprecated connection field still round-trips for older clients. Existing runs resume with their saved limits and checkpoints. This policy change requires no data migration.
 
+### 表达优化联合生成上线与维护
+
+新建、重新优化及上传后预约的任务共用按实际上下文和输出上限分包的流程。三档编辑指令各自保留。已有稿件与暂停中的任务继续使用创建时的配置和检查点。应用数据库无需迁移，现有媒体无需复制。按下文重建前端、恢复原进程并验证历史稿和新稿的导出。
+
+维护窗口内可设置 `AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW=1` 并按原配置重启服务，使此后新建的任务使用历史规划器。恢复默认值后再次重启，可重新启用联合生成。已提交稿件的策略始终取自其持久化快照。
+
+部署验收完成后，可在与服务相同的数据和日志目录配置下，记录前 20 个自然提交的新任务。以下命令在项目根目录执行，状态可重复查询。观察记录只含有界的任务状态、错误类别及计数，保存在本机日志目录。结果指标以已完成、已观察到的事件为准。隔离的 Linux 进程写入对照中，建账写入 24 KiB，记录 20 个一次提交、发布并导出的任务共写入 1.56 MiB，最终文件为 16 KiB。第 21 个新任务的额外写入为零。该测量使用应用进程计数，SSD 控制器内部写放大未测量。
+
+```bash
+.runtime/api/bin/python scripts/observe_optimization_rollout.py start --revision "$(git rev-parse HEAD)"
+.runtime/api/bin/python scripts/observe_optimization_rollout.py status
+```
+
 ## Local development and deployment
 
 New expression-optimization packet runs may snapshot `packet_layout_version=1` for whitespace-only reading/export paragraph breaks. This does not rewrite historical text, add a database migration, or change browser-storage lifetime; older runs without the marker keep their prior layout. 请求包新运行的只读段落版式不回写历史正文，不新增数据库迁移或浏览器持久偏好。

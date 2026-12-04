@@ -8,7 +8,7 @@ import uuid
 from typing import Any
 
 from fastapi import HTTPException
-from . import db, transcript_docx
+from . import db, optimization_rollout as rollout, transcript_docx
 from .optimization_policy import PROMPT_VERSION, DEFAULT_MODE
 
 SUMMARY = 'topic_state,topic_revision,topic_completed_nodes,topic_total_nodes,calls_limit,calls_used,budget_error,' + "COALESCE(json_extract(config_json, '$.prompt_version'), 1) AS prompt_version,COALESCE(json_extract(config_json, '$.reading_plan_version'), 1) AS reading_plan_version,json_extract(config_json, '$.rewrite_mode') AS rewrite_mode," + 'id,job_id,state,phase,review_failures,reviewed_parts,total_parts,published,model,total_chars,completed_chars,completed_units,total_units,needs_review_units,review_state,reviewed_units,uncertain_units,unavailable_units,basic_cleanup_units,review_error,activity_chars,error,revision,created_at,updated_at,summary_version,summary_state,summary_counts_json,summary_revision'
@@ -273,6 +273,15 @@ def create(job_id: str, key: str, regenerate: bool, config: dict, source_hash: s
              sum(len(p['original_text']) for p in paragraphs), len(paragraphs), now, now))
         if config.get('budget_policy_version'):
             connection.execute('UPDATE transcript_optimizations SET calls_limit=?,estimate_json=? WHERE id=?', (config['max_llm_calls'], encode(config['call_estimate']), identifier))
+        if config.get('compact_workflow_version') == 1 and config.get('analyze_topics'):
+            # The final sources, parts and insights are installed atomically by
+            # reading_plan.freeze. Writing provisional copies amplifies WAL I/O.
+            from . import optimization_topics
+            optimization_topics.initialize(connection, identifier, topic_result, config)
+            connection.execute('DELETE FROM optimization_followups WHERE job_id=?', (job_id,))
+            connection.commit()
+            rollout.admitted(identifier, job_id, config, now)
+            return identifier, False
         connection.executemany('INSERT INTO optimization_units(run_id,ordinal,source_json) VALUES(?,?,?)', [(identifier, i, encode({k: v for k, v in p.items() if k != '_parts'})) for i, p in enumerate(paragraphs)])
         if config.get('prompt_version', 1) >= 6:
             from .optimization_engine import prepare_parts
@@ -290,12 +299,16 @@ def create(job_id: str, key: str, regenerate: bool, config: dict, source_hash: s
             from . import optimization_topics
             optimization_topics.initialize(connection, identifier, topic_result, config)
         connection.commit()
+    rollout.admitted(identifier, job_id, config, now)
     return identifier, False
 
 
-def transition(run_id: str, state: str, allowed: tuple[str, ...], error: str | None = None) -> bool:
+def transition(run_id: str, state: str, allowed: tuple[str, ...], error: str | None = None, *, user_pause: bool = False) -> bool:
     with db.connect() as connection:
         cursor = connection.execute(f"UPDATE transcript_optimizations SET state=?,error=?,revision=revision+1,updated_at=? WHERE id=? AND state IN ({','.join('?' for _ in allowed)})", (state, error, db.utcnow(), run_id, *allowed))
+    if cursor.rowcount and state in ('paused', 'failed', 'deleting'):
+        observed = 'user_deleted' if state == 'deleting' else 'user_paused' if user_pause else state
+        rollout.outcome(run_id, observed)
     return cursor.rowcount == 1
 
 
@@ -315,6 +328,7 @@ def resume(run_id: str, max_llm_calls: int | None = None) -> None:
             raise HTTPException(429, 'Optimization queue is full', headers={'Retry-After': '5'})
         connection.execute("UPDATE transcript_optimizations SET state='queued',error=NULL,revision=revision+1,updated_at=? WHERE id=?", (db.utcnow(), run_id))
         connection.commit()
+    rollout.resumed(run_id)
 
 
 def checkpoint(run_id: str, values: list[tuple[int, str]], *, review_reason: str | None = None, candidate_text: str | None = None, review_details: dict | None = None) -> bool:
@@ -352,6 +366,7 @@ def publish(run_id: str) -> bool:
         connection.execute('DELETE FROM transcript_optimizations WHERE job_id=? AND published=1', (row['job_id'],))
         connection.execute("UPDATE transcript_optimizations SET published=1,state='succeeded',phase='complete',review_state='completed',revision=revision+1,updated_at=? WHERE id=?", (db.utcnow(), run_id))
         connection.commit()
+    rollout.outcome(run_id, 'published')
     return True
 
 

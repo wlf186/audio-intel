@@ -1369,7 +1369,7 @@ def _capabilities_example() -> dict[str, Any]:
         "deployment": {"profile": "full", "default_compute_device": "gpu", "gpu_runtime_installed": True},
         "asr": {
             "transcript_optimization": {
-                "supported": True, "provider": "openai_chat_completions", "minimum_context": 16384, "output_tokens": 4096, "batching": {"supported": True, "enabled": True, "max_items": 12, "reason": "source_packets", "eligible_models": ["qwen3.5:9b"], "packet_version": 1, "retains_fine_insights": True, "independent_prose_review": True}, "call_budget": CALL_BUDGET_CAPABILITY,
+                "supported": True, "provider": "openai_chat_completions", "minimum_context": 16384, "output_tokens": 4096, "batching": {"supported": True, "enabled": True, "max_items": 48, "reason": "joint_generation", "eligible_models": [], "model_independent": True, "packet_version": 1, "retains_fine_insights": True, "independent_prose_review": True}, "call_budget": CALL_BUDGET_CAPABILITY,
                 "text_versions": ["original", "optimized", "comparison"],
                 "rewrite_modes": ["polish", "rewrite", "editorial"], "after_transcription": True, "default_rewrite_mode": "rewrite",
                 "summaries": {"version": 2, "automatic_fallback": True, "max_model_calls_per_node": 3,
@@ -1526,19 +1526,36 @@ API_DESCRIPTION += '''
 
 ## 合并正文与细分小结 / Merged prose and fine insights
 
-qwen3.5:9b 新稿可将同说话人、同画面的相邻来源组合为较长正文，保留全部原细分小结。其他模型沿用原策略。
+所有通过验证的外接模型共用三档联合生成流程；来源保持说话人和画面归属。
 结果中 group_summary.subgroups 按来源顺序提供 id、start、end、小结和交付方式；
 小结轻量接口的 groups 仍使用正文 ordinal，并增加 d: 前缀的细分来源键。
 历史稿的 subgroups 为空，不重写旧稿。正文改写与独立复核是不同的模型请求；
 同一次复核可顺便提炼小结，但这不构成对小结的独立事实认证。
 所有请求、自动修复和失败尝试仍计入同一运行的预算；暂停继续使用原来源和请求计划。
 
-New qwen3.5:9b drafts retain every original fine insight when adjacent prose is merged. Other models retain their previous policy.
+All verified Chat Completions connections use the same source-bound planner for new drafts in all three modes.
 group_summary.subgroups carries ordered source IDs, times and insight metadata.
 The lightweight groups map adds d: prefixed fine IDs alongside body ordinals.
 Legacy drafts remain unchanged. Generation and independent prose review use separate
 requests; producing an insight in a review request does not independently certify it.
 All attempts still consume the same durable run allowance.
+
+隔离基准的联合改写流程会在已有记录的段落上返回 review_details.method：
+local_check 表示本地规则检查，independent_model 表示独立模型复核，
+source_restored 表示部分或全部正文使用原句。完成独立模型复核时可另记 independent_model=true。
+independent_verdict 记录独立模型的原判（pass、fact 或 uncertain）；本地来源检查可另有判断。
+restored_spans 按 original_text 的 Unicode 码点给出左闭右开区间，candidate_outcome 表示恢复前的候选判断。
+restoration_reason 区分复核时间不足（deadline）、调用额度不足（call_budget）、无有效判断（missing_verdict）、候选存疑（uncertain）或事实差异（fact）。
+restored_elapsed_ms 表示从创建本次运行到记录恢复原文的实际经过毫秒数。
+历史稿缺失这些字段时不推断检查方式。线上创建和续跑沿用已有流程。
+
+Paragraphs produced by the isolated joint-workflow benchmark can report review_details.method as
+local_check, independent_model or source_restored. The last value can cover part or all of a paragraph.
+When recorded, independent_model=true identifies a valid independent review, restored_spans
+indexes original_text in half-open Unicode code-point ranges, and candidate_outcome describes the candidate
+before restoration. independent_verdict records the model's own verdict before local source checks.
+restoration_reason distinguishes review time and call limits, missing verdicts, uncertainty and factual differences.
+restored_elapsed_ms measures wall-clock milliseconds since the run was created. Missing historical fields indicate unknown provenance.
 
 ```python
 import os
@@ -1553,6 +1570,9 @@ with httpx.Client(base_url=os.environ["AUDIO_INTEL_BASE_URL"], headers=headers) 
                           params={"run_id": run_id})
     response.raise_for_status()
     for paragraph in response.json()["paragraphs"]:
+        review = paragraph.get("review_details") or {}
+        if review.get("method"):
+            print(paragraph["id"], review["method"], review.get("restored_spans", []))
         for detail in (paragraph.get("group_summary") or {}).get("subgroups", []):
             print(detail["id"], detail["start"], detail["end"], detail["sentences"])
 ```
@@ -1645,7 +1665,8 @@ def _optimization_examples() -> dict[str, dict[str, Any]]:
         'SummaryCounts': counts['group'], 'SummaryStatus': status, 'GroupSummary': groups['2'],
         'GroupInsight': groups['2'], 'GroupDetail': {**groups['2'], 'id': 'd:g3', 'start': 4., 'end': 6.},
         'SceneSummary': scene,
-        'ReviewDetails': {'stage': 'review', 'issues': [], 'diagnostic': 'Review evidence is not uniquely grounded'},
+        'ReviewDetails': {'stage': 'review', 'method': 'source_restored', 'independent_model': True, 'independent_verdict': 'uncertain',
+            'restored_spans': [{'start': 0, 'end': len(sources[0])}], 'candidate_outcome': 'uncertain', 'restoration_reason': 'uncertain', 'issues': []},
         'OptimizationSummary': published, 'OptimizationStatus': {'enabled': True, 'published': published, 'candidate': None},
         '_queued': {'enabled': True, 'published': None, 'candidate': queued},
         '_paused': {'enabled': True, 'published': None, 'candidate': paused},
@@ -1932,9 +1953,9 @@ API_DESCRIPTION += """
 
 ## 来源请求包 / Source packets
 
-重新验证后的 `qwen3.5:9b` 新运行支持来源请求包；其他模型与历史运行保留其策略。按说话人、画面和停顿边界组合约2400字以内的语义段，密集口语及小窗口缩小。正文生成与复核使用独立请求，复核可同时提炼小结；合并正文的全部原细分小结保存在 `group_summary.subgroups`。有效项先保存，只修失败项；输出截断可缩包，不自动提高窗口或输出上限。英文视频的小结和标题使用有标记的原文关键词。新运行的阅读/导出版式只改变空白，不回写存稿。SQLite v25保留历史数据。
+所有已验证的模型共用来源分包、联合生成与按风险复核。正文、适用标题和小结可在同一请求交付；字段补全失败时标明原文摘录。档位、来源、议题及有效参数相同，模型名称不改变预估或首次分包。历史稿按已存策略继续。
 
-Newly reverified `qwen3.5:9b` profiles enable source packets for new runs; other models and historical runs retain their policy. Same-speaker, same-scene passages are bounded at about 2400 characters, reduced for dense speech or smaller windows. Generation and review remain separate requests; review may also produce insights, with merged paragraphs retaining all fine insights in `group_summary.subgroups`. Accepted items are checkpointed before local repairs; truncation may split packets without raising input/output limits. English video insights use labelled source keywords. New-run reading/export layout changes whitespace only. SQLite v25 preserves historical data. Measured scope and quality limitations are recorded in docs/EXPRESSION_OPTIMIZATION_PACKETS_VALIDATION.md; arbitrary-length linear time, constant memory and lower crash probability are not established.
+All verified models share the source planner, joint generation and risk-based review. Failed insight fields may use a labelled excerpt from their own source. With identical input, mode, topic choice and effective limits, changing the model ID does not change the estimate or initial packing. Old drafts resume with their saved policy.
 
 ## 调用预算 / LLM call budget
 
@@ -1960,9 +1981,9 @@ GET `.../transcript-optimization/topics?run_id=...&include_outline=true&outline_
 
 HTML/Word的 `organization:topic` 要求同任务已发布的 `optimization_id`，支持原文、优化稿、对照稿。新界面显式传 `merge_repeated_topics:false` 保持讲述顺序，`true` 把后续重复内容并至首次出现的位置；省略该字段保留旧导出组织方式。读取、切换、定位及导出均不调用模型。
 
-新阅读计划拒绝狭义 `/topics` 写入、预估、暂停、继续并返回409。需要更改议题时，对整个表达优化流程预估，再提交 `regenerate:true, analyze_topics:true`；旧成功稿保留到新稿发布。兼容的旧阅读计划仍支持 `/topics/estimate`、`/topics`、`/topics/pause`、`/topics/resume`；创建与继续要求Idempotency-Key，保留202/200/409/429语义和原预算。`summary_method:source_excerpt` 是明确标记的原文要点。`usage.token_usage`缺失表示未知，字节数不是tokens。
+新阅读计划拒绝狭义 `/topics` 写入、预估、暂停、继续并返回409。需要更改议题时，对整个表达优化流程预估，再提交 `regenerate:true, analyze_topics:true`；旧成功稿保留到新稿发布。兼容的旧阅读计划仍支持 `/topics/estimate`、`/topics`、`/topics/pause`、`/topics/resume`；创建与继续要求Idempotency-Key，保留202/200/409/429语义和原预算。`summary_method:source_excerpt` 标记原文小结。`title_method:source_excerpt` 独立标记摘自所属原文的议题标题，历史记录保留原有字段。`usage.token_usage`缺失表示未知，字节数不是tokens。
 
-**English:** New topic-enabled workflows discover topics before freezing source-offset reading blocks and generating prose. Opt into outline_version=2 for chronological occurrences plus an explicit merged_groups projection; omitted versions remain v1. Result paragraphs carry stable reading block/topic/occurrence IDs; summaries.blocks contains their titles. HTML/Word accept merge_repeated_topics=false for source order or true to consolidate recurrences; omission preserves legacy organization. Images remain associated resources. Narrow topic operations return409 for source-bound plans: explicitly estimate and regenerate the complete draft. Previous successful drafts remain readable until publication. Compatible legacy workflows retain their auxiliary topic endpoints and idempotent submission contracts. Reads and exports make no model calls; unknown provider token counts remain null.
+**English:** New topic-enabled workflows discover topics before freezing source-offset reading blocks and generating prose. Opt into outline_version=2 for chronological occurrences plus an explicit merged_groups projection; omitted versions remain v1. Result paragraphs carry stable reading block/topic/occurrence IDs; summaries.blocks contains their titles. HTML/Word accept merge_repeated_topics=false for source order or true to consolidate recurrences; omission preserves legacy organization. Images remain associated resources. Narrow topic operations return409 for source-bound plans: explicitly estimate and regenerate the complete draft. Previous successful drafts remain readable until publication. Compatible legacy workflows retain their auxiliary topic endpoints and idempotent submission contracts. Topic titles drawn verbatim from their assigned sources carry `title_method:source_excerpt`, independently of `summary_method`. Historical catalogues retain their original fields. Reads and exports make no model calls; unknown provider token counts remain null.
 
 Executable example: `python3 scripts/optimize_transcript.py --url http://localhost:20815 --job JOB_ID --analyze-topics`
 """

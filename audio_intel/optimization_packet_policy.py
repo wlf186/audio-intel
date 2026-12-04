@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import re
 import unicodedata
 
@@ -17,26 +18,51 @@ from . import optimization_policy as p
 from . import optimization_summary_policy as sp
 
 VERSION = 1
-ELIGIBLE_MODELS = ('qwen3.5:9b',)
+JOINT_VERSION = 2
+
+
+def use_legacy_workflow() -> bool:
+    """Maintenance rollback for newly submitted work. Stored runs use their snapshot."""
+    return os.environ.get('AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW') == '1'
 
 
 def configure(config: dict) -> None:
-    """Keep unvalidated models on their existing request policy."""
+    """Choose the execution protocol once, independently of the provider model ID."""
+    if use_legacy_workflow():
+        configure_legacy(config)
+        return
+    config.update(packet_version=VERSION, packet_layout_version=1, compact_workflow_version=1,
+                  joint_workflow_version=JOINT_VERSION, compact_concurrency=2)
+
+
+def configure_legacy(config: dict) -> None:
+    """Original request policy for a maintenance rollback and frozen benchmarks."""
     verified = config.get('packet_presence_penalty') == 0
-    config['packet_version'] = VERSION if verified and config.get('model') in ELIGIBLE_MODELS else None
+    config['packet_version'] = VERSION if verified and config.get('model') == 'qwen3.5:9b' else None
     if config['packet_version']:
         config['packet_layout_version'] = 1
     else:
         config.pop('packet_layout_version', None)
+    config.pop('compact_workflow_version', None)
+    config.pop('joint_workflow_version', None)
+    if (config.get('compact_workflow') is True and config['packet_version']
+            and config.get('rewrite_mode') == 'rewrite' and config.get('analyze_topics')
+            and config.get('structured_output_mode') == 'json_schema'):
+        config['compact_workflow_version'] = 1
+        if config.get('joint_workflow') is True:
+            config['joint_workflow_version'] = 1
 
 
 def capabilities(config: dict) -> dict:
-    eligible = config.get('model') in ELIGIBLE_MODELS
-    enabled = bool(VERSION and eligible and config.get('packet_presence_penalty') == 0)
-    return {'supported': True, 'enabled': enabled, 'max_items': 12 if enabled else 1,
-            'reason': 'source_packets' if enabled else 'verify_profile' if eligible else 'quality_gate',
-            'eligible_models': list(ELIGIBLE_MODELS), 'packet_version': VERSION,
-            'retains_fine_insights': True, 'independent_prose_review': True}
+    from .optimization_compact import PACK_ITEMS
+    legacy = use_legacy_workflow()
+    enabled = bool(config.get('verified_at'))
+    if legacy:
+        enabled = config.get('model') == 'qwen3.5:9b' and config.get('packet_presence_penalty') == 0
+    return {'supported': True, 'enabled': enabled, 'max_items': (12 if legacy else PACK_ITEMS) if enabled else 1,
+            'reason': ('source_packets' if legacy else 'joint_generation') if enabled else 'verify_profile',
+            'eligible_models': ['qwen3.5:9b'] if legacy else [], 'model_independent': not legacy,
+            'packet_version': VERSION, 'retains_fine_insights': True, 'independent_prose_review': True}
 
 
 REVIEW_SCHEMA = {**p.REVIEW_SCHEMA, 'properties': {
@@ -651,6 +677,15 @@ def prepare(cfg: dict, result: dict, hotwords: list[str]) -> list[dict]:
         cfg['english_source'] = True
     else:
         cfg.pop('english_source', None)
+    if cfg.get('compact_workflow_version') == 1:
+        from .reading_plan import block_part, units as reading_units
+        plan = reading_units(result, {}, preserve_scenes=cfg.get('joint_workflow_version') == 2)
+        # With topics, the catalogue fixes final boundaries before generation.
+        # Without topics, persist this chronological partition at submission.
+        if cfg.get('joint_workflow_version') == 2 and not cfg.get('analyze_topics'):
+            for unit in plan:
+                unit['_parts'] = [block_part(unit)]
+        return plan
     ceiling = min(2400, max(400, cfg.get('max_output_tokens', 4096) * 2400 // 4096))
     profile = {**cfg, '_hotwords': hotwords}
     while True:

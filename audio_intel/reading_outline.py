@@ -141,7 +141,8 @@ def block_sections(result: dict, outline: dict) -> list[dict]:
         output.append({'id':group['occurrence_id'], 'topic_id':group['topic_id'], 'topic_heading':group['title'], 'topic_summary':group['summary'], 'paragraphs':[], 'related_item_ids':[]})
         for block in children:
             frames = [scenes[key] for key in block['scene_ids'] if key in scenes and scenes[key].get('image')]
-            output.append({'id':block['id'], 'reading_block':True, 'export_number':block['number'], 'title_summary':{'title':block['title']},
+            output.append({'id':block['id'], 'reading_block':True, 'export_number':block['number'],
+                           'title_summary':{'title':block['title'], 'generation_method':block.get('title_method')},
                            'start':block['start'], 'end':block['end'], 'paragraphs':segments[block['id']],
                            'image':frames[0]['image'] if frames else None, 'frame_scene_id':frames[0]['id'] if frames else None,
                            'frame_number':block['frame_numbers'][0] if frames else None})

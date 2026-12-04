@@ -132,14 +132,10 @@ async def verify(config: dict) -> dict:
 
 
 async def _verify_outputs(config: dict) -> dict:
-    from .optimization_packet_policy import ELIGIBLE_MODELS
-
     await ensure_context(config)
     profile = {**config, 'protocol': provider.PROTOCOL, 'prompt_version': PROMPT_VERSION,
                'model_context_length': None, 'observed_context_length': None, 'model_digest': None}
     profile.pop('packet_presence_penalty', None)
-    if config['model'] in ELIGIBLE_MODELS:
-        profile['packet_presence_penalty'] = 0
     sample = [{'id': 'p1', 'ordinal': 0, 'speaker': 'speaker1', 'original_text': '那个那个预算是15万元，不是50万元。这个暂时还没有确认。'}]
     for attempt in range(3):
         try:
@@ -326,6 +322,7 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
     failure = None
     capture = {}
     usage_token = provider.usage_capture.set(capture)
+    service_errors_token = provider.report_service_errors.set(config.get('joint_workflow_version') == 2)
     try:
         body = provider.request_body(config, payload)
         capture['request_bytes'] = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
@@ -340,6 +337,7 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
         failure = exc
         raise
     finally:
+        provider.report_service_errors.reset(service_errors_token)
         provider.usage_capture.reset(usage_token)
         calls.finish(call_id, failure, capture)
 

@@ -5,6 +5,7 @@ import asyncio
 import json
 import math
 import shutil
+from typing import Literal
 
 from fastapi import Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,6 +41,8 @@ class Topic(BaseModel):
     id: str
     title: str
     summary: str
+    title_method: Literal['source_excerpt'] | None = Field(default=None, exclude_if=lambda v: v is None,
+        description='Present for an original-source title excerpt / 标题摘自原文时标记')
     summary_method: str = "model"
     ranges: list[TopicRange]
 

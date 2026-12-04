@@ -87,7 +87,7 @@ def numbers(text: str) -> set[str]:
 
 def rejected_numbers(text: str) -> set[str]:
     return ({number_value(m[1]) for m in re.finditer(r'(?:不是|并非|而非|\bnot\s+)\s*(' + NUMBER.pattern + ')', text, re.I)} |
-            {number_value(m[1]) for m in re.finditer('(' + NUMBER.pattern + r')[^。；;\n]{0,12}?(?:不对|有误|说错|错了)', text)})
+            {number_value(m[1]) for m in re.finditer('(' + NUMBER.pattern + r')[^。；;\n]{0,12}?(?:(?<!对)不对|有误|说错|错了)', text)})
 
 
 def candidate_error(source: str, text: str, kind: str) -> str | None:
@@ -162,6 +162,29 @@ def extract_source(source: str, kind: str) -> list[str]:
         excerpt += separator + token
     excerpt = re.sub(r'(?:不能|不是|并非|不|未|没)$', '', excerpt).rstrip()
     return [excerpt] if meaningful(excerpt) and fits_length(excerpt, kind) else []
+
+
+def literal_excerpt(source: str, kind: str) -> str:
+    """Return an owned quote, keeping the original question, qualifiers and quantities."""
+    from .optimization_summaries import fits_length
+    sentences = [m[0].strip() for m in re.finditer(r'[^。！？!?；;\n]+[。！？!?；;]*', source)]
+    complete = [text for text in sentences if meaningful(text) and fits_length(text, kind)]
+    if complete:
+        return max(complete, key=len)
+    # A partial sentence is visibly marked as such. Never concatenate distant
+    # clauses, cut through a quantity, or strip a trailing negation to make it fit.
+    for text in sentences:
+        if not meaningful(text):
+            continue
+        prefix = ''
+        for token in re.finditer(QUANTITY.pattern + r"|[A-Za-z][A-Za-z0-9_.'’-]*|[^\s]", text):
+            candidate = text[:token.end()]
+            if not fits_length(candidate + '…', kind):
+                break
+            prefix = candidate
+        if meaningful(prefix):
+            return prefix + '…'
+    return ''
 
 
 def request(profile: dict, source: str, kind: str, *, keywords=False) -> dict:

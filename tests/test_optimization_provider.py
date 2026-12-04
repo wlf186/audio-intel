@@ -85,10 +85,7 @@ def test_verify_negotiates_only_explicit_format_failures(monkeypatch, model):
     def handle(request):
         calls.append(request.url.path)
         body=json.loads(request.content)
-        if model == 'qwen3.5:9b':
-            assert body['presence_penalty'] == 0
-        else:
-            assert 'presence_penalty' not in body
+        assert 'presence_penalty' not in body
         if body.get('response_format',{}).get('type')=='json_schema':
             return httpx.Response(400,json={'error':'unsupported response_format json_schema'})
         return httpx.Response(200,text=stream('{"ok":true}' if body.get('response_format') else '预算15万元，不是50万元。这个暂时还没有确认。'))

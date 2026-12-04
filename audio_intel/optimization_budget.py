@@ -20,6 +20,7 @@ CALL_BUDGET_CAPABILITY = {'supported': True, 'default_policy': 'per_run_estimate
 # Only unrecorded historical runs retain the old estimate fallback.
 LEGACY_LIMIT = 300
 DEFAULT_OUTPUT = 4096
+COMPACT_CALL_LIMIT = 45
 _scope: ContextVar[tuple[str, str, str | None] | None] = ContextVar('optimization_call_scope', default=None)
 
 
@@ -144,8 +145,20 @@ def finish(call_id: int | None, error: BaseException | None, usage: dict | None 
 
 def pause(run_id: str):
     with db.connect() as c:
-        c.execute("UPDATE transcript_optimizations SET budget_error='exhausted',error=?,state=CASE WHEN published=0 THEN 'paused' ELSE state END,summary_state=CASE WHEN summary_state='running' THEN 'paused' ELSE summary_state END,topic_state=CASE WHEN topic_state='running' THEN 'paused' ELSE topic_state END,revision=revision+1,updated_at=? WHERE id=?",
-                  ('本次调用预算已用完，请调整本次预算并继续 / Call budget exhausted; raise this run limit and resume', db.utcnow(), run_id))
+        row = c.execute("""UPDATE transcript_optimizations SET budget_error='exhausted',
+            error=CASE WHEN json_extract(config_json,'$.compact_workflow_version')=1
+                            AND coalesce(json_extract(config_json,'$.joint_workflow_version'),0)<2 AND calls_limit>=?
+                       THEN ? ELSE ? END,
+            state=CASE WHEN published=0 THEN 'paused' ELSE state END,
+            summary_state=CASE WHEN summary_state='running' THEN 'paused' ELSE summary_state END,
+            topic_state=CASE WHEN topic_state='running' THEN 'paused' ELSE topic_state END,
+            revision=revision+1,updated_at=? WHERE id=? RETURNING published""",
+                  (COMPACT_CALL_LIMIT, '已达到紧凑流程调用上限 / Compact workflow call limit reached',
+                   '本次调用预算已用完，请调整本次预算并继续 / Call budget exhausted; raise this run limit and resume',
+                   db.utcnow(), run_id)).fetchone()
+    if row and not row['published']:
+        from .optimization_rollout import outcome
+        outcome(run_id, 'paused')
 
 
 def usage(run_id: str) -> dict:
@@ -212,11 +225,31 @@ def _legacy_breakdown(config: dict, units: list[dict], hotwords: list[str], pend
     return breakdown
 
 
+def _joint_breakdown(config, units, hotwords, pending_insights, run_id):
+    from .optimization_joint_runner import estimate_pending_generation, review_packs
+    from .optimization_packet_store import joint_history
+    ready = config.get('reading_plan_ready') or (
+        config.get('joint_workflow_version') == 2 and not config.get('analyze_topics'))
+    if not ready:
+        if config.get('joint_workflow_version') == 2:
+            from .reading_plan import title_ids
+            ids = title_ids(config, units)
+        else:
+            ids = [u['reading_block_id'] for u in units if u.get('reading_block_id')]
+        config = {**config, 'summary_scene_ids': ids}
+    attempted, errors = joint_history(run_id) if run_id and ready else (set(), {})
+    generation = estimate_pending_generation(config, units, hotwords, pending_insights, attempted, previous_errors=errors)
+    return {'generation': generation,
+            'review': len(review_packs(config, units, hotwords)) if any(u.get('text') is not None for u in units) else 0}
+
+
 def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int = 0, limit: int | None = None, pending_insights: set[tuple[str, str]] | None = None, topic_atoms: list[dict] | None = None, topic_run_id: str | None = None) -> dict:
     from . import optimization_engine as engine, optimization_store as store
     from . import optimization_batch as batching, optimization_summary_policy as policy
     breakdown = {}
-    if config.get('packet_version') == 1:
+    if config.get('joint_workflow_version') in (1, 2):
+        breakdown = _joint_breakdown(config, units, hotwords, pending_insights, topic_run_id)
+    elif config.get('packet_version') == 1:
         from . import optimization_packet_policy as packets, optimization_packet_store as packet_store
         breakdown = {key: 0 for key in ('generation', 'finalization', 'joint', 'group', 'scene')}
         body = {str(i): unit for i, unit in enumerate(units)}
@@ -224,13 +257,16 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
             if stage == 'generation':
                 needed = any(body[key].get('text') is None for key in identifiers)
             elif stage in ('finalization', 'joint'):
-                needed = any(body[key].get('review_outcome') in (None, 'pending') for key in identifiers)
+                needed = any(key in body and body[key].get('review_outcome') in (None, 'pending') for key in identifiers)
                 if pending_insights is None:
                     needed = True
                 elif stage == 'joint':
                     needed |= bool(pending_insights)
                 else:
                     needed |= any(('group', key) in pending_insights for key in identifiers)
+                    if config.get('compact_workflow_version') == 1:
+                        needed |= any(('scene', body[key].get('reading_block_id') if key in body
+                                       else key.removeprefix('s:')) in pending_insights for key in identifiers)
             else:
                 kind = 'scene' if stage == 'scene_reduction' else stage
                 needed = pending_insights is None or any((kind, key) in pending_insights for key in identifiers)
@@ -265,12 +301,30 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
         generation = breakdown['generation']
         recovery = generation + math.ceil((expected - generation) * .5)
     recommended = math.ceil((used + expected + max(5, recovery)) / 10) * 10
-    if limit is None:
+    if config.get('joint_workflow_version') == 2:
+        # The reference recording used 45 attempts. Treat that as headroom for
+        # a new draft, not a universal cap or an extra 45 calls on each resume.
+        recommended = max(COMPACT_CALL_LIMIT, used + expected + max(6, math.ceil(expected / 2)))
+        if limit is None:
+            limit = recommended
+    elif config.get('compact_workflow_version') == 1:
+        recommended = min(COMPACT_CALL_LIMIT, used + expected + 6)
+        limit = COMPACT_CALL_LIMIT if limit is None else min(limit, COMPACT_CALL_LIMIT)
+    elif limit is None:
         limit = recommended
-    return {'estimated_calls': expected, 'used_calls': used, 'minimum_limit': used + expected,
-            'recommended_limit': recommended, 'max_llm_calls': limit, 'sufficient': limit >= recommended,
-            'can_start': limit >= used + expected, 'breakdown': breakdown,
-            'fingerprint': store.digest({'configuration': {**{k: config.get(k) for k in ('base_url', 'model', 'use_proxy', 'context_length', 'max_output_tokens', 'extra_body', 'structured_output_mode', 'rewrite_mode', 'analyze_topics', 'summary_version', 'packet_version', 'packet_joint', 'packet_presence_penalty')}, **({'english_source': True} if config.get('english_source') else {})}, 'batch_max_items': config.get('batch_max_items', 1), 'hotwords': hotwords, 'sources': [{k: u.get(k) for k in ('original_text', 'speaker', 'sources', 'scene_ids', '_detail_sources')} for u in units]})}
+    workflow_options = {name: config[name] for name in ('compact_workflow_version', 'joint_workflow_version')
+                            if config.get(name)}
+    minimum = used + expected
+    if config.get('joint_workflow_version') in (1, 2):
+        # Disputed source ranges can be restored locally once the review
+        # allowance is exhausted. Generation and missing insights are mandatory.
+        minimum -= breakdown['review']
+        if config.get('joint_deadline_seconds') is not None:
+            workflow_options['joint_deadline_seconds'] = config['joint_deadline_seconds']
+    return {'estimated_calls': expected, 'used_calls': used, 'minimum_limit': minimum,
+            'recommended_limit': recommended, 'max_llm_calls': limit, 'sufficient': limit >= max(recommended, used + expected),
+            'can_start': limit >= minimum, 'breakdown': breakdown,
+            'fingerprint': store.digest({'configuration': {**{k: config.get(k) for k in ('base_url', 'model', 'use_proxy', 'context_length', 'max_output_tokens', 'extra_body', 'structured_output_mode', 'rewrite_mode', 'analyze_topics', 'summary_version', 'packet_version', 'packet_joint', 'packet_presence_penalty')}, **workflow_options, **({'english_source': True} if config.get('english_source') else {})}, 'batch_max_items': config.get('batch_max_items', 1), 'hotwords': hotwords, 'sources': [{k: u.get(k) for k in ('original_text', 'speaker', 'sources', 'scene_ids', '_detail_sources')} for u in units]})}
 
 
 def admit(value: dict):
@@ -282,7 +336,11 @@ def admit(value: dict):
 def raise_limit(c, run_id: str, limit: int | None):
     if limit is None:
         return
-    row = c.execute('SELECT calls_limit,calls_used FROM transcript_optimizations WHERE id=?', (run_id,)).fetchone()
+    row = c.execute("SELECT calls_limit,calls_used,json_extract(config_json,'$.compact_workflow_version') AS compact_version,json_extract(config_json,'$.joint_workflow_version') AS joint_version FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Optimization not found')
+    if row['compact_version'] == 1 and row['joint_version'] != 2 and limit > COMPACT_CALL_LIMIT:
+        raise HTTPException(409, f'本次总预算最多 {COMPACT_CALL_LIMIT} 次 / Compact workflow limit exceeded')
     if row['calls_limit'] is None or limit < max(row['calls_limit'], row['calls_used']):
         raise HTTPException(409, '只能调高本次总预算 / Only an increase to this run limit is allowed')
     c.execute('UPDATE transcript_optimizations SET calls_limit=?,budget_error=NULL,revision=revision+1 WHERE id=?', (limit, run_id))

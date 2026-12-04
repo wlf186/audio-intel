@@ -86,6 +86,12 @@ def test_optimization_openapi_examples_validate_and_describe_v2(tmp_path, monkey
                 if str(code).startswith('2') and name in models:
                     models[name].model_validate(media['example'])
     root = '/api/v1/jobs/{job_id}/transcript-optimization'
+    details_schema = schema['components']['schemas']['ReviewDetails']
+    assert set(details_schema['properties']['method']['anyOf'][0]['enum']) == {'independent_model', 'local_check', 'source_restored'}
+    recorded = optimization.ReviewDetails.model_validate(details_schema['example']).model_dump()
+    assert recorded['method'] == 'source_restored' and recorded['restored_spans'][0]['start'] == 0
+    legacy = optimization.ReviewDetails(stage='review').model_dump()
+    assert not {'method', 'independent_model', 'independent_verdict', 'candidate_outcome', 'restored_spans', 'restoration_reason', 'restored_elapsed_ms'} & legacy.keys()
     def example(suffix='', method='get', code='200'):
         return schema['paths'][root + suffix][method]['responses'][code]['content']['application/json']['example']
     ready = example()

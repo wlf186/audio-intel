@@ -6,6 +6,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 
 usage_capture: ContextVar[dict | None] = ContextVar("optimization_usage_capture", default=None)
+report_service_errors: ContextVar[bool] = ContextVar("optimization_report_service_errors", default=False)
 import json
 import re
 import time
@@ -23,9 +24,42 @@ class ContextWindowError(Exception):
 class OutputLimitError(ContextWindowError):
     """The packet can be retried at a smaller size without changing the cap."""
 
+    def __init__(self, message: str, *, partial: str = ''):
+        super().__init__(message)
+        self.partial = partial
+
 
 class InvalidOutput(ValueError):
     pass
+
+
+class ReportedError(httpx.HTTPError):
+    """The service sent an error object inside an otherwise successful HTTP response."""
+
+    def __init__(self, value: object) -> None:
+        error = value if isinstance(value, dict) else {}
+        self.status_code = None
+        for key in ('status_code', 'status', 'code'):
+            raw = str(error.get(key, ''))
+            if re.fullmatch(r'[45][0-9]{2}', raw):
+                self.status_code = int(raw)
+                break
+        if self.status_code is not None:
+            self.retryable = self.status_code == 429 or self.status_code >= 500
+        else:
+            self.retryable = any(str(error.get(key, '')).lower() in {
+                'rate_limit_exceeded', 'rate_limit_error', 'server_error', 'overloaded_error',
+                'service_unavailable', 'temporarily_unavailable'} for key in ('code', 'type'))
+        code = f' ({self.status_code})' if self.status_code else ''
+        super().__init__('模型服务在响应中上报错误 / Model service reported an error' + code)
+
+
+def retryable_failure(error: Exception) -> bool:
+    if isinstance(error, ReportedError):
+        return error.retryable
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code == 429 or error.response.status_code >= 500
+    return True  # Transport failures and timeouts.
 
 
 def normalize_url(value: str) -> str:
@@ -102,9 +136,18 @@ def request_body(config: dict, payload: dict) -> dict:
 
 
 def fits(config: dict, payload: dict) -> bool:
-    body = request_body(config, payload)
-    output = body.get('max_completion_tokens', body.get('max_tokens', 4096))
-    return len(json.dumps(body['messages'], ensure_ascii=False).encode()) + len(json.dumps(body.get('response_format', {})).encode()) + output + 1024 <= config['context_length']
+    def request_size(body: dict) -> int:
+        output = body.get('max_completion_tokens', body.get('max_tokens', 4096))
+        return (len(json.dumps(body['messages'], ensure_ascii=False).encode())
+                + len(json.dumps(body.get('response_format', {})).encode()) + output + 1024)
+
+    if config.get('joint_workflow_version') == 2 and payload.get('format'):
+        # JSON-object mode embeds the schema/example in the prompt; prompt-only is
+        # the same request without the response_format field. Reserve room for both
+        # this encoding and native schema mode, independently of provider negotiation.
+        return all(request_size(request_body({**config, 'structured_output_mode': mode}, payload)) <= config['context_length']
+                   for mode in ('json_schema', 'json_object'))
+    return request_size(request_body(config, payload)) <= config['context_length']
 
 
 def check_capacity_error(message: str) -> None:
@@ -142,8 +185,11 @@ async def completion(connection: httpx.AsyncClient, body: dict, activity=None) -
             for key in ('prompt_tokens', 'completion_tokens', 'total_tokens'):
                 value = usage.get(key)
                 if type(value) is int and value >= 0: capture[key] = value
-        if item.get('error'):
-            check_capacity_error(str(item['error']))
+        error = item.get('error')
+        if error or (isinstance(error, dict) and report_service_errors.get()):
+            check_capacity_error(str(error))
+            if report_service_errors.get():
+                raise ReportedError(error)
             raise InvalidOutput('模型服务返回错误 / Model service returned an error')
         choices = item.get('choices')
         if not isinstance(choices, list):
@@ -203,7 +249,10 @@ async def completion(connection: httpx.AsyncClient, body: dict, activity=None) -
             else:
                 await event()
     if finish == 'length':
-        raise OutputLimitError('输出达到 token 上限，请调整输出上限与上下文预算 / Output token limit reached')
+        capture = usage_capture.get()
+        if capture is not None:
+            capture['response_bytes'] = len(text.encode())
+        raise OutputLimitError('输出达到 token 上限，请调整输出上限与上下文预算 / Output token limit reached', partial=text)
     if finish != 'stop' or not text.strip():
         raise InvalidOutput('输出为空或未正常结束 / Empty or incomplete model output')
     return text

@@ -7,7 +7,7 @@ from threading import Lock
 
 from .ui_theme import stylesheet
 from .reading_outline import sections, export_headings
-from .transcript import insight_label, paragraphs, join_text
+from .transcript import insight_label, paragraphs, join_text, review_method_label
 from .transcript_diff import text_changes
 from .utils import timecode
 
@@ -127,6 +127,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
             add(f'<a class="summary-jump" href="#{speech_id}">{short_time(p["start"])}</a>')
             if p.get('review_status') == 'needs_review':
                 add(f' <span class="warn">{tr("待核对","Needs review")}</span>')
+            if method := review_method_label(p):
+                add(' · ' + tr(*method))
             if p.get('merged_source_count', 0) > 1:
                 add(f' · {tr("合并来源", "Merged sources")} {int(p["merged_source_count"])}')
             if p.get('generation_method') in ('basic_cleanup','mixed'):

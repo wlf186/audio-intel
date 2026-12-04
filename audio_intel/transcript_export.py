@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .asr_speakers import speaker_identity, speaker_label
+from .transcript import RESTORATION_REASONS, REVIEW_METHOD_LABELS
 from .utils import timecode
 
 MIME_TYPES = {"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "html": "text/html", "json": "application/json", "txt": "text/plain", "srt": "application/x-subrip", "vtt": "text/vtt"}
@@ -225,6 +226,12 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
             item['review_status'] = 'needs_review'
         if segment.get('review_note'):
             item['review_note'] = replacer.text(segment['review_note'])
+        if segment.get('review_method') in REVIEW_METHOD_LABELS:
+            item['review_method'] = segment['review_method']
+            if segment.get('independent_model') is True:
+                item['independent_model'] = True
+            if segment.get('restoration_reason') in RESTORATION_REASONS:
+                item['restoration_reason'] = segment['restoration_reason']
         if segment.get('group_summary'):
             summary = segment['group_summary']
             item['group_summary'] = {'state': summary['state'], 'sentences': [replacer.text(text) for text in summary.get('sentences', [])]}
@@ -326,7 +333,14 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
         if paragraph.get('group_summary'):
             item['group_summary'] = deepcopy(paragraph['group_summary'])
         item['id'] = paragraph['ordinal']
-        if paragraph.get('candidate_text') is not None:
+        details = paragraph.get('review_details') or {}
+        if details.get('method') in REVIEW_METHOD_LABELS:
+            item['review_method'] = details['method']
+            if details['method'] == 'source_restored' and details.get('independent_model') is True:
+                item['independent_model'] = True
+            if details.get('restoration_reason') in RESTORATION_REASONS:
+                item['restoration_reason'] = details['restoration_reason']
+        if paragraph.get('candidate_text') is not None and details.get('method') != 'source_restored':
             item['text'] = paragraph['candidate_text']
         if version >= 6:
             for key in ('scene_ids', 'segment_ids', 'merged_source_count', 'generation_method', 'review_outcome', 'reading_block_id'):

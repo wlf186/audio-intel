@@ -5,7 +5,7 @@ import {readReaderBookmark} from '../lib/workspaceSession'
 import {formatTime} from '../lib/api'
 import {useReaderBookmark} from '../hooks/useReaderBookmark'
 import {revealReadingNode,readingIndex} from '../lib/readerNavigation'
-import {useReadingWorkspace,TopicHeading,type OutlineItem} from './ReadingWorkspace'
+import {useReadingWorkspace,ReadingTitleNotice,TopicHeading,type OutlineItem} from './ReadingWorkspace'
 import {Frame} from './VideoTranscript'
 import {highlightText,TranscriptSearchNavigation} from './TranscriptSearch'
 
@@ -48,7 +48,7 @@ export function ReadingBlocks({job,query,speaker,illustrated=true,mode,render,te
   {filtered.slice(0,visible).map(({item,group})=>{const groupKey=group.occurrence_id||group.topic_id||'unclassified',heading=!seen.has(groupKey);seen.add(groupKey)
    return <section key={item.id} className="reading-block" data-search-owner={item.id} data-reading-block-id={item.id} data-reader-id={item.id} data-reader-time={item.start} data-reader-end={item.end}>
     {heading?<TopicHeading group={group}/>:null}
-    <h3 className="reading-block-title">{highlightText(item.title,query)} <small>{formatTime(item.start,false)}–{formatTime(item.end,false)}{item.timing_precision==='segment'?` · ${t('optimization.topics.coarse')}`:''}</small></h3>
+    <h3 className="reading-block-title">{highlightText(item.title,query)}<ReadingTitleNotice method={item.title_method}/> <small>{formatTime(item.start,false)}–{formatTime(item.end,false)}{item.timing_precision==='segment'?` · ${t('optimization.topics.coarse')}`:''}</small></h3>
     <div className="reading-block-body">{illustrated?<AssociatedFrames job={job} block={item}/>:null}
     <div className="reading-block-copy">{render(item)}</div></div>
    </section>

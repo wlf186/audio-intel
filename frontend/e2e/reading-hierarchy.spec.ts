@@ -7,12 +7,14 @@ for(const [width,height] of [[1280,720],[1366,768],[1440,900],[1920,1080],[1960,
  await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click();await page.getByRole('button',{name:'优化稿',exact:true}).click()
  await expect(page.locator('.reading-topic-heading h2').first()).toHaveText('产品设计')
  const reader=page.locator('.reading-blocks')
+ await expect(reader.locator('[data-reading-block-id="block0"] h3')).toContainText('原文要点')
  await expect(reader.locator('[data-reading-block-id]').nth(1)).toHaveAttribute('data-reading-block-id','block1')
  await expect(page.getByRole('checkbox',{name:'合并重复议题',exact:true})).not.toBeChecked()
  if(height>850&&width>700)await expect(page.locator('.timeline-toggle')).toHaveAttribute('aria-expanded','true');else await expect(page.locator('.timeline-open')).toBeVisible()
  if(await page.locator('.reading-workspace').getAttribute('data-sidebar')!=='true'){
   await page.getByRole('button',{name:'议题与画面目录',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'议题与画面目录',exact:true})
+  await expect(drawer.getByRole('button',{name:/标题0.*原文要点/})).toBeVisible()
   for(const summary of await drawer.locator('nav summary').all())expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   await drawer.getByRole('button',{name:'关闭',exact:true}).click()
  }

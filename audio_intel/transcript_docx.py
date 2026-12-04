@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .ui_theme import print_color
-from .transcript import comparison_source_text, reading_sections, insight_label, presentation_sections, group_insight_lines
+from .transcript import comparison_source_text, reading_sections, insight_label, presentation_sections, group_insight_lines, review_method_label
 from .transcript_diff import text_changes
 from .utils import timecode
 
@@ -194,6 +194,8 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
                 label.add_run('　包含基础整理 / Includes basic cleanup').italic = True
             if paragraph.get('review_status') == 'needs_review':
                 label.add_run('　待核对 / Needs review').italic = True
+            if method := review_method_label(paragraph):
+                label.add_run('　' + ' / '.join(method)).italic = True
             if paragraph.get('review_note'):
                 document.add_paragraph(paragraph['review_note'])
             if 'original_text' in paragraph:

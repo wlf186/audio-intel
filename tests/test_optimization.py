@@ -125,6 +125,8 @@ def wait(client, identifier, predicate, timeout=8):
 
 @pytest.fixture
 def configured(local, monkeypatch):
+    # This fixture emulates the original single-part wire protocol used by existing runs.
+    monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW', '1')
     store.save_settings(PROFILE)
     monkeypatch.setattr(purge, 'settings', local)
     async def check(self, profile):

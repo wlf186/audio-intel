@@ -1,12 +1,12 @@
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {useTranslation} from 'react-i18next'
 import {request} from '../lib/api'
-import {optimizationPath,type OptimizationSummary} from '../lib/optimization'
+import {optimizationPath,type InsightMetadata,type OptimizationSummary} from '../lib/optimization'
 import type {Segment} from '../lib/types'
 import {checkpointWorkspace,readMergedTopics,saveMergedTopics} from '../lib/workspaceSession'
 import {Modal} from './Modal'
 import './reading-workspace.css'
-export type OutlineItem={id:string;kind:'scene'|'paragraph'|'block';title:string;number:number|null;start:number;end:number;primary_topic_id:string|null;related_topic_ids:string[];timing_precision?:string;occurrence_id?:string;paragraph_id?:string;scene_ids?:string[];frame_numbers?:number[];source_refs?:{segment_id:number;start_offset:number;end_offset:number;start:number;end:number}[]}
+export type OutlineItem={id:string;kind:'scene'|'paragraph'|'block';title:string;title_method?:InsightMetadata['generation_method'];number:number|null;start:number;end:number;primary_topic_id:string|null;related_topic_ids:string[];timing_precision?:string;occurrence_id?:string;paragraph_id?:string;scene_ids?:string[];frame_numbers?:number[];source_refs?:{segment_id:number;start_offset:number;end_offset:number;start:number;end:number}[]}
 export type OutlineGroup={occurrence_id?:string;recurring?:boolean;topic_id:string|null;title:string;summary:string;primary_item_ids:string[];related_item_ids:string[]}
 export type ReadingOutline={version:number;merged_groups?:OutlineGroup[];groups:OutlineGroup[];items:OutlineItem[]}
 const ReadingContext=createContext<{outline?:ReadingOutline;grouped:boolean;tools:HTMLElement|null;navigationTools:HTMLElement|null;seek:(time:number)=>void;runId?:string;target?:{id:string;token:number}}>({grouped:false,tools:null,navigationTools:null,seek:()=>{}})
@@ -18,9 +18,14 @@ export function readingScenes<T extends {id:string}>(scenes:T[],outline:ReadingO
  for(const scene of scenes)if(!seen.has(scene.id))rows.push({scene})
  return rows
 }
+export function ReadingTitleNotice({method}:{method:OutlineItem['title_method']}){
+ const {t}=useTranslation()
+ if(method!=='model_keywords'&&method!=='source_excerpt')return null
+ return <small className="optimization-insight-method"> · {t(method==='model_keywords'?'optimization.keywordInsight':'optimization.sourceInsight')}</small>
+}
 export function TopicHeading({group}:{group:OutlineGroup}){
  const {outline,seek}=useReadingWorkspace(),{t}=useTranslation()
- return <header className="reading-topic-heading" data-topic-id={group.topic_id??'unclassified'}><h2>{group.title}{group.recurring?<small> · {t('reading.continued')}</small>:null}</h2>{group.summary?<p>{group.summary}</p>:null}{group.related_item_ids.map(id=>{const item=outline?.items.find(i=>i.id===id);return item?<button className="button" key={id} onClick={()=>seek(item.start)}>{t('reading.related')} · {item.title}</button>:null})}</header>
+ return <header className="reading-topic-heading" data-topic-id={group.topic_id??'unclassified'}><h2>{group.title}{group.recurring?<small> · {t('reading.continued')}</small>:null}</h2>{group.summary?<p>{group.summary}</p>:null}{group.related_item_ids.map(id=>{const item=outline?.items.find(i=>i.id===id);return item?<button className="button" key={id} onClick={()=>seek(item.start)}>{t('reading.related')} · {item.title}<ReadingTitleNotice method={item.title_method}/></button>:null})}</header>
 }
 export function OrderedAudio({segments,render}:{segments:Segment[];render:(segment:Segment)=>ReactNode}){
  const {outline,grouped}=useReadingWorkspace()
@@ -62,7 +67,7 @@ export function ReadingWorkspace({jobId,run,management,onSeek,notices,onOutlineR
  const items=useMemo(()=>new Map(outline?.items.map(item=>[item.id,item])),[outline])
  const directory=<><nav aria-label={t('reading.directory')}>
  {error?<p role="alert">{error}<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button></p>:!outline&&loading?<p role="status">{t('optimization.topics.loading')}</p>:!outline?<p>{t('reading.noTopics')}{state&&state!=='not_requested'?<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button>:null}</p>:null}
- {projected?.groups.map(group=><details key={group.occurrence_id??group.topic_id??'unclassified'} open><summary>{group.title}</summary><ol>{group.primary_item_ids.map(id=>{const item=items.get(id);return item?<li key={id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>{item.number?`${item.number}. `:''}{item.title}</button></li>:null})}{group.related_item_ids.map(id=>{const item=items.get(id);return item?<li key={'related:'+id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>↗ {item.title}</button></li>:null})}</ol></details>)}
+ {projected?.groups.map(group=><details key={group.occurrence_id??group.topic_id??'unclassified'} open><summary>{group.title}</summary><ol>{group.primary_item_ids.map(id=>{const item=items.get(id);return item?<li key={id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>{item.number?`${item.number}. `:''}{item.title}<ReadingTitleNotice method={item.title_method}/></button></li>:null})}{group.related_item_ids.map(id=>{const item=items.get(id);return item?<li key={'related:'+id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>↗ {item.title}<ReadingTitleNotice method={item.title_method}/></button></li>:null})}</ol></details>)}
  </nav>{management}</>
  return <ReadingContext.Provider value={value}><div className="reading-workspace" ref={root} data-sidebar={wide&&open&&Boolean(outline)&&!drawer}>
  <div className="reading-workspace-tools">{state&&state!=='not_requested'?<button className="button" aria-expanded={wide?open&&Boolean(outline):drawer} onClick={()=>wide&&outline?setOpen(v=>!v):setDrawer(v=>!v)}>{t('reading.directory')}</button>:null}{outline?<label className="reading-merge-toggle" title={t('reading.mergeHelp')}><input type="checkbox" aria-description={t('reading.mergeHelp')} checked={grouped} onChange={e=>{checkpointWorkspace();setGrouped(e.target.checked);if(runId)saveMergedTopics(jobId,runId,e.target.checked)}}/>{t('reading.mergeRepeated')}</label>:null}<div className="optimization-filter-row">{filterTools}</div><div className="reading-reader-tools" ref={setTools}/>{notices?<details className="reader-options"><summary>{t('reading.mediaStatus')}</summary><div className="optimization-summary">{notices}</div></details>:null}</div>

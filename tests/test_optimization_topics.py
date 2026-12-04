@@ -378,3 +378,41 @@ def test_existing_v1_checkpoints_and_original_topic_export(model):
         assert client.post(url(identifier)+'/topics/resume',json={'run_id':run},headers={'Idempotency-Key':'legacy-outline-resume'}).status_code==202
         wait(client,identifier,lambda s:s['published']['topic_state']=='completed')
         with db.connect() as c:assert c.execute('SELECT version FROM optimization_topics WHERE run_id=?',(run,)).fetchone()[0]==1
+
+
+def test_recorded_review_method_survives_result_and_topic_exports(model):
+    from io import BytesIO
+    from docx import Document
+
+    identifier = job(source(3))
+    with TestClient(api.create_app()) as client:
+        accepted = client.post(url(identifier), json={'analyze_topics': True},
+                               headers={'Idempotency-Key': 'review-provenance-export'})
+        assert accepted.status_code == 202
+        run = wait(client, identifier, lambda status: bool(status['published']))['published']['id']
+        first = store.units(run)[0]
+        details = {'stage': 'review', 'method': 'source_restored', 'independent_model': True, 'independent_verdict': 'fact',
+                   'restoration_reason': 'fact', 'restored_elapsed_ms': 300,
+                   'issues': [], 'candidate_outcome': 'fact',
+                   'restored_spans': [{'start': 0, 'end': len(first['original_text'])}]}
+        with db.connect() as connection:
+            connection.execute('UPDATE optimization_units SET review_details_json=?, optimized_text=?, '
+                               'candidate_text=? WHERE run_id=? AND ordinal=?',
+                               (store.encode(details), first['original_text'], 'rejected candidate', run, first['ordinal']))
+        paragraphs = client.get(url(identifier)+'/result', params={'run_id': run}).json()['paragraphs']
+        assert paragraphs[0]['review_details'] == {**details, 'diagnostic': None}
+        assert all('method' not in (p['review_details'] or {}) for p in paragraphs[1:])
+        for version in ('original', 'optimized', 'comparison'):
+            body = {'text_version': version, 'organization': 'topic', 'merge_repeated_topics': True,
+                    'optimization_id': run}
+            for format in ('html', 'docx'):
+                exported = client.post(f'/api/v1/jobs/{identifier}/transcript-export', json={**body, 'format': format})
+                assert exported.status_code == 200
+                if format == 'html':
+                    output = exported.text
+                else:
+                    doc = Document(BytesIO(exported.content))
+                    output = '\n'.join(p.text for p in doc.paragraphs)
+                    output += '\n'.join(cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+                assert ('模型独立复核 · 保留原文（候选改写有事实差异）' in output) == (version != 'original')
+                assert 'rejected candidate' not in output

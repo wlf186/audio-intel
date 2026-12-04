@@ -6,6 +6,33 @@ from bisect import bisect_right
 from typing import Any
 
 
+REVIEW_METHOD_LABELS = {
+    'independent_model': ('模型独立复核', 'Independent model review'),
+    'local_check': ('本地规则检查', 'Local rule check'),
+    'source_restored': ('保留原文', 'Source wording retained'),
+}
+RESTORATION_REASONS = {
+    'deadline': ('复核时间不足', 'Review time limit'),
+    'call_budget': ('复核调用额度不足', 'Review call limit'),
+    'missing_verdict': ('未取得有效复核结论', 'No valid review verdict'),
+    'uncertain': ('候选改写存疑', 'Uncertain candidate wording'),
+    'fact': ('候选改写有事实差异', 'Factual difference in candidate'),
+}
+
+
+def review_method_label(paragraph: dict) -> tuple[str, str] | None:
+    method = paragraph.get('review_method')
+    label = REVIEW_METHOD_LABELS.get(method)
+    if method == 'source_restored':
+        zh, en = REVIEW_METHOD_LABELS[method]
+        if paragraph.get('independent_model') is True:
+            zh, en = '模型独立复核 · 保留原文', 'Independent model review · Source wording retained'
+        if reason := RESTORATION_REASONS.get(paragraph.get('restoration_reason')):
+            return f'{zh}（{reason[0]}）', f'{en} ({reason[1]})'
+        return zh, en
+    return label
+
+
 def insight_label(summary: dict) -> str:
     return {'model_keywords': '关键词 / Keywords', 'source_excerpt': '原文要点 / Source excerpt'}.get(summary.get('generation_method'), '')
 

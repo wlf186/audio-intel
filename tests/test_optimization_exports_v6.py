@@ -82,3 +82,33 @@ def test_completed_review_snapshot_changes_export_cache_key(monkeypatch):
     after = exported(monkeypatch, value=data)
     assert before['review_notice'] and not after['review_notice']
     assert before != after
+
+
+@pytest.mark.parametrize('version', ['optimized', 'comparison'])
+@pytest.mark.parametrize(('details', 'label'), [
+    ({'method': 'local_check'}, 'Local rule check'),
+    ({'method': 'independent_model'}, 'Independent model review'),
+    ({'method': 'source_restored'}, 'Source wording retained'),
+    ({'method': 'source_restored', 'independent_model': True},
+     'Independent model review · Source wording retained'),
+    ({'method': 'source_restored', 'restoration_reason': 'deadline'}, 'Source wording retained (Review time limit)'),
+    ({'method': 'source_restored', 'restoration_reason': 'call_budget'}, 'Source wording retained (Review call limit)'),
+    ({}, None),
+])
+def test_reading_exports_report_only_recorded_checks(monkeypatch, tmp_path, details, label, version):
+    data = draft()
+    paragraph = data['paragraphs'][0]
+    paragraph.update(review_details={'stage': 'review', **details}, review_outcome='pass')
+    if details.get('method') == 'source_restored':
+        paragraph.update(text=paragraph['original_text'], candidate_text='Rejected wording')
+    result = exported(monkeypatch, version=version, value=data)
+    html = transcript_html.render('draft', result, tmp_path, 'en-US').decode()
+    document = Document(io.BytesIO(transcript_docx.render('draft', result, tmp_path)))
+    word = '\n'.join(p.text for p in document.paragraphs)
+    for output in (html, word):
+        if label:
+            assert label in output
+        else:
+            assert all(text not in output for text in ('Independent model review', 'Local rule check', 'Source wording retained'))
+    assert 'Rejected wording' not in str(result)
+    assert 'review_details' not in result['segments'][0]

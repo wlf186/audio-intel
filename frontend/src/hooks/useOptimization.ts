@@ -1,7 +1,12 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createIdempotencyKey,request} from '../lib/api'
-import {optimizationPath,type OptimizationStatus,type OptimizationResult,type OptimizationInsights,type RewriteMode} from '../lib/optimization'
+import {optimizationPath,type OptimizationStatus,type OptimizationResult,type OptimizationParagraph,type OptimizationInsights,type RewriteMode} from '../lib/optimization'
 import {clearOptimizationBookmarks,checkpointWorkspace,readOptimizationView,saveOptimizationView,type ReadingMode} from '../lib/workspaceSession'
+
+function displayParagraph(paragraph:OptimizationParagraph):OptimizationParagraph{
+ const candidate=paragraph.review_details?.method==='source_restored'?null:paragraph.candidate_text
+ return {...paragraph,text:candidate??paragraph.text,candidate_text:candidate===paragraph.original_text?null:candidate}
+}
 
 export function useOptimization(jobId:string|undefined,active:boolean,sourceVersion?:string){
  const [status,setStatus]=useState<OptimizationStatus>()
@@ -60,7 +65,12 @@ export function useOptimization(jobId:string|undefined,active:boolean,sourceVers
   let disposed=false
   const controller=new AbortController()
   setResultError('')
-  void request<OptimizationResult>(`${optimizationPath(jobId)}/result?run_id=${runId}`,{signal:controller.signal}).then(next=>{if(!disposed){const display=(p:typeof next.paragraphs[number])=>({...p,candidate_text:p.candidate_text===p.original_text?null:p.candidate_text,text:p.candidate_text??p.text});checkpointWorkspace();setResult({...next,revision,paragraphs:next.paragraphs.map(display),scenes:next.scenes.map(scene=>({...scene,paragraphs:scene.paragraphs.map(display)}))})}}).catch(cause=>{if(!disposed)setResultError((cause as Error).message)})
+  void request<OptimizationResult>(`${optimizationPath(jobId)}/result?run_id=${runId}`,{signal:controller.signal}).then(next=>{
+   if(disposed)return
+   checkpointWorkspace()
+   setResult({...next,revision,paragraphs:next.paragraphs.map(displayParagraph),
+    scenes:next.scenes.map(scene=>({...scene,paragraphs:scene.paragraphs.map(displayParagraph)}))})
+  }).catch(cause=>{if(!disposed)setResultError((cause as Error).message)})
   return()=>{disposed=true;controller.abort()}
  },[jobId,active,view,compare,runId,completed,published,revision,sourceVersion,resultReload])
  const setMode=useCallback((value:ReadingMode)=>{setModeState(value);if(jobId)saveOptimizationView(jobId,value)},[jobId])

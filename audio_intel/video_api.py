@@ -419,6 +419,12 @@ def register(app: Any, api: Any) -> None:
                          200: {'description': '所选格式的下载 / Download in the selected format', 'headers': {'Content-Disposition': attachment_headers['Content-Disposition'], 'Content-Length': attachment_headers['Content-Length']}, 'content': {mime: {'schema': api.BINARY_SCHEMA} for mime in ('text/html', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/json', 'text/plain', 'application/x-subrip', 'text/vtt')}}})
     def transcript_export(job_id: str, body: TranscriptExportRequest, request: Request, _: None = auth,
                           redaction_revision: str | None = Header(None, alias="X-Redaction-Revision")) -> Response:
+        from .optimization_rollout import observe_export
+        with observe_export(job_id, body.optimization_id if body.text_version != 'original' else None):
+            return render_export(job_id, body, request, redaction_revision)
+
+    def render_export(job_id: str, body: TranscriptExportRequest, request: Request,
+                      redaction_revision: str | None) -> Response:
         from .transcript_export import export_result, format_transcript, MIME_TYPES
         from .transcript_html import download
         try:

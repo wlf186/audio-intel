@@ -275,7 +275,33 @@ class ReviewIssue(BaseModel):
     reason: str
 
 
+class RestoredSpan(BaseModel):
+    start: int = Field(ge=0, description='原文中恢复范围的起点（Unicode 码点） / Start in original_text, measured in Unicode code points.')
+    end: int = Field(ge=0, description='原文中恢复范围的排他终点，撤回插入内容时可等于起点 / Exclusive end in original_text, equal to start for a removed insertion.')
+
+
 class ReviewDetails(BaseModel):
+    method: Literal['independent_model', 'local_check', 'source_restored'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='段落的检查或处理方式：模型独立复核、本地规则检查、保留原文。历史缺失时省略 / Paragraph check or disposition: independent model review, local rules, or source wording retained. Omitted if unrecorded.')
+    independent_model: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='是否取得有效的独立模型复核判断，未记录时省略 / Whether independent model review yielded a valid verdict, when recorded.')
+    independent_verdict: Literal['pass', 'fact', 'uncertain'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='独立模型的有效原判；即使本地来源检查另有结论仍保留 / Valid independent model verdict, preserved even when a local source check disagrees.')
+    restored_spans: list[RestoredSpan] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='已记录的原文恢复范围 / Recorded half-open ranges of restored source wording.')
+    candidate_outcome: Literal['fact', 'uncertain'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='恢复原文前对候选改写的判断 / Finding on the candidate before restoring source wording.')
+    restoration_reason: Literal['deadline', 'call_budget', 'missing_verdict', 'uncertain', 'fact'] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description='恢复原文的原因：复核用时、调用额度、缺少有效结论、结论不确定或事实差异 / Reason for restoration: review deadline, call budget, missing verdict, uncertainty, or factual difference.')
+    restored_elapsed_ms: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None,
+        description='从运行创建到记录恢复原文的实际经过毫秒 / Wall-clock milliseconds from run creation to source restoration, when recorded.')
     diagnostic: str | None = Field(None, description='复核证据或格式问题的诊断；无法定位引用时保持 uncertain，不补造证据 / Diagnostic for review evidence or format defects; ungrounded citations remain uncertain without fabricated evidence')
     stage: Literal['generation', 'review']
     issues: list[ReviewIssue] = Field(default_factory=list)
@@ -308,7 +334,7 @@ class OptimizedParagraph(BaseModel):
 
 
 class OptimizedResult(BaseModel):
-    reading_blocks: list[dict] = Field(default_factory=list)
+    reading_blocks: list[dict] = Field(default_factory=list, description='讲述片段，可含 title_method 标识标题来源 / Reading blocks with optional title_method provenance.')
     reading_plan_version: int = 1
     summary_status: SummaryStatus | None = None
     prompt_version: int = 1
@@ -349,6 +375,8 @@ def owned(job_id: str, run_id: str) -> dict:
 
 
 def error_message(exc: Exception) -> str:
+    if isinstance(exc, provider.ReportedError):
+        return str(exc)
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         return '模型响应超时，请检查服务后继续 / Model response timed out; check the service and resume'
     if isinstance(exc, httpx.HTTPStatusError):
@@ -388,7 +416,7 @@ class Manager:
             if deleting:
                 store.transition(item['id'], 'deleting', ('queued', 'running', 'pausing', 'paused', 'failed', 'succeeded'))
             else:
-                store.transition(item['id'], 'paused', ('queued', 'running', 'pausing'))
+                store.transition(item['id'], 'paused', ('queued', 'running', 'pausing'), user_pause=True)
             if self.current_id == item['id'] and self.current:
                 self.current.cancel()
                 await asyncio.gather(self.current, return_exceptions=True)
@@ -404,8 +432,8 @@ class Manager:
             for attempt in range(3):
                 try:
                     return await operation()
-                except (httpx.TransportError, httpx.HTTPStatusError, TimeoutError) as exc:
-                    if attempt == 2 or engine.requests_remaining() == 0 or (isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500 and exc.response.status_code != 429):
+                except (httpx.TransportError, httpx.HTTPStatusError, TimeoutError, provider.ReportedError) as exc:
+                    if attempt == 2 or engine.requests_remaining() == 0 or not provider.retryable_failure(exc):
                         raise
                     await asyncio.sleep(2 ** attempt)
 
@@ -425,12 +453,30 @@ class Manager:
                 freeze(run_id, job['result'])
                 run = store.get(run_id)
                 profile = run['config']
+                if profile.get('compact_workflow_version') == 1:
+                    with db.connect() as connection:
+                        minimum = connection.execute(
+                            'SELECT count(*) FROM optimization_packet_nodes WHERE run_id=?', (run_id,)
+                        ).fetchone()[0]
+                    remaining = run['calls_limit'] - run['calls_used']
+                    if minimum > remaining:
+                        store.transition(run_id, 'paused', ('running',),
+                                         f'阅读片段已确定，至少还需 {minimum} 次调用，剩余 {remaining} 次 / '
+                                         f'Frozen reading plan requires {minimum} calls, {remaining} remain')
+                        return
             if run['phase'] == 'topics' and profile.get('reading_plan_version') != 2:
                 await topics.process(run_id, job['result'])
                 if store.publish(run_id): store.clear_export_caches()
                 return
             if profile.get('packet_version') == 1:
-                await PacketProcessor(self, run_id).execute()
+                if profile.get('joint_workflow_version') in (1, 2):
+                    from .optimization_joint_runner import execute
+                    await execute(self, run_id)
+                elif profile.get('compact_workflow_version') == 1:
+                    from .optimization_compact import execute
+                    await execute(self, run_id)
+                else:
+                    await PacketProcessor(self, run_id).execute()
                 if engine.source_hash(parent(run['job_id'])['result'], source_assignment_version=profile.get('source_assignment_version', 1)) != run['source_hash']:
                     raise ValueError('Source changed; regenerate / 原文已变化，请重新生成')
                 if profile.get('analyze_topics'):
@@ -493,9 +539,8 @@ class Manager:
             raise
         except (engine.ContextWindowError, engine.InvalidOutput) as exc:
             store.transition(run_id, 'paused', ('running',), error_message(exc))
-        except (httpx.TransportError, httpx.HTTPStatusError, TimeoutError) as exc:
-            recoverable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code == 429 or exc.response.status_code >= 500
-            store.transition(run_id, 'paused' if recoverable else 'failed', ('running',), error_message(exc))
+        except (httpx.TransportError, httpx.HTTPStatusError, TimeoutError, provider.ReportedError) as exc:
+            store.transition(run_id, 'paused' if provider.retryable_failure(exc) else 'failed', ('running',), error_message(exc))
         except Exception as exc:
             topics.pause(run_id)
             store.transition(run_id, 'failed', ('running',), error_message(exc))
@@ -557,6 +602,8 @@ class Manager:
             connection.execute("UPDATE transcript_optimizations SET topic_state='paused',topic_revision=topic_revision+1 WHERE topic_state IN ('queued','running')")
             interrupted_deletions = [row[0] for row in connection.execute("SELECT DISTINCT job_id FROM transcript_optimizations WHERE state='deleting'")]
             connection.commit()
+            from .optimization_rollout import reconcile
+            reconcile(connection)
         for job_id in interrupted_deletions:
             store.delete(job_id)
 
@@ -610,7 +657,13 @@ class Manager:
             await self.check_model(run['config'])
             if engine.source_hash(parent(run['job_id'])['result'], source_assignment_version=run['config'].get('source_assignment_version', 1)) != run['source_hash']:
                 raise ValueError('Source changed; regenerate')
-            if run['config'].get('packet_version') == 1:
+            if run['config'].get('joint_workflow_version') in (1, 2):
+                from .optimization_joint_runner import execute
+                await execute(self, run_id, auxiliary=True)
+            elif run['config'].get('compact_workflow_version') == 1:
+                from .optimization_compact import execute
+                await execute(self, run_id, auxiliary=True)
+            elif run['config'].get('packet_version') == 1:
                 await PacketProcessor(self, run_id, auxiliary=True).execute()
             else:
                 await insights.process(run_id)
@@ -662,6 +715,33 @@ def connection_input(body: Connection, current: dict) -> dict:
 def connection_identity(value: dict) -> dict:
     value = {**value, 'max_output_tokens': value.get('max_output_tokens', value.get('extra_body', {}).get('max_completion_tokens', value.get('extra_body', {}).get('max_tokens', 4096)))}
     return {key: value.get(key) for key in ('base_url', 'model', 'use_proxy', 'context_length', 'max_output_tokens', 'extra_body', '_api_key')}
+
+
+def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, limit: int | None) -> tuple[dict, list[str], list[dict]]:
+    """Build the same immutable plan for admission, interactive submission and follow-ups."""
+    result = job['result']
+    config = {**settings, 'prompt_version': engine.PROMPT_VERSION, 'rewrite_mode': mode,
+              'summary_version': insights.VERSION, 'analyze_topics': analyze_topics,
+              'reading_plan_version': 2 if analyze_topics else 1,
+              'request_policy_version': 2 if insights.VERSION == 2 else 1,
+              'source_assignment_version': 2, 'budget_policy_version': 1,
+              'batch_max_items': settings.get('batch_max_items', batching.DEFAULT_MAX_ITEMS),
+              'call_limit_override': limit,
+              'summary_scene_ids': [s['id'] for s in (result.get('video') or {}).get('scenes', [])]}
+    packet_policy.configure(config)
+    if config.get('joint_workflow_version') == packet_policy.JOINT_VERSION:
+        duration = result.get('duration') or max((s.get('end') or 0 for s in result.get('segments', [])), default=0)
+        config['joint_deadline_seconds'] = max(540, round(duration / 30))
+    hotwords = list(dict.fromkeys(term for item in job['request'].get('hotword_lists', []) for term in item.get('terms', [])))
+    if config.get('packet_version'):
+        units = packet_policy.prepare(config, result, hotwords)
+    else:
+        units = engine.prepare_units(result)
+        engine.validate_budget(config, units, hotwords)
+    estimate = calls.estimate(config, units, hotwords, limit=limit,
+                              topic_atoms=topics.sources(result) if analyze_topics else None)
+    config.update(call_estimate=estimate, max_llm_calls=estimate['max_llm_calls'])
+    return config, hotwords, units
 
 
 def register(app, api):
@@ -761,9 +841,18 @@ def register(app, api):
         return value
 
     def remaining_estimate(item, limit=None):
+        if (item['config'].get('compact_workflow_version') == 1 and item['config'].get('analyze_topics')
+                and not item['config'].get('reading_plan_ready')):
+            result = parent(item['job_id'])['result']
+            provisional = packet_policy.prepare(item['config'], result, item['hotwords'])
+            return calls.estimate(item['config'], provisional, item['hotwords'], used=item['calls_used'],
+                                  limit=limit if limit is not None else item['calls_limit'],
+                                  topic_atoms=topics.sources(result) if item['topic_state'] != 'completed' else None,
+                                  topic_run_id=item['id'])
         units = store.units(item['id'])
-        for unit in units:
-            unit['_parts'] = store.parts(item['id'], unit['ordinal'])
+        if item['config'].get('compact_workflow_version') != 1:
+            for unit in units:
+                unit['_parts'] = store.parts(item['id'], unit['ordinal'])
         with db.connect() as c:
             pending = {(r[0], r[1]) for r in c.execute("SELECT kind,item_id FROM optimization_summaries WHERE run_id=? AND state IN ('pending','running','unavailable')", (item['id'],))}
         return calls.estimate(item['config'], units, item['hotwords'], used=item['calls_used'],
@@ -775,14 +864,11 @@ def register(app, api):
         if body.run_id:
             item = owned(job_id, body.run_id)
             return remaining_estimate(item, body.max_llm_calls)
-        config = {**store.settings(), 'rewrite_mode': body.rewrite_mode, 'summary_version': insights.VERSION,
-                  'analyze_topics': body.analyze_topics, 'reading_plan_version': 2 if body.analyze_topics else 1, 'packet_version': packet_policy.VERSION, 'source_assignment_version': 2,
-                  'summary_scene_ids': [s['id'] for s in (job['result'].get('video') or {}).get('scenes', [])]}
-        packet_policy.configure(config)
-        hotwords = list(dict.fromkeys(t for h in job['request'].get('hotword_lists', []) for t in h.get('terms', [])))
-        units = (packet_policy.prepare(config, job['result'], hotwords) if config.get('packet_version')
-                 else engine.prepare_units(job['result']))
-        return calls.estimate(config, units, hotwords, limit=body.max_llm_calls, topic_atoms=topics.sources(job['result']) if body.analyze_topics else None)
+        try:
+            config, _, _ = new_run_plan(store.settings(), job, body.rewrite_mode, body.analyze_topics, body.max_llm_calls)
+        except (engine.ContextWindowError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return config['call_estimate']
 
     @app.get(jobs + '/usage', response_model=CallUsage, tags=[TAG], operation_id='getOptimizationCallUsage', responses=errors, description=api.bilingual('读取此稿实际处理耗时、模型调用和 Token 覆盖情况。历史未知为 null，部分记录为下界。', 'Read active processing time, model attempts and token coverage for this draft. Historical unknowns are null; partial figures are lower bounds.'), summary='读取本次预算用量 / Read call usage')
     def usage(job_id: str, run_id: str = Query(..., pattern=r'^[a-f0-9]{32}$'), _: None = auth):
@@ -790,10 +876,8 @@ def register(app, api):
         return calls.usage(run_id)
 
     async def enqueue(job_id, key, body):
-        config = {**store.settings(), 'prompt_version': engine.PROMPT_VERSION, 'rewrite_mode': body.rewrite_mode, 'summary_version': insights.VERSION,
-                  'analyze_topics': body.analyze_topics, 'reading_plan_version': 2 if body.analyze_topics else 1, 'request_policy_version': 2 if insights.VERSION == 2 else 1, 'source_assignment_version': 2, 'budget_policy_version': 1, 'packet_version': packet_policy.VERSION, 'batch_max_items': store.settings().get('batch_max_items', batching.DEFAULT_MAX_ITEMS), 'call_limit_override': body.max_llm_calls}
-        packet_policy.configure(config)
-        if not config.get('enabled'):
+        settings = store.settings()
+        if not settings.get('enabled'):
             raise HTTPException(409, '请在系统状态启用表达优化 / Enable expression optimization in System')
         candidate = store.status(job_id)['candidate']
         if body.regenerate and candidate and candidate['requires_regeneration']:
@@ -801,23 +885,14 @@ def register(app, api):
         def prepare():
             with reader_lease(job_id), speaker_update_lock(job_id):
                 job = parent(job_id)
-                config['summary_scene_ids'] = [s['id'] for s in (job['result'].get('video') or {}).get('scenes', [])]
-                hotwords = list(dict.fromkeys(term for item in job['request'].get('hotword_lists', []) for term in item.get('terms', [])))
-                if config.get('packet_version'):
-                    units = packet_policy.prepare(config, job['result'], hotwords)
-                else:
-                    units = engine.prepare_units(job['result'])
-                    engine.validate_budget(config, units, hotwords)
-                config['call_estimate'] = calls.estimate(config, units, hotwords, limit=body.max_llm_calls,
-                                                         topic_atoms=topics.sources(job['result']) if body.analyze_topics else None)
-                config['max_llm_calls'] = config['call_estimate']['max_llm_calls']
+                config, hotwords, units = new_run_plan(settings, job, body.rewrite_mode, body.analyze_topics, body.max_llm_calls)
                 if body.estimate_fingerprint and body.estimate_fingerprint != config['call_estimate']['fingerprint']:
                     raise api.ApiProblem(409, 'optimization_estimate_stale', '来源或配置已变化，请刷新预估 / Source or configuration changed; refresh estimate', extras={'estimate': config['call_estimate']})
                 calls.admit(config['call_estimate'])
                 return store.create(job_id, key, body.regenerate, config, engine.source_hash(job['result']), hotwords, units, api.settings.min_free_disk_bytes, topic_result=job['result'] if body.analyze_topics else None)
         try:
             _, replayed = await asyncio.to_thread(prepare)
-        except (ValueError, FileNotFoundError) as exc:
+        except (engine.ContextWindowError, ValueError, FileNotFoundError) as exc:
             raise HTTPException(409, str(exc)) from exc
         return replayed
 
@@ -936,7 +1011,7 @@ def register(app, api):
                 await asyncio.gather(manager.current, return_exceptions=True)
             return public_status(job_id)
 
-    @app.get(jobs + '/result', summary='读取优化稿 / Read optimized transcript', description=api.bilingual('读取已完成正文及不可变来源；阅读计划v2按议题边界冻结讲述片段，画面为关联资料。生成、检查及首轮小结尝试结束才可读和导出，未发布候选返回 409；检查提示不撤销正文。', 'Read completed source-backed prose in one SQLite snapshot; reading plan v2 fixes topic-bounded fragments with associated scenes. Generation, bounded checks and initial summary attempts must finish before publication; candidates return 409. complete means readable and exportable. Check warnings never retract prose. Video paragraphs belong to one scene. Paragraph generation_method identifies model/basic_cleanup/mixed; nested group_summary and title_summary use their separate insight methods and fallback notices.'), operation_id='getOptimizedTranscript', tags=[TAG], response_model=OptimizedResult, responses=errors)
+    @app.get(jobs + '/result', summary='读取优化稿 / Read optimized transcript', description=api.bilingual('读取已完成正文及不可变来源；阅读计划v2按议题边界冻结讲述片段，画面为关联资料。生成、检查及首轮小结尝试结束才可读和导出，未发布候选返回 409。新版流程对高风险改写保存复核结论或恢复原句，并记录处理方式。', 'Read completed source-backed prose in one SQLite snapshot; reading plan v2 fixes topic-bounded fragments with associated scenes. Generation, bounded checks and initial summary attempts must finish before publication; candidates return 409. complete means readable and exportable. Risky edits may be restored to their source wording before publication, with the review method recorded. Video paragraphs belong to one scene. Paragraph generation_method identifies model/basic_cleanup/mixed; nested group_summary and title_summary use their separate insight methods and fallback notices.'), operation_id='getOptimizedTranscript', tags=[TAG], response_model=OptimizedResult, responses=errors)
     def result(job_id: str, run_id: str = Query(..., pattern=r'^[a-f0-9]{32}$'), _: None = auth):
         with reader_lease(job_id), speaker_update_lock(job_id):
             owned(job_id, run_id)
