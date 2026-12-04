@@ -1529,27 +1529,25 @@ API_DESCRIPTION += '''
 所有通过验证的外接模型共用三档联合生成流程；来源保持说话人和画面归属。
 结果中 group_summary.subgroups 按来源顺序提供 id、start、end、小结和交付方式；
 小结轻量接口的 groups 仍使用正文 ordinal，并增加 d: 前缀的细分来源键。
-历史稿的 subgroups 为空，不重写旧稿。正文改写与独立复核是不同的模型请求；
-同一次复核可顺便提炼小结，但这不构成对小结的独立事实认证。
+历史稿的 subgroups 为空，不重写旧稿。新稿在同一请求中生成正文和适用的标题、小结，对高风险正文另行复核。
 所有请求、自动修复和失败尝试仍计入同一运行的预算；暂停继续使用原来源和请求计划。
 
 All verified Chat Completions connections use the same source-bound planner for new drafts in all three modes.
 group_summary.subgroups carries ordered source IDs, times and insight metadata.
 The lightweight groups map adds d: prefixed fine IDs alongside body ordinals.
-Legacy drafts remain unchanged. Generation and independent prose review use separate
-requests; producing an insight in a review request does not independently certify it.
+Legacy drafts remain unchanged. New drafts generate prose and applicable titles and summaries together. Risky edits receive a separate review.
 All attempts still consume the same durable run allowance.
 
-隔离基准的联合改写流程会在已有记录的段落上返回 review_details.method：
+三档新稿在段落上记录检查方式 review_details.method。
 local_check 表示本地规则检查，independent_model 表示独立模型复核，
 source_restored 表示部分或全部正文使用原句。完成独立模型复核时可另记 independent_model=true。
 independent_verdict 记录独立模型的原判（pass、fact 或 uncertain）；本地来源检查可另有判断。
 restored_spans 按 original_text 的 Unicode 码点给出左闭右开区间，candidate_outcome 表示恢复前的候选判断。
 restoration_reason 区分复核时间不足（deadline）、调用额度不足（call_budget）、无有效判断（missing_verdict）、候选存疑（uncertain）或事实差异（fact）。
 restored_elapsed_ms 表示从创建本次运行到记录恢复原文的实际经过毫秒数。
-历史稿缺失这些字段时不推断检查方式。线上创建和续跑沿用已有流程。
+单个句群或整段可恢复原话，段内其他改动仍可保留。历史稿按已存策略续跑，缺失的检查方式视为未知。
 
-Paragraphs produced by the isolated joint-workflow benchmark can report review_details.method as
+Published paragraphs in all three rewrite modes can report review_details.method as
 local_check, independent_model or source_restored. The last value can cover part or all of a paragraph.
 When recorded, independent_model=true identifies a valid independent review, restored_spans
 indexes original_text in half-open Unicode code-point ranges, and candidate_outcome describes the candidate
@@ -1966,8 +1964,8 @@ All verified models share the source planner, joint generation and risk-based re
 预算不足返回409：`code=optimization_budget_insufficient`，附 `estimate`。队列／磁盘不足仍为429。
 配置 `max_output_tokens` 控制单次最大输出，默认4096；`context_length` 是输入加输出的客户端总预算。
 UI用K tokens（1K=1024），API用整数tokens；高级输出参数不得与显式上限冲突。
-表达优化入口提供用量详情，不自动弹窗。新验证9B配置启用请求包，保留全部细分小结；其他模型和旧稿保留原策略。
-New and regenerated drafts use their recommended limit, including retry headroom. An explicit per-run limit takes precedence. All stages and failed attempts count toward the saved allowance. Resume and follow-up work share it. The deprecated connection setting is retained for older clients. Context includes input, output and safety allowance; UI uses K tokens while API fields use integer tokens. Estimate/usage endpoints and the executable example above show one-run overrides. Newly reverified 9B profiles enable source packets; other models and historical runs retain their policy.
+表达优化入口提供用量详情，不自动弹窗。所有通过验证的模型按窗口与输出上限分包。旧稿续跑按已存策略执行。
+New and regenerated drafts use their recommended limit, including retry headroom. An explicit per-run limit takes precedence. All stages and failed attempts count toward the saved allowance. Resume and follow-up work share it. The deprecated connection setting is retained for older clients. Context includes input, output and safety allowance; UI uses K tokens while API fields use integer tokens. Estimate/usage endpoints and the executable example above show one-run overrides. All verified models use source packets sized to the configured context and output limits. Historical runs resume with their saved policy.
 """
 
 
