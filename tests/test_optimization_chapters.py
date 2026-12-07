@@ -16,8 +16,8 @@ def test_chapter_submission_publication_and_exports(configured, monkeypatch, mod
     async def generate(config, payload):
         target = json.loads(payload['messages'][1]['content'])['target']
         calls.append(target)
-        return {'cuts': [{'at': 0, 'title': '预算讨论'}], 'topics': [{'title': '预算', 'chapters': [0]}],
-                'turns': [{'at': k, 'text': text.replace('那个', '')} for k, _, text in target]}
+        return {'cuts': [{'at': 0, 'title': '预算讨论', 'topic': '预算'}],
+                'edits': [dict(quote=text, text=text.replace('那个', '')) for _, _, text in target[:2]]}
 
     monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(8))
@@ -60,7 +60,7 @@ def test_interrupted_packet_resumes_without_repeating_completed_text(configured,
         if first and not available:
             raise engine.InvalidOutput('truncated')
         return {'cuts': [{'at': first, 'title': '讨论'}], 'topics': [],
-                'turns': [{'at': k, 'text': text} for k, _, text in target]}
+                'edits': []}
 
     monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(30))
@@ -78,7 +78,7 @@ def test_interrupted_packet_resumes_without_repeating_completed_text(configured,
         assert len(result['chapters']) == 1 and len(result['paragraphs']) == 30
 
 
-def test_targeted_repair_and_chapter_gallery(configured, monkeypatch):
+def test_unsafe_edit_rejected_locally_and_chapter_gallery(configured, monkeypatch):
     import io
     from PIL import Image
     from docx import Document
@@ -97,14 +97,18 @@ def test_targeted_repair_and_chapter_gallery(configured, monkeypatch):
         data = json.loads(payload['messages'][1]['content'])
         if 'flagged' in data:
             repaired.extend(r['at'] for r in data['flagged'])
-            return {'turns': [{'at': r['at'], 'text': r['original']} for r in data['flagged']]}
+            return {'body': {str(r['at']): r['original'] for r in data['flagged']}}
         return {'cuts': [{'at': 0, 'title': '项目讨论'}], 'topics': [],
-                'turns': [{'at': k, 'text': text.replace('15','25') if k == 1 else text} for k, _, text in data['target']]}
+                'edits': [dict(quote=text, text=text.replace('15', '25') if k == 1 else text.replace('那个', ''))
+                          for k, _, text in data['target']]}
     monkeypatch.setattr(engine, 'structured', generate)
     with TestClient(api.create_app()) as client:
         assert start(client, identifier).status_code == 202
         run = wait(client, identifier, lambda s: s['published'])['published']['id']
-        assert repaired == [1]
+        assert not repaired
+        paragraphs = client.get(url(identifier) + '/result', params={'run_id': run}).json()['paragraphs']
+        assert paragraphs[1]['text'] == raw['segments'][1]['text']
+        assert paragraphs[0]['text'] != raw['segments'][0]['text']
         endpoint = f'/api/v1/jobs/{identifier}/transcript-export'
         for fmt in ['html','docx']:
             response = client.post(endpoint,json={'format':fmt, 'text_version':'comparison', 'optimization_id':run})
@@ -113,3 +117,14 @@ def test_targeted_repair_and_chapter_gallery(configured, monkeypatch):
                 assert response.text.count('data:image/jpeg;base64,') == 3 and '更多画面' in response.text
             else:
                 assert len(Document(io.BytesIO(response.content)).inline_shapes) == 3
+
+
+def test_chapter_checks_foreign_speech_even_when_numbers_and_questions_match():
+    from audio_intel.optimization_chapters import attribution_risks
+
+    originals = ['请先确认部署图的版本。', '收到文件后需要通知采购部门更新交付计划和内部登记。', '我下午把材料发给你。']
+    turns = [dict(at=0, text='需要通知采购部门更新交付计划和内部登记。'),
+             dict(at=1, text=originals[1]), dict(at=2, text=originals[2])]
+    assert attribution_risks(turns, originals) == {0}
+    turns[0]['text'] = '请确认部署图版本。'
+    assert not attribution_risks(turns, originals)

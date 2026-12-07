@@ -55,6 +55,7 @@ parser.add_argument('--verify-export', action='store_true', help='Download optim
 parser.add_argument('--resume', action='store_true', help='Continue the same paused trial; retain immutable phase receipts and cumulative usage')
 parser.add_argument('--configuration-stdin', action='store_true')
 parser.add_argument('--configuration-db', type=Path)
+parser.add_argument('--frames-dir', type=Path, help='Existing video frames, hard-linked into the isolated job before timing')
 parser.add_argument('--output-root', required=True, type=Path)
 args = parser.parse_args()
 if args.chapters and (not args.saved_profile or args.compact or args.joint or args.legacy):
@@ -198,7 +199,7 @@ def model_residency():
     return {**result, 'state': 'resident' if loaded else 'unloaded', 'digest': loaded.get('digest') if loaded else None}
 
 def verify_export(client, job_id, run_id, draft, topic_layout):
-    body = {'format': 'html', 'text_version': 'optimized', 'optimization_id': run_id, 'redact': False}
+    body = {'format': 'html', 'text_version': 'comparison' if args.chapters else 'optimized', 'optimization_id': run_id, 'redact': False}
     if topic_layout:
         body.update(organization='topic', merge_repeated_topics=False)
     response = client.post(f'/api/v1/jobs/{job_id}/transcript-export', json=body)
@@ -218,7 +219,16 @@ def verify_export(client, job_id, run_id, draft, topic_layout):
         raise ValueError('Expected the topic-organized transcript directory')
     rendered = [unescape(text) for text in re.findall(r'<p data-copy="primary">(.*?)</p>', page, re.S)]
     if draft.get('reading_plan_version') == 3:
-        rendered = [unescape(text) for text in re.findall(r'<span data-copy="primary">(.*?)</span>', page, re.S)]
+        rendered = [unescape(text) for text in re.findall(r'<span data-copy="draft">(.*?)</span>', page, re.S)]
+        original = ''.join(unescape(t) for t in re.findall(r'<span data-copy="original">(.*?)</span>', page, re.S))
+        expected = ''.join(s['text'] for s in case['result']['segments'])
+        if ''.join(original.split()) != ''.join(expected.split()):
+            raise ValueError('Comparison HTML original differs from the ASR transcript')
+        video = case['result'].get('video') or {}
+        pictures = sum(bool(scene.get('image')) and scene['id'] not in video.get('export_hidden_scene_ids', [])
+                       for scene in video.get('scenes', []))
+        if page.count('data:image/jpeg;base64,') != pictures:
+            raise ValueError('Comparison HTML gallery differs from visible source frames')
     if not any(p.strip() for p in paragraphs) or Counter(rendered) != Counter(paragraphs):
         raise ValueError('Exported paragraphs differ from the published optimization')
     return {'bytes': len(response.content), 'sha256': hashlib.sha256(response.content).hexdigest(),
@@ -340,6 +350,17 @@ try:
                 config = asyncio.run(optimization_engine.verify({**config, 'model': args.model}))
             store.save_settings(config)
             job = db.create_job('asr', 'isolated-optimization-research', case['request'])
+            if args.frames_dir:
+                frame_dir = db.settings.jobs_dir / job['id'] / 'output' / 'frames'
+                frame_dir.mkdir(parents=True, exist_ok=True)
+                for scene in (case['result'].get('video') or {}).get('scenes', []):
+                    name = scene.get('image')
+                    if not name:
+                        continue
+                    if Path(name).name != name or (args.frames_dir / name).is_symlink():
+                        raise ValueError('Invalid frame fixture')
+                    if not (frame_dir / name).exists():
+                        os.link(args.frames_dir / name, frame_dir / name)
             db.update_job(job['id'], state='succeeded', result_json=case['result'])
             endpoint = f"/api/v1/jobs/{job['id']}/transcript-optimization"
             if args.cold_start or args.observe_residency:
@@ -407,6 +428,22 @@ try:
                         result['export_ready_seconds'] = time.monotonic() - started
                     elif result.get('submitted_at_unix_ns'):
                         result['export_ready_seconds'] = (time.time_ns() - result['submitted_at_unix_ns']) / 1e9
+                    if args.chapters:
+                        import io
+                        from docx import Document
+                        word = client.post(f"/api/v1/jobs/{job['id']}/transcript-export", json={
+                            'format': 'docx', 'text_version': 'comparison', 'optimization_id': run_id, 'redact': False})
+                        word.raise_for_status()
+                        document = Document(io.BytesIO(word.content))
+                        titles = [p.text for p in document.paragraphs]
+                        if not all(chapter['title'] in titles for chapter in result['result']['chapters']):
+                            raise ValueError('Missing Word chapter headings')
+                        video = case['result'].get('video') or {}
+                        images = sum(bool(s.get('image')) and s['id'] not in video.get('export_hidden_scene_ids', [])
+                                     for s in video.get('scenes', []))
+                        if len(document.inline_shapes) != images:
+                            raise ValueError('Missing Word gallery frames')
+                        result['docx_export'] = {'bytes': len(word.content), 'images': images}
                 if args.joint or (production_joint and args.verify_export):
                     models, excerpts = verify_joint_insights(run_id, result['insights'])
                     result.update(model_authored_fields=models, source_excerpt_fields=excerpts)

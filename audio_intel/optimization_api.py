@@ -752,7 +752,7 @@ def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, lim
     hotwords = list(dict.fromkeys(term for item in job['request'].get('hotword_lists', []) for term in item.get('terms', [])))
     if os.environ.get('AUDIO_INTEL_OPTIMIZATION_CHAPTERS') == '1':
         from .optimization_chapters import prepare
-        config.update(reading_plan_version=3, summary_version=None, max_output_tokens=settings.get('max_output_tokens', 4096))
+        config.update(reading_plan_version=3, chapter_body_version=2, summary_version=None, max_output_tokens=settings.get('max_output_tokens', 4096))
         units = prepare(config, result, hotwords)
         estimate = calls.estimate(config, units, hotwords, limit=limit)
         config.update(call_estimate=estimate, max_llm_calls=estimate['max_llm_calls'])
