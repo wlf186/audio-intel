@@ -146,6 +146,10 @@ Windows 使用 `.runtime\bin\uv.exe`，并将 `--python` 指向 `.runtime\api\Sc
 
 本轮定向更新 Brotli 1.2.1、filelock 4.2.1、hydra-core 1.3.8、msgpack 1.2.3，以及校验固定的 uv 0.13.4。Torch、Qwen、Transformers、CUDA、模型及推理参数保持固定。后续更新继续使用 `--upgrade-package`，提交所有平台/profile 锁；推理环境变化须完成真实 ASR、TTS、对齐验证。无数据库或历史文件迁移，无需额外复制媒体。仍需依照升级指南完成停服和收尾。
 
+### filelock 4.3.0 安全更新
+
+Linux 和 Windows 的 full、CPU-only 推理锁固定 `filelock 4.3.0`，覆盖 2026-12-04 发布的相关公告。该间接依赖由 Torch、Transformers 等使用。更新后按升级指南同步 ASR、TTS 和内部 aligner 环境，并验证三条真实推理路径。见 [GHSA-22wc-j8c9-7gxg](https://github.com/advisories/GHSA-22wc-j8c9-7gxg)。
+
 ### 本轮新增模型环境 VEX（复查：2026-12-09）
 
 以下结论仅适用于 JSON 中列出的 Pillow 12.3.0 模型环境，API 不适用。每条公告在结构化清单中保留原始 ID 与别名。API 已使用 Pillow 13.0.0。

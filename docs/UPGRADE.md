@@ -8,6 +8,10 @@
 
 Take a consistent SQLite snapshot before upgrading from v0.1.49 or from a development database that lacks the `optimization_profiles` table, including existing schema v29 databases. The migration seeds the default profile from the saved model connection, when present. Save any browser-local keyword rules before upgrading and enter them in the shared Library afterwards. Download existing transcripts or audiobooks again to get the current HTML controls.
 
+本阶段的推理锁将 `filelock` 升至 4.3.0。停服后执行 `./service.sh setup asr` 和 `./service.sh setup tts` 同步现有部署配置；原生 Windows 使用 `service.cmd` 的同名操作。第二步也同步内部 aligner。此次锁更新的数据迁移类别为「无」。恢复原组件后核验 ASR、TTS 和对齐。见[依赖维护](DEPENDENCIES.md#filelock-430-安全更新)。
+
+The inference locks pin `filelock 4.3.0`. With the service stopped, run `setup asr` and `setup tts` through the platform service entrypoint using the existing profile. The TTS setup also synchronizes the internal aligner. This lock update requires no data migration.
+
 ## 从 v0.1.48 升级至 v0.1.49 / Upgrading from v0.1.48 to v0.1.49
 
 SQLite 从 v26 依次迁移到 v27（优化耗时与 Token 统计）和 v28（转写完成后的优化预约）。首次启动前停服，按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致快照即可；迁移保留已有稿件和媒体。完成部署验收后清理此次临时备份。旧优化稿的一次性清理仅发生在从 v18 或更早版本跨入 v19 时。
