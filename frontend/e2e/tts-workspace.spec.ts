@@ -329,10 +329,12 @@ test('single text uses its persisted waveform without another request',async({pa
 })
 
 test('cancel and retry the selected task in place',async({page})=>{
- const {state}=await fixture(page)
+ const {state,errors}=await fixture(page)
  const job=state.jobs[0]
  job.state='running'
  job.stage='synthesis'
+ await page.route(url=>url.pathname===`/api/v1/jobs/${job.id}/document/sections`,route=>
+  route.fulfill({json:{items:[],total:0,offset:0,limit:20}}))
  const calls:string[]=[]
  for(const action of ['cancel','retry']){
   await page.route(`**/jobs/${job.id}/${action}`,async route=>{
@@ -352,4 +354,5 @@ test('cancel and retry the selected task in place',async({page})=>{
  await status.getByRole('button',{name:'重试',exact:true}).click()
  await expect(status).toContainText('等待处理')
  expect(calls).toEqual(['cancel','retry'])
+ expect(errors).toEqual([])
 })

@@ -1,6 +1,8 @@
 import {closeOptimizationDetails,closeReadingOptions,showOptimizationDetails,showReadingOptions} from './reader-helpers'
 import {test,expect,capabilitiesFor} from './fixtures'
 import {uxFixture} from './ux-fixtures'
+const settingsPath='/api/v1/settings/transcript-optimization'
+
 for(const width of [1440,390])test(`optimization reading and comparison ${width}`,async({page},testInfo)=>{
  await page.setViewportSize({width,height:900})
  const {state,errors}=await uxFixture(page)
@@ -36,25 +38,33 @@ for(const width of [1440,390])test(`optimization settings ${width}`,async({page}
  await page.setViewportSize({width,height:900})
  const {errors}=await uxFixture(page)
  let config={base_url:'',model:'',use_proxy:false,enabled:false,verified_at:'',context_length:32768,model_context_length:262144}
+ const actions:string[]=[]
+ await page.route(url=>url.pathname===settingsPath+'/profiles',route=>route.fulfill({json:{default_id:null,profiles:[]}}))
  await page.route('**/api/v1/settings/transcript-optimization',async route=>{
-  if(route.request().method()==='PUT')config={...config,...route.request().postDataJSON()}
+  if(route.request().method()==='PUT'){
+   actions.push('save')
+   const body=route.request().postDataJSON()
+   expect(body.verification_token).toBe('verified')
+   config={...config,...body,verified_at:'2026-10-23'}
+  }
   await route.fulfill({json:config})
  })
  await page.route('**/settings/transcript-optimization/discover',route=>route.fulfill({json:{models:[{name:'qwen3.5:9b'}]}}))
- await page.route('**/settings/transcript-optimization/verify',route=>route.fulfill({json:{...config,...route.request().postDataJSON(),verified_at:'2026-10-23',verification_token:'verified'}}))
+ await page.route('**/settings/transcript-optimization/verify',route=>{
+  actions.push('verify')
+  return route.fulfill({json:{...config,...route.request().postDataJSON(),verified_at:'2026-10-23',verification_token:'verified'}})
+ })
  await page.goto('/#system')
  await page.getByText('表达优化服务设置',{exact:true}).click()
  const panel=page.locator('.optimization-settings')
  await panel.getByLabel('服务地址').fill('http://iollama:11434')
  await panel.getByRole('button',{name:'获取模型',exact:true}).click()
- await panel.getByLabel('优化模型').fill('qwen3.5:9b')
- await expect(panel.getByLabel('启用表达优化')).toBeDisabled()
- await panel.getByRole('button',{name:'重新验证',exact:true}).click()
- await expect(panel).toContainText('模型验证通过')
+ await panel.getByLabel('优化模型',{exact:true}).fill('qwen3.5:9b')
  await panel.getByLabel('启用表达优化').check()
- await panel.getByRole('button',{name:'保存并启用',exact:true}).click()
+ await panel.getByRole('button',{name:'验证并保存',exact:true}).click()
  await expect(panel).toContainText('配置已保存')
  expect(config.enabled).toBeTruthy()
+ expect(actions).toEqual(['verify','save'])
  await panel.scrollIntoViewIfNeeded()
  if(width===1440)for(const row of await panel.locator('.optimization-connection:has(button)').all()){
   const field=await row.locator('input,select').boundingBox(),button=await row.locator('button').boundingBox()
@@ -71,14 +81,29 @@ test('optimization create pause resume and delete',async({page})=>{
  const {state,errors}=await uxFixture(page)
  let candidate:Record<string,unknown>|null=null
  const paths:string[]=[]
- await page.route('**/transcript-optimization**',async route=>{
+ const jobPath=`/api/v1/jobs/${state.job.id}/transcript-optimization`
+ const primary={profile_id:'a'.repeat(32),name:'Primary',model:'qwen3.5:9b',enabled:true,base_url:'http://localhost:11434/v1',verified_at:'2026-12-01'}
+ const alternative={...primary,profile_id:'b'.repeat(32),name:'Alternative'}
+ const estimates:string[]=[]
+ await page.route(url=>url.pathname===settingsPath,route=>route.fulfill({json:primary}))
+ await page.route(url=>url.pathname===settingsPath+'/profiles',route=>route.fulfill({json:{default_id:primary.profile_id,profiles:[primary,alternative]}}))
+ await page.route(url=>url.pathname===jobPath+'/estimate',route=>{
+  const {profile_id}=route.request().postDataJSON() as {profile_id:string}
+  expect([primary.profile_id,alternative.profile_id]).toContain(profile_id)
+  estimates.push(profile_id)
+  return route.fulfill({json:{estimated_calls:1,used_calls:0,minimum_limit:1,recommended_limit:3,max_llm_calls:3,hard_limit:3,can_start:true,sufficient:true,fingerprint:profile_id.repeat(2),breakdown:{generation:1}}})
+ })
+ await page.route(url=>[jobPath,jobPath+'/pause',jobPath+'/resume'].includes(url.pathname),async route=>{
   const request=route.request(),path=new URL(request.url()).pathname
-  if(path.endsWith('/estimate')||path.endsWith('/usage')){await route.fallback();return}
   if(request.method()==='POST'){
    paths.push(path)
    if(path.endsWith('/pause'))candidate={...candidate,state:'paused'}
    else if(path.endsWith('/resume'))candidate={...candidate,state:'running'}
-   else{expect(request.headers()['idempotency-key']).toBeTruthy();candidate={id:'candidate',job_id:state.job.id,state:'running',published:false,model:'qwen3.5:9b',total_chars:100,completed_chars:0,completed_units:0,total_units:2,activity_chars:0,progress:0,revision:1,error:null}}
+   else{
+    expect(request.headers()['idempotency-key']).toBeTruthy()
+    expect(request.postDataJSON()).toMatchObject({profile_id:alternative.profile_id,estimate_fingerprint:alternative.profile_id.repeat(2)})
+    candidate={id:'candidate',job_id:state.job.id,state:'running',published:false,model:'qwen3.5:9b',total_chars:100,completed_chars:0,completed_units:0,total_units:2,activity_chars:0,progress:0,revision:1,error:null}
+   }
   }
   if(request.method()==='DELETE'){candidate=null;await route.fulfill({status:204});return}
   await route.fulfill({json:{enabled:true,published:null,candidate}})
@@ -86,7 +111,10 @@ test('optimization create pause resume and delete',async({page})=>{
  await page.goto('/#asr')
  await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
  await page.getByRole('button',{name:'表达优化',exact:true}).click()
- await page.getByRole('dialog').getByRole('button',{name:'开始优化',exact:true}).click()
+ const setup=page.getByRole('dialog')
+ await setup.getByRole('combobox',{name:'优化模型',exact:true}).selectOption(alternative.profile_id)
+ await expect.poll(()=>estimates.at(-1)).toBe(alternative.profile_id)
+ await setup.getByRole('button',{name:'开始优化',exact:true}).click()
  await showOptimizationDetails(page)
  await expect(page.locator('.optimization-workflow')).toContainText('正在优化')
  await page.locator('.optimization-workflow').getByRole('button',{name:'暂停',exact:true}).click()
@@ -184,6 +212,7 @@ for(const width of [1440,390])test(`optimization settings retry and obsolete ver
  const {errors}=await uxFixture(page)
  const first=responseGate(),verify=responseGate();let reads=0,verificationDone=false
  const config={base_url:'http://first.invalid:11434',model:'',use_proxy:false,enabled:false}
+ await page.route(url=>url.pathname===settingsPath+'/profiles',route=>route.fulfill({json:{default_id:null,profiles:[]}}))
  await page.route('**/api/v1/settings/transcript-optimization',async route=>{
   if(++reads===1){await first.hold();await route.fulfill({status:503,json:{detail:'Settings temporarily unavailable'}});return}
   await route.fulfill({json:config})
@@ -204,15 +233,16 @@ for(const width of [1440,390])test(`optimization settings retry and obsolete ver
  await panel.getByRole('button',{name:'重试',exact:true}).click()
  await expect(panel.getByLabel('服务地址')).toHaveValue(config.base_url)
  await panel.getByRole('button',{name:'获取模型',exact:true}).click()
- await panel.getByLabel('优化模型').fill('test-model')
+ await panel.getByLabel('优化模型',{exact:true}).fill('test-model')
  await panel.getByRole('button',{name:'重新验证',exact:true}).click()
  await verify.arrived
  await panel.getByLabel('服务地址').fill('http://second.invalid:11434')
  verify.release()
  await expect.poll(()=>verificationDone).toBe(true)
  await expect(panel.getByLabel('服务地址')).toHaveValue('http://second.invalid:11434')
- await expect(panel.getByLabel('启用表达优化')).toBeDisabled()
- await expect(panel.getByLabel('优化模型')).toHaveValue('')
+ await expect(panel.getByLabel('启用表达优化')).not.toBeChecked()
+ await expect(panel.getByLabel('优化模型',{exact:true})).toHaveValue('')
+ await expect(panel.getByRole('button',{name:'验证并保存',exact:true})).toBeDisabled()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
  expect(errors).toEqual([])
 })
