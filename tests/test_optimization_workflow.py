@@ -9,11 +9,11 @@ from test_voiceprint_groups_exports import local
 def test_review_is_candidate_and_pause_resume_finishes_same_work(configured, monkeypatch):
     async def slow(*args):
         await asyncio.sleep(60)
-    monkeypatch.setattr(engine, 'review', slow)
+    monkeypatch.setattr(engine, 'structured', slow)
     identifier = job(source(2))
     with TestClient(api.create_app()) as client:
         assert start(client, identifier).status_code == 202
-        state = wait(client, identifier, lambda s: s['candidate'] and s['candidate']['phase'] == 'review')
+        state = wait(client, identifier, lambda s: s['candidate'] and s['candidate']['state'] == 'running')
         run = state['candidate']['id']
         assert state['published'] is None
         assert client.get(url(identifier) + '/result', params={'run_id': run}).status_code == 409
@@ -21,11 +21,11 @@ def test_review_is_candidate_and_pause_resume_finishes_same_work(configured, mon
         assert store.get(run)['state'] == 'paused'
         async def passes(*args):
             return {'outcome': 'pass', 'details': {'stage': 'review', 'issues': []}}
-        monkeypatch.setattr(engine, 'review', passes)
+        monkeypatch.setattr(engine, 'structured', passes)
         assert client.post(url(identifier) + '/resume', json={'run_id': run}).status_code == 200
         done = wait(client, identifier, lambda s: bool(s['published']))['published']
         assert done['id'] == run and done['phase'] == 'complete'
-        assert done['reviewed_parts'] == done['total_parts'] == 2
+        assert done['reviewed_units'] == done['total_units'] == 1
         assert client.get(url(identifier) + '/result', params={'run_id': run}).status_code == 200
 
 
@@ -39,8 +39,8 @@ def test_review_outage_finishes_with_notice_and_bounded_calls(configured, monkey
     with TestClient(api.create_app()) as client:
         start(client, identifier)
         done = wait(client, identifier, lambda s: bool(s['published']))['published']
-        assert len(calls) == 3
-        assert done['unavailable_units'] == 5
+        assert not calls
+        assert done['unavailable_units'] == 0
         assert done['review_state'] == 'completed'
         assert client.post(f'/api/v1/jobs/{identifier}/transcript-export', json={'format':'txt','text_version':'optimized','optimization_id':done['id']}).status_code == 200
 
@@ -97,7 +97,7 @@ def test_scene_edit_cancels_check_and_conflict_resumes_same_candidate(configured
             await asyncio.sleep(60)
         finally:
             cancelled.set()
-    monkeypatch.setattr(engine, 'review', slow)
+    monkeypatch.setattr(engine, 'structured', slow)
     data = source(2)
     scenes = [{'id':'a','start':0,'end':3,'frame_time':1,'image':'a.jpg'},
               {'id':'b','start':3,'end':6,'frame_time':4,'image':'b.jpg'}]
@@ -106,7 +106,7 @@ def test_scene_edit_cancels_check_and_conflict_resumes_same_candidate(configured
     root = f'/api/v1/jobs/{identifier}/video-scenes'
     with TestClient(api.create_app()) as client:
         start(client, identifier)
-        run = wait(client, identifier, lambda s: s['candidate'] and s['candidate']['phase']=='review')['candidate']['id']
+        run = wait(client, identifier, lambda s: s['candidate'] and s['candidate']['state']=='running')['candidate']['id']
         # Stale scene revisions must preserve and resume the same unfinished work.
         response = client.patch(root,json={'revision':2,'action':'merge_next','scene_id':'a'})
         assert response.status_code == 409

@@ -25,14 +25,14 @@ def test_estimates_and_initial_packet_boundaries_follow_capacity_not_model(mode,
         profile = {**PROFILE, 'model': model, 'structured_output_mode': wire, 'max_output_tokens': 4096}
         config, terms, units = routes.new_run_plan(profile, recording(), mode, topics, None)
         estimate = config['call_estimate']
-        plans.append((estimate['breakdown'], estimate['recommended_limit'], checkpoints.compile_plan(config, units, terms)))
+        plans.append((estimate['breakdown'], estimate['recommended_limit'], [u['refs'] for u in units]))
         assert 'joint_workflow_version' not in profile
     assert plans[0] == plans[1] == plans[2]
     small, terms, units = routes.new_run_plan(
         {**PROFILE, 'context_length': 16384, 'max_output_tokens': 1024}, recording(), mode, topics, 80)
     assert small['call_estimate']['breakdown']['generation'] > plans[0][0]['generation']
-    assert small['max_llm_calls'] == 80
-    assert len(checkpoints.compile_plan(small, units, terms)) > len(plans[0][2])
+    assert small['max_llm_calls'] == small['call_estimate']['hard_limit']
+    assert len(units) > len(plans[0][2])
 
 
 def test_capacity_reserves_prompt_or_native_schema_without_changing_wire():
@@ -58,7 +58,7 @@ def test_changing_model_invalidates_preflight_identity_but_not_the_estimate():
     assert first == second
 
 
-def test_new_budget_can_be_raised_above_45_and_resume_uses_remaining_work(local):
+def test_resume_keeps_the_length_based_ceiling(local):
     from audio_intel import db, optimization_store as store
     from test_optimization import job
     clip = recording()
@@ -66,6 +66,6 @@ def test_new_budget_can_be_raised_above_45_and_resume_uses_remaining_work(local)
     run, _ = store.create(job(clip['result']), 'raise-production-budget', False, config, 'source', hotwords, units)
     with db.connect() as conn:
         budget.raise_limit(conn, run, 100)
-    assert store.get(run)['calls_limit'] == 100
-    remaining = budget.estimate(config, [], hotwords, used=30, limit=45, pending_insights=set())
-    assert remaining['minimum_limit'] == 30 and remaining['recommended_limit'] == 45
+    assert store.get(run)['calls_limit'] == config['call_estimate']['hard_limit']
+    remaining = budget.estimate(config, [dict(u, text='done') for u in units], hotwords, used=1, limit=45)
+    assert remaining['minimum_limit'] == 1 and remaining['recommended_limit'] == config['max_llm_calls']

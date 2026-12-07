@@ -50,7 +50,7 @@ def test_rollout_opt_in_scope_and_cohort_limit(monitored, monkeypatch):
 
 
 def test_real_state_transitions_and_export_receipts_survive_restart(monitored, monkeypatch):
-    rollout.start(REVISION)
+    rollout.start(REVISION, chapters=True)
     profile = {**PROFILE, 'structured_output_mode': 'json_schema', 'max_output_tokens': 4096}
     store.save_settings(profile)
     recording = {'segments': [{'id': 0, 'speaker': 'A', 'start': 0, 'end': 1, 'text': '课程材料尚未确认，等待通知后再安排讨论。'}]}
@@ -73,7 +73,7 @@ def test_real_state_transitions_and_export_receipts_survive_restart(monitored, m
 
     async def completion(client, body, activity=None):
         rows = json.loads(body['messages'][-1]['content'])
-        return json.dumps({r['id']: window_response(r, '课程材料', '课程材料尚未确认。') for r in rows})
+        return json.dumps({key: dict(title='课程材料',text=text) for key,text in rows['chapters'].items()})
 
     monkeypatch.setattr(provider, 'completion', completion)
     with TestClient(api.create_app()) as client:
@@ -86,20 +86,20 @@ def test_real_state_transitions_and_export_receipts_survive_restart(monitored, m
             busy.setattr(transcript_docx, 'download', unavailable)
             assert client.post(endpoint, json=policy).status_code == 429
         assert client.post(endpoint, json=policy).status_code == 200
-    row, = rollout.report()['runs']
+    row, = rollout.report(chapters=True)['runs']
     assert (row['first_outcome'], row['last_outcome']) == ('user_paused', 'published')
     assert (row['requested_pauses'], row['unexpected_pauses'], row['resumes']) == (1, 2, 3)
     assert row['first_export'] == row['export_error'] == 429
     assert row['published'] == row['exported'] == row['export_recovered'] == 1
-    report = rollout.report()
+    report = rollout.report(chapters=True)
     assert report['first_submission_published'] == report['first_submission_unexpected_pause_or_failure'] == 0
     assert report['first_submission_user_paused'] == report['first_export_errors'] == 1
 
 
 @pytest.mark.parametrize('failure', ['directory_permission', 'ledger_connect'])
 def test_monitoring_io_failure_preserves_submit_and_export(monitored, monkeypatch, failure):
-    rollout.start(REVISION)
-    path = rollout.ledger()
+    rollout.start(REVISION, chapters=True)
+    path = rollout.ledger(chapters=True)
     if failure == 'directory_permission':
         original_is_file = Path.is_file
         def is_file(candidate):
@@ -116,7 +116,7 @@ def test_monitoring_io_failure_preserves_submit_and_export(monitored, monkeypatc
         monkeypatch.setattr(sqlite3, 'connect', connect)
     async def completion(client, body, activity=None):
         rows = json.loads(body['messages'][-1]['content'])
-        return json.dumps({r['id']: window_response(r, '课程材料', '课程材料尚未确认。') for r in rows})
+        return json.dumps({key: dict(title='课程材料',text=text) for key,text in rows['chapters'].items()})
     monkeypatch.setattr(provider, 'completion', completion)
     store.save_settings({**PROFILE, 'structured_output_mode': 'json_schema', 'max_output_tokens': 4096})
     job_id = job({'segments': [{'id': 0, 'speaker': 'A', 'start': 0, 'end': 1, 'text': '课程材料尚未确认，等待通知后再安排讨论。'}]})

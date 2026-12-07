@@ -1594,6 +1594,7 @@
     }
   },
   "optimization": {
+    "verifySave": "验证并保存",
     "profiles": "模型配置",
     "addProfile": "添加模型",
     "profileName": "配置名称",

@@ -102,6 +102,7 @@ _verification_usage: ContextVar[set[str] | None] = ContextVar('optimization_veri
 
 
 async def verify(config: dict) -> dict:
+    config = {**config, 'sampling_policy':'provider_default'}
     observed: set[str] = set()
     observer = _verification_usage.set(observed)
     deadline = time.monotonic() + 328
@@ -151,7 +152,7 @@ async def _verify_outputs(config: dict) -> dict:
     for mode in ('json_schema', 'json_object', 'prompt'):
         profile['structured_output_mode'] = mode
         try:
-            value = await structured(profile, {'messages': [{'role': 'system', 'content': 'Return JSON {"ok":true} only.'}], 'format': schema})
+            value = await structured(profile, {'messages': [{'role': 'user', 'content': 'Return JSON {"ok":true} only.'}], 'format': schema})
             if value != {'ok': True}:
                 raise InvalidOutput('Invalid synthetic JSON output')
             break

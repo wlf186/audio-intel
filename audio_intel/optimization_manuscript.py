@@ -101,10 +101,15 @@ def prepare(config, result, hotwords):
 
 
 def questionable(source, text):
-    def numbers(value):
-        value = re.sub(r'Speaker_\d+', '', value, flags=re.I)
-        return set(re.findall(r'\d+(?:\.\d+)?%?|[零一二三四五六七八九十百千万点]+(?=起|秒|倍|台|次故障)', value))
-    if numbers(text)-numbers(source):
+    from .optimization_summary_policy import NUMBER, number_value
+
+    def numbers(value, *, source_side):
+        value = re.sub(r'Speaker[ _]\d+', '', value, flags=re.I)
+        value = value.translate(str.maketrans({'點': '点', '萬': '万', '億': '亿', '兩': '两'}))
+        value = re.sub(r'百分之\s*(' + NUMBER.pattern + ')', r'\1%', value)
+        return {number_value(m[0]) for m in NUMBER.finditer(value)
+                if source_side or m[0][0].isdigit() or re.match(r'\s*(?:起|秒|倍|台|次故障)', value[m.end():])}
+    if numbers(text, source_side=False) - numbers(source, source_side=True):
         return True
     if re.search('发给我|发我',source) and re.search('我.{0,5}发给你',text) and not re.search('我.{0,5}发给你',source):
         return True
@@ -141,7 +146,14 @@ async def execute(run, result):
     config, run_id = run['config'], run['id']
     segments = {s['id']: s for s in result['segments']}
     cuts, topics = [], {}
-    for index, unit in enumerate(store.units(run_id)):
+    units = store.units(run_id)
+    pending = [i for i,u in enumerate(units) if u['text'] is None]
+    available = min(len(pending), run['calls_limit'] - run['calls_used'])
+    if pending and available <= 0 and not run['completed_units']:
+        store.transition(run_id, 'failed', ('running',), '模型服务未返回正文且已达调用上限，请重新生成 / No response before the call limit; regenerate')
+        return
+    selected = {pending[i*len(pending)//available] for i in range(available)}
+    for index, unit in enumerate(units):
         spans = groups(unit['refs'])
         if unit['text'] is not None:
             value = json.loads(unit['text'])
@@ -150,7 +162,16 @@ async def execute(run, result):
             # Transport attempts on completed and resumed batches share the same allowance.
             with db.connect() as connection:
                 used = connection.execute("SELECT count(*) FROM optimization_calls WHERE run_id=? AND node_key LIKE 'chapter-retry-%'", (run_id,)).fetchone()[0]
-            for attempt in range(3-min(2,used)):
+                remaining = connection.execute("SELECT calls_limit-calls_used FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()[0]
+            raw = {}
+            attempts = 0
+            if index in selected:
+                selected.remove(index)
+                # Leave one opportunity to resume after a provider-wide outage.
+                spare = remaining - len(selected)
+                reserve_resume = int(not selected and not run['completed_units'] and index == 0)
+                attempts = min(3 - min(2, used), max(1, spare - reserve_resume))
+            for attempt in range(attempts):
                 key = ('chapter-retry-' if attempt else 'chapter-')+str(index)
                 try:
                     with calls.scope(run_id,'generation',key):
@@ -164,7 +185,14 @@ async def execute(run, result):
                     raw = {}
                     break
                 except (httpx.HTTPError,TimeoutError,provider.ReportedError) as exc:
-                    if not provider.retryable_failure(exc) or attempt+used>=2:
+                    if not provider.retryable_failure(exc):
+                        raise
+                    if attempt + 1 >= attempts:
+                        if remaining <= attempts:
+                            if run['completed_units'] or index:
+                                break
+                            store.transition(run_id, 'failed', ('running',), '模型服务未恢复且已达调用上限，请重新生成 / Service unavailable at call limit; regenerate')
+                            return
                         raise
                     await asyncio.sleep(2**attempt)
             value = {'turns': [], 'cuts': []}

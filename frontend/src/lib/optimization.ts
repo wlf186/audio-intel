@@ -52,7 +52,7 @@ export function needsServiceNotice(address:string):boolean{
  }catch{return false}
 }
 
-export type CallEstimate={estimated_calls:number;used_calls:number;minimum_limit:number;recommended_limit:number;max_llm_calls:number;sufficient:boolean;can_start:boolean;fingerprint:string;breakdown:Record<string,number>}
+export type CallEstimate={hard_limit?:number|null;estimated_calls:number;used_calls:number;minimum_limit:number;recommended_limit:number;max_llm_calls:number;sufficient:boolean;can_start:boolean;fingerprint:string;breakdown:Record<string,number>}
 export type TokenUsage={
  prompt_tokens:number|null;completion_tokens:number|null;input_recorded:number;output_recorded:number;attempts:number
  total_tokens?:number|null;total_recorded?:number

@@ -233,3 +233,29 @@ def test_profiles_isolate_credentials_and_default(local):
         assert client.delete(ROOT + '/profiles/' + first['profile_id']).is_success
         assert len(store.profiles()) == 1
         assert store.credential(first) == 'first'
+
+
+def test_kimi_coding_uses_provider_defaults_without_extra_json():
+    assert provider.normalize_url('https://api.kimi.com/coding/') == 'https://api.kimi.com/coding/v1'
+    payload = {'messages': [], 'options': {'temperature': 0, 'num_predict': 1024}}
+    config = {**CONFIG, 'sampling_policy': 'provider_default'}
+    assert 'temperature' not in provider.request_body(config, payload)
+    assert provider.request_body({**config, 'extra_body': {'temperature': .7}}, payload)['temperature'] == .7
+
+
+def test_verified_root_roundtrips_without_editing_save_request(local, monkeypatch):
+    probed = []
+    async def verify(config):
+        probed.append(config['base_url'])
+        if not config['base_url'].endswith('/v1'):
+            httpx.Response(404, request=httpx.Request('POST', config['base_url'])).raise_for_status()
+        return {**config, 'verified_at': 'today', 'structured_output_mode': 'json_object'}
+    monkeypatch.setattr(engine, 'verify', verify)
+    body = {'base_url': 'https://model.invalid/gateway', 'model': 'test'}
+    with TestClient(api.create_app()) as client:
+        verified = client.post(ROOT + '/verify', json={**body, 'api_key': 'synthetic'})
+        assert verified.status_code == 200
+        saved = client.put(ROOT, json={**body, 'enabled': True, 'verification_token': verified.json()['verification_token']})
+        assert saved.status_code == 200 and saved.json()['has_api_key']
+        assert saved.json()['base_url'] == probed[-1] == body['base_url'] + '/v1'
+        assert len(probed) == 2

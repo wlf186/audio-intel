@@ -184,9 +184,6 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
     # Unknown historical metadata can contain source text, identities or file paths.
     safe_fields = ("_optimized", "text_version", "optimization_policy", "review_notice", "language", "duration", "timestamp_precision", "diarization_mode", "model", "model_name", "model_revision", "compute_device", "compute_device_name", "precision", "quantized")
     exported = {key: deepcopy(result[key]) for key in safe_fields if key in result}
-    if result.get('chapter_directory'):
-        exported['chapter_topics'] = [{**t, 'title': replacer.text(t['title'])} for t in result.get('chapter_topics', [])]
-        exported['chapter_directory'] = [{**c, 'title': replacer.text(c['title'])} for c in result['chapter_directory']]
     if result.get('reading_outline'):
         outline = deepcopy(result['reading_outline'])
         for item in [*outline['groups'], *outline.get('merged_groups', []), *outline['items']]:
@@ -201,7 +198,7 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
     known = {speaker["id"] for speaker in identities}
     for segment in result.get("segments", []):
         identifier = segment.get("speaker", "Speaker_0")
-        if identifier not in known:
+        if identifier is not None and identifier not in known:
             identities.append({"id": identifier, "name": segment.get("speaker_label") or identifier})
             known.add(identifier)
     names = [initials(speaker_identity(speaker)[0], f"S-{i + 1}") for i, speaker in enumerate(identities)]
@@ -216,6 +213,16 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
         label = speaker_label(name, note)
         labels[speaker["id"]] = label
         speakers.append({"id": speaker["id"], "name": name, "note": note, "label": label})
+    if result.get('chapter_directory'):
+        # Chapter prose can quote speaker labels inline across several turns.
+        chapter_names = dict(policy._names)
+        for speaker in identities:
+            for name in (speaker.get('label'), speaker.get('name'), speaker_identity(speaker)[0]):
+                if name:
+                    chapter_names.setdefault(name, labels[speaker['id']])
+        replacer = LiteralReplacer(policy.replacements, chapter_names)
+        exported['chapter_topics'] = [{**t, 'title': replacer.text(t['title'])} for t in result.get('chapter_topics', [])]
+        exported['chapter_directory'] = [{**c, 'title': replacer.text(c['title'])} for c in result['chapter_directory']]
     segments = []
     for segment in result.get("segments", []):
         item = {key: deepcopy(segment[key]) for key in ("id", "start", "end", "speaker", "timestamp_precision") if key in segment}

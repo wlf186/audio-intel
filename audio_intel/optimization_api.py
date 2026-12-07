@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
+from urllib.parse import urlsplit
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -225,6 +227,7 @@ class EstimateRequest(CreateRequest):
 
 
 class CallEstimate(BaseModel):
+    hard_limit: int | None = Field(None, description="章节整理稿累计调用硬上限 / Manuscript lifetime attempt ceiling")
     estimated_calls: int
     used_calls: int
     minimum_limit: int
@@ -399,7 +402,8 @@ def error_message(exc: Exception) -> str:
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         return '模型响应超时，请检查服务后继续 / Model response timed out; check the service and resume'
     if isinstance(exc, httpx.HTTPStatusError):
-        return f'模型服务 HTTP {exc.response.status_code}，请检查密钥、服务和模型 / Check API key, service and model'
+        field = exc.response.extensions.get('optimization_parameter')
+        return f'模型服务 HTTP {exc.response.status_code}' + (f' · {field}' if field else '')
     if isinstance(exc, httpx.RequestError):
         return '无法连接模型服务，请检查地址和代理 / Cannot connect to model service; check URL and proxy'
     if isinstance(exc, HTTPException):
@@ -631,7 +635,7 @@ def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, lim
 def register(app, api):
     manager = Manager(api.settings)
     app.state.optimization_manager = manager
-    probes: dict[str, tuple[float, dict, str | None]] = {}
+    probes: dict[str, tuple[float, dict, str | None, str]] = {}
     probe_gate = asyncio.Semaphore(1)
     auth = Depends(api.require_api_key)
     root = '/api/v1/settings/transcript-optimization'
@@ -696,11 +700,19 @@ def register(app, api):
     def configuration(_: None = auth):
         return public_configuration(store.settings())
 
+    async def probe_endpoint(operation, value):
+        try:
+            return await operation(value)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in (404, 405) or re.search(r'(?:^|/)v[0-9]+(?:/|$)', urlsplit(value['base_url']).path) or exc.response.extensions.get('optimization_parameter') == 'model':
+                raise
+        return await operation({**value, 'base_url': value['base_url'].rstrip('/') + '/v1'})
+
     @app.post(root + '/discover', summary='获取模型 / Discover models', description=api.bilingual('可选获取兼容接口模型列表；失败仍可手动输入模型，不发送历史转写。', 'Optionally discover Chat Completions model IDs; manual IDs do not require discovery.'), operation_id='discoverOptimizationModels', tags=[TAG], response_model=OptimizationModelsResponse, responses=errors)
     async def discover(body: Connection, profile_id: str | None = None, _: None = auth):
         try:
             async with probe_gate:
-                return await asyncio.wait_for(engine.discover(connection_input(body, editing(profile_id))), 30)
+                return await asyncio.wait_for(probe_endpoint(engine.discover, connection_input(body, editing(profile_id))), 30)
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
 
@@ -711,12 +723,12 @@ def register(app, api):
             bound_id = profile_id or current.get("profile_id")
             value = connection_input(body, current)
             async with probe_gate:
-                profile = await asyncio.wait_for(engine.verify(value), 330)
+                profile = await asyncio.wait_for(probe_endpoint(engine.verify, value), 330)
             token = uuid.uuid4().hex
             for key in list(probes):
                 if probes[key][0] < time.monotonic() or len(probes) >= 16:
                     del probes[key]
-            probes[token] = (time.monotonic() + 600, profile, bound_id)
+            probes[token] = (time.monotonic() + 600, profile, bound_id, value['base_url'])
             return {**public_configuration(profile), 'verification_token': token}
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
@@ -730,6 +742,8 @@ def register(app, api):
                 raise HTTPException(409, "Verify this profile again")
             profile = probe[1] if probe else current
             # A verify/save roundtrip may omit both the draft key and budget.
+            if probe and body.base_url == probe[3]:
+                body = body.model_copy(update={'base_url': profile['base_url']})
             candidate = connection_input(body, profile if probe else current)
             candidate.pop('enabled', None)
             candidate.pop('verification_token', None)

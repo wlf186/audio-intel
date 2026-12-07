@@ -43,3 +43,45 @@ def test_unclear_chapter_publishes_once_and_keeps_original(configured, monkeypat
         assert paragraph['speaker'] is None
         assert all(s['text'] in paragraph['text'] for s in raw['segments'])
         assert paragraph['review_details']['method'] == 'source_restored'
+
+
+def test_manuscript_budget_steps():
+    from audio_intel.optimization_budget import manuscript_limit
+    for chars, cap in [(3364,3),(6999,3),(7000,4),(49000,10),(57103,10),(60001,10),(67000,11),(100000,15)]:
+        assert manuscript_limit(chars) == cap
+
+
+def test_transient_outage_resumes_with_last_call(configured, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from audio_intel import api, optimization_engine as engine, optimization_budget as budget
+    from test_optimization import job, source, start, url, wait
+    attempts = []
+    async def respond(config, payload):
+        call = budget.reserve()
+        attempts.append(call)
+        if len(attempts) <= 2:
+            error = httpx.ConnectError('offline')
+            budget.finish(call, error)
+            raise error
+        budget.finish(call, None)
+        return {'0': {'title': '预算', 'text': '周五先测试。'}}
+    monkeypatch.setattr(engine, 'structured', respond)
+    identifier = job(source(2))
+    with TestClient(api.create_app()) as client:
+        plan = client.post(url(identifier)+'/estimate', json={'max_llm_calls': 45}).json()
+        assert plan['estimated_calls'] == 1 and plan['hard_limit'] == plan['max_llm_calls'] == 3
+        assert start(client, identifier).status_code == 202
+        paused = wait(client, identifier, lambda s: (s['candidate'] or {}).get('state') == 'paused')['candidate']
+        assert paused['calls_used'] == 2
+        r = client.post(url(identifier)+'/resume', json={'run_id': paused['id'], 'max_llm_calls': 45},
+                        headers={'Idempotency-Key': 'manuscript-resume-one'})
+        assert r.status_code == 200, r.text
+        result = wait(client, identifier, lambda s: s['published'])['published']
+        assert result['calls_used'] == result['calls_limit'] == len(attempts) == 3
+
+
+def test_equivalent_spoken_numbers_do_not_discard_a_whole_chapter():
+    assert not manuscript.questionable('四十九点八赫兹，百分之九十。', '49.8 赫兹，90%。')
+    assert not manuscript.questionable('十秒降到零點二秒。', '0.2秒。')
+    assert manuscript.questionable('八十一起故障。', '80起故障。')

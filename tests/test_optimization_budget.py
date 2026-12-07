@@ -68,16 +68,15 @@ def test_estimate_and_temporary_limit_have_no_remote_side_effects(configured, mo
     with TestClient(api.create_app()) as client:
         root = url(identifier)
         estimate = client.post(root+'/estimate', json={}).json()
-        assert estimate['estimated_calls'] == 6 and estimate['recommended_limit'] == 20
+        assert estimate['estimated_calls'] == 1 and estimate['recommended_limit'] == 3
         assert store.status(identifier)['candidate'] is None
         headers = {'Idempotency-Key': 'budget-temporary-test-key'}
-        rejected = client.post(root, json={'max_llm_calls': 1}, headers=headers)
-        assert rejected.status_code == 409
-        assert rejected.json()['code'] == 'optimization_budget_insufficient'
+        rejected = client.post(root, json={'max_llm_calls': 0}, headers=headers)
+        assert rejected.status_code == 422
         assert store.status(identifier)['candidate'] is None
         accepted = client.post(root, json={'max_llm_calls': 25}, headers=headers)
         assert accepted.status_code == 202
-        assert accepted.json()['candidate']['calls_limit'] == 25
+        assert accepted.json()['candidate']['calls_limit'] == 3
         assert store.settings()['max_llm_calls'] == 100
         assert client.post(root, json={'max_llm_calls': 25}, headers=headers).status_code == 200
         assert client.post(root, json={'max_llm_calls': 26}, headers=headers).status_code == 409
@@ -92,10 +91,7 @@ def test_new_run_saves_its_own_estimate_and_replays_it(configured, segments, leg
         plan = client.post(root + '/estimate', json={}).json()
         cap = plan['recommended_limit']
         assert plan['max_llm_calls'] == cap and plan['sufficient'] and plan['can_start']
-        if segments == 2:
-            assert cap < 100
-        else:
-            assert plan['minimum_limit'] > 100
+        assert plan['minimum_limit'] == 1 and cap == 3
         headers = {'Idempotency-Key': 'auto-budget-create-key'}
         body = {'estimate_fingerprint': plan['fingerprint']}
         response = client.post(root, json=body, headers=headers)
@@ -138,18 +134,18 @@ def test_packet_recommendation_covers_repair_overrun_without_raising_limit(local
 
 def test_manager_pauses_on_budget_and_resume_does_not_reset_usage(configured, monkeypatch):
     from audio_intel import optimization_api as routes
-    async def generate(config, parts, *args):
+    async def generate(config, payload):
         call = budget.reserve()
         budget.finish(call, None)
-        return [(parts[0]['ordinal'], '已整理。')]
-    monkeypatch.setattr(engine, 'generate', generate)
+        return {'0': dict(title='预算',text='已整理。')}
+    monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(2))
     # A recovery storm can exceed the estimate. Keep the original checkpoints.
     with TestClient(api.create_app()) as client:
         response = client.post(url(identifier), json={'max_llm_calls': 10}, headers={'Idempotency-Key': 'pause-budget-test-key'})
         run = response.json()['candidate']['id']
         done = wait(client, identifier, lambda s: bool(s['published']))
-        assert done['published']['calls_used'] == 2
+        assert done['published']['calls_used'] == 1
         with db.connect() as c:
             c.execute("UPDATE transcript_optimizations SET state='running',published=0,calls_limit=calls_used WHERE id=?", (run,))
         async def resume_work():
@@ -161,8 +157,8 @@ def test_manager_pauses_on_budget_and_resume_does_not_reset_usage(configured, mo
         assert store.get(run)['state'] == 'paused'
         with db.connect() as c:
             budget.raise_limit(c, run, 20)
-        assert store.get(run)['calls_used'] == 2
-        assert len([p for p in store.units(run) if p['text']]) == 2
+        assert store.get(run)['calls_used'] == 1
+        assert len([p for p in store.units(run) if p['text']]) == 1
 
 
 def test_output_limit_and_batch_packing_share_capacity_rules():
@@ -202,27 +198,21 @@ def test_batched_workflow_accounts_physical_calls_and_checkpoints(configured, mo
     from audio_intel import optimization_summaries as insights
     monkeypatch.setattr(insights, 'VERSION', 2)
     store.save_settings({**PROFILE, 'batch_max_items': 2})
-    async def completion(connection, body, activity=None):
-        data = json.loads(body['messages'][1]['content'])
-        rows = []
-        for item in data['items']:
-            if 'candidate' in item:
-                rows.append({'id': item['id'], 'verdict': 'pass', 'source_quote': '', 'candidate_quote': '', 'reason': ''})
-            elif 'source' in item:
-                rows.append({'id': item['id'], 'texts': ['周五先测试。']})
-            else:
-                rows.append({'id': item['id'], 'text': item['target'].replace('那个', '')})
-        return json.dumps({'items': rows}, ensure_ascii=False)
-    monkeypatch.setattr(provider, 'completion', completion)
+    async def response(config, payload):
+        call = budget.reserve()
+        rows = json.loads(payload['messages'][1]['content'])['chapters']
+        budget.finish(call,None)
+        return {key: dict(title='预算',text=text) for key,text in rows.items()}
+    monkeypatch.setattr(engine, 'structured', response)
     identifier = job(source(4))
     with TestClient(api.create_app()) as client:
         response = client.post(url(identifier), json={}, headers={'Idempotency-Key': 'batch-full-workflow-test'})
         assert response.status_code == 202
         completed = wait(client, identifier, lambda s: bool(s['published']))['published']
         usage = client.get(url(identifier)+'/usage', params={'run_id': completed['id']}).json()
-        assert usage['stages'] == {'group': 2}
-        assert usage['calls_used'] == 2  # Four insights, two physical requests.
-        assert completed['summary_status']['counts']['group']['ready'] == 4
+        assert usage['stages'] == {'generation': 1}
+        assert usage['calls_used'] == 1
+        assert completed['completed_units'] == 1
 
 
 def test_new_budget_endpoints_are_documented(local):

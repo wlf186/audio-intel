@@ -1964,7 +1964,7 @@ All verified models share the source planner, joint generation and risk-based re
 预算不足返回409：`code=optimization_budget_insufficient`，附 `estimate`。队列／磁盘不足仍为429。
 配置 `max_output_tokens` 控制单次最大输出，默认4096；`context_length` 是输入加输出的客户端总预算。
 UI用K tokens（1K=1024），API用整数tokens；高级输出参数不得与显式上限冲突。
-表达优化入口提供用量详情，不自动弹窗。所有通过验证的模型按窗口与输出上限分包。旧稿续跑按已存策略执行。
+新建表达优化按时间章节生成阅读稿。预估返回 estimated_calls（正常生成次数）和 hard_limit（包含失败、自动重试和继续的累计上限）。不足 7,000 字最多 3 次，50,000 字最多 10 次。对照页及 HTML/Word 保留原稿和画面。Kimi Coding 可使用 https://api.kimi.com/coding 及空的 extra_body。历史发布稿可按原格式导出。
 New and regenerated drafts use their recommended limit, including retry headroom. An explicit per-run limit takes precedence. All stages and failed attempts count toward the saved allowance. Resume and follow-up work share it. The deprecated connection setting is retained for older clients. Context includes input, output and safety allowance; UI uses K tokens while API fields use integer tokens. Estimate/usage endpoints and the executable example above show one-run overrides. All verified models use source packets sized to the configured context and output limits. Historical runs resume with their saved policy.
 """
 

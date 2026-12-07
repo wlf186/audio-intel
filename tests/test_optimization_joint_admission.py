@@ -54,15 +54,11 @@ def test_joint_real_entry_points_publish_and_export(local, monkeypatch, schedule
     calls = []
 
     async def completion(client, body, activity=None):
-        fields = body['response_format']['json_schema']['schema']['properties']
-        if 'topics' in fields:
-            calls.append('topics')
-            return json.dumps({'topics': [{'title': '预算讨论', 'summary': '预算尚未确认。'}],
-                               'starts': [[1, 1]], 'last_row': 2})
+        from audio_intel.optimization_manuscript import STYLE
         calls.append('generation')
-        assert MODE_INSTRUCTIONS['rewrite'] in body['messages'][0]['content']
-        rows = json.loads(body['messages'][-1]['content'])
-        return json.dumps({row['id']: window_response(row, '预算讨论', '预算尚未确认。') for row in rows})
+        assert STYLE['rewrite'] in body['messages'][0]['content']
+        rows = json.loads(body['messages'][-1]['content'])['chapters']
+        return json.dumps({key: dict(title='预算讨论', topic='预算', text=text) for key,text in rows.items()})
 
     monkeypatch.setattr(provider, 'completion', completion)
     if scheduled:
@@ -75,13 +71,13 @@ def test_joint_real_entry_points_publish_and_export(local, monkeypatch, schedule
                                    headers={'Idempotency-Key': 'joint-export'})
             assert response.status_code == 202, response.text
         run = wait(client, identifier, lambda value: bool(value['published']))['published']
-        assert store.get(run['id'])['config']['joint_workflow_version'] == 2
-        assert calls == ['topics', 'generation'] and run['calls_used'] == 2
+        assert store.get(run['id'])['config']['chapter_body_version'] == 4
+        assert calls == ['generation'] and run['calls_used'] == 1
         draft = client.get(url(identifier) + '/result', params={'run_id': run['id']}).json()
         insights = client.get(url(identifier) + '/summaries', params={'run_id': run['id']}).json()
-        assert draft['complete'] and len(draft['paragraphs']) == 2
+        assert draft['complete'] and len(draft['chapters']) == 1
         assert all(v['generation_method'] == 'model' for v in [*insights['blocks'].values(), *insights['groups'].values()])
-        assert all(row['review_details']['method'] == 'local_check' for row in draft['paragraphs'])
+        assert all(row['generation_method'] == 'model' for row in draft['paragraphs'])
         page = client.post(f'/api/v1/jobs/{identifier}/transcript-export', json={
             'format': 'html', 'text_version': 'optimized', 'organization': 'topic', 'optimization_id': run['id']})
         assert page.status_code == 200 and '预算讨论' in page.text

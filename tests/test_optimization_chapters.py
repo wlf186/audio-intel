@@ -10,14 +10,12 @@ from test_voiceprint_groups_exports import local
 
 @pytest.mark.parametrize('mode', ['polish', 'rewrite', 'editorial'])
 def test_chapter_submission_publication_and_exports(configured, monkeypatch, mode):
-    monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_CHAPTERS', '1')
     calls = []
 
     async def generate(config, payload):
-        target = json.loads(payload['messages'][1]['content'])['target']
+        target = json.loads(payload['messages'][1]['content'])['chapters']
         calls.append(target)
-        return {'cuts': [{'at': 0, 'title': '预算讨论', 'topic': '预算'}],
-                'edits': [dict(quote=text, text=text.replace('那个', '')) for _, _, text in target[:2]]}
+        return {key: dict(title='预算讨论', topic='预算', text=text.replace('那个', '')) for key, text in target.items()}
 
     monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(8))
@@ -29,7 +27,7 @@ def test_chapter_submission_publication_and_exports(configured, monkeypatch, mod
         params = {'run_id': published['id']}
         result = client.get(url(identifier) + '/result', params=params).json()
         assert len(calls) == 1 and result['chapters'][0]['title'] == '预算讨论'
-        assert len(result['paragraphs']) == 8
+        assert len(result['paragraphs']) == 1
         topics = client.get(url(identifier) + '/topics', params=params).json()
         assert topics['result']['topics'][0]['ranges'][0]['source_refs'][0]['segment_id'] == 0
         original = client.post(f'/api/v1/jobs/{identifier}/transcript-export', json={
@@ -45,22 +43,18 @@ def test_chapter_submission_publication_and_exports(configured, monkeypatch, mod
 
 def test_interrupted_packet_resumes_without_repeating_completed_text(configured, monkeypatch):
     from audio_intel import optimization_store as store
-    monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_CHAPTERS', '1')
     store.save_settings({**store.settings(), 'max_output_tokens': 160})
     calls = []
     available = False
 
     async def generate(config, payload):
         data = json.loads(payload['messages'][1]['content'])
-        if 'candidates' in data:
-            return {'cuts': data['candidates'][:1], 'topics': []}
-        target = data['target']
-        first = target[0][0]
+        targets = data['chapters']
+        first = int(next(iter(targets)))
         calls.append(first)
         if first and not available:
-            raise engine.InvalidOutput('truncated')
-        return {'cuts': [{'at': first, 'title': '讨论'}], 'topics': [],
-                'edits': []}
+            raise engine.ContextWindowError('context unavailable')
+        return {key: dict(title='讨论', text=text) for key, text in targets.items()}
 
     monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(30))
@@ -75,7 +69,7 @@ def test_interrupted_packet_resumes_without_repeating_completed_text(configured,
         assert wait(client, identifier, lambda s: s['published'])['published']['id'] == run_id
         assert calls.count(0) == 1
         result = client.get(url(identifier)+'/result', params={'run_id': run_id}).json()
-        assert len(result['chapters']) == 1 and len(result['paragraphs']) == 30
+        assert len(result['chapters']) == 1 and sum(len(p['sources']) for p in result['paragraphs']) == 30
 
 
 def test_unsafe_edit_rejected_locally_and_chapter_gallery(configured, monkeypatch):
@@ -83,7 +77,6 @@ def test_unsafe_edit_rejected_locally_and_chapter_gallery(configured, monkeypatc
     from PIL import Image
     from docx import Document
 
-    monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_CHAPTERS', '1')
     raw = source(4)
     raw['video'] = {'scenes': [dict(id=str(i), start=i*3, end=i*3+3, image=f'{i}.jpg', frame_time=i*3+1)
                               for i in range(4)], 'export_hidden_scene_ids': ['2']}
@@ -95,20 +88,16 @@ def test_unsafe_edit_rejected_locally_and_chapter_gallery(configured, monkeypatc
     repaired = []
     async def generate(config, payload):
         data = json.loads(payload['messages'][1]['content'])
-        if 'flagged' in data:
-            repaired.extend(r['at'] for r in data['flagged'])
-            return {'body': {str(r['at']): r['original'] for r in data['flagged']}}
-        return {'cuts': [{'at': 0, 'title': '项目讨论'}], 'topics': [],
-                'edits': [dict(quote=text, text=text.replace('15', '25') if k == 1 else text.replace('那个', ''))
-                          for k, _, text in data['target']]}
+        repaired.append(tuple(data['chapters']))
+        return {key: dict(title='项目讨论', text=text.replace('15', '999')) for key, text in data['chapters'].items()}
     monkeypatch.setattr(engine, 'structured', generate)
     with TestClient(api.create_app()) as client:
         assert start(client, identifier).status_code == 202
         run = wait(client, identifier, lambda s: s['published'])['published']['id']
-        assert not repaired
+        assert len(repaired) == 1
         paragraphs = client.get(url(identifier) + '/result', params={'run_id': run}).json()['paragraphs']
-        assert paragraphs[1]['text'] == raw['segments'][1]['text']
-        assert paragraphs[0]['text'] != raw['segments'][0]['text']
+        assert all(row['text'] in paragraphs[0]['text'] for row in raw['segments'])
+        assert '999' not in paragraphs[0]['text']
         endpoint = f'/api/v1/jobs/{identifier}/transcript-export'
         for fmt in ['html','docx']:
             response = client.post(endpoint,json={'format':fmt, 'text_version':'comparison', 'optimization_id':run})

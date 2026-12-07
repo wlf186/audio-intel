@@ -71,6 +71,8 @@ def normalize_url(value: str) -> str:
         if path.endswith(suffix):
             path = path[:-len(suffix)]
             break
+    if parsed.hostname in ('api.kimi.com', 'api.kimi.ai') and path == '/coding':
+        path += '/v1'
     return urlunsplit((parsed.scheme, parsed.netloc, path, '', ''))
 
 
@@ -103,6 +105,8 @@ def request_body(config: dict, payload: dict) -> dict:
     options = payload.get('options', {})
     body = {'model': config['model'], 'messages': deepcopy(payload['messages']), 'stream': True,
             'temperature': options.get('temperature', 0), 'max_tokens': options.get('num_predict', 4096)}
+    if config.get('sampling_policy') == 'provider_default':
+        body.pop('temperature', None)
     if 'packet_presence_penalty' in config:
         body['presence_penalty'] = config['packet_presence_penalty']
     extra = validate_extra(config.get('extra_body', {}))
@@ -164,6 +168,10 @@ async def provider_status(response: httpx.Response) -> None:
                 break
         message = content.decode('utf-8', errors='replace')
         check_capacity_error(message)
+        for field in ('temperature','response_format','max_tokens','max_completion_tokens','messages','reasoning_effort','model'):
+            if re.search(r'\b'+field+r'\b',message,re.I):
+                response.extensions['optimization_parameter'] = field
+                break
         # Only explicit format incompatibility permits synthetic probe negotiation.
         if response.status_code in (400, 422) and re.search(r'response_format|json_schema|json_object', message, re.I) and re.search(r'not support|unsupported|unknown|unrecognized|not allowed|invalid.*(?:type|format)|not available', message, re.I):
             raise UnsupportedFormat('模型不支持此结构化格式 / Structured output format unsupported')

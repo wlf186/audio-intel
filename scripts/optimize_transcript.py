@@ -28,7 +28,7 @@ def main():
     parser.add_argument('--rewrite-mode', choices=['polish', 'rewrite', 'editorial'], help='Editing style; defaults to rewrite for new runs')
     parser.add_argument('--phase', choices=['workflow', 'generation', 'review'], default='workflow', help='Resume the workflow; generation/review are legacy aliases')
     parser.add_argument('--analyze-topics', action='store_true', help='Include recording topics and any source-excerpt title/summary provenance in the published JSON')
-    parser.add_argument('--max-llm-calls', type=int, help='Total model attempts for this run. New drafts default to their estimate. On resume you can raise the saved limit.')
+    parser.add_argument('--max-llm-calls', type=int, help='Total model attempts for this run. New manuscripts cap attempts by source length, including retries. Use --estimate to see hard_limit.')
     parser.add_argument('--wait-review', action='store_true', help='Compatibility option; all runs now wait for checks before publication')
     args = parser.parse_args()
     if args.max_llm_calls is not None and (args.usage or not 1 <= args.max_llm_calls <= 2147483647):

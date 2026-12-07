@@ -33,9 +33,10 @@ export function OptimizationBudget({jobId,runId,profileId,mode,analyzeTopics,adj
 
  const savedLimit=runId?estimate?.max_llm_calls:undefined
  const minimum=Math.max(1,estimate?.minimum_limit??1,savedLimit??1)
- const limit=override??(savedLimit!==undefined&&savedLimit>=minimum?savedLimit:estimate?.recommended_limit)
+ const fixed=estimate?.hard_limit!=null
+ const limit=fixed?estimate.max_llm_calls:override??(savedLimit!==undefined&&savedLimit>=minimum?savedLimit:estimate?.recommended_limit)
  const valid=limit!==undefined&&Number.isSafeInteger(limit)&&limit>=minimum&&limit<=2147483647
- const requestedLimit=runId&&limit!==savedLimit?limit:override
+ const requestedLimit=fixed?undefined:runId&&limit!==savedLimit?limit:override
  useEffect(()=>{
   onPlan(estimate&&valid?{limit:requestedLimit,fingerprint:estimate.fingerprint}:undefined)
  },[estimate,requestedLimit,valid,onPlan])
@@ -46,8 +47,8 @@ export function OptimizationBudget({jobId,runId,profileId,mode,analyzeTopics,adj
   {estimate?<><div className="optimization-budget-line">
    <span className="optimization-budget-estimate"><span>{t('optimization.metrics.estimatedCalls',{count:estimate.estimated_calls})}</span>
     <span aria-hidden="true"> · </span><span>{t('optimization.metrics.effectiveLimit',{limit})}</span></span>
-   <button className="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{t('optimization.metrics.adjust')}</button></div>
-   {expanded?<div className="optimization-limit"><label>{t('optimization.runCallLimit')}
+   {!fixed&&<button className="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{t('optimization.metrics.adjust')}</button>}</div>
+   {expanded&&!fixed?<div className="optimization-limit"><label>{t('optimization.runCallLimit')}
     <input type="number" min={minimum} max={2147483647} step={1} value={limit||''} aria-invalid={!valid} onChange={event=>setOverride(Number(event.target.value))}/></label>
     <small>{t('optimization.metrics.minimum',{minimum,recommended:estimate.recommended_limit})}</small></div>:null}
    {limit!==undefined&&limit<estimate.recommended_limit?<small role="status">{t('optimization.lowCallBudget')}</small>:null}

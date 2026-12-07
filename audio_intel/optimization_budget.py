@@ -243,6 +243,12 @@ def _joint_breakdown(config, units, hotwords, pending_insights, run_id):
             'review': len(review_packs(config, units, hotwords)) if any(u.get('text') is not None for u in units) else 0}
 
 
+def manuscript_limit(characters: int) -> int:
+    if characters <= 60000:
+        return min(10, 3 + characters // 7000)
+    return 10 + (characters - 60000) // 7000
+
+
 def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int = 0, limit: int | None = None, pending_insights: set[tuple[str, str]] | None = None, topic_atoms: list[dict] | None = None, topic_run_id: str | None = None) -> dict:
     from . import optimization_engine as engine, optimization_store as store
     from . import optimization_batch as batching, optimization_summary_policy as policy
@@ -305,7 +311,14 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
         generation = breakdown['generation']
         recovery = generation + math.ceil((expected - generation) * .5)
     recommended = math.ceil((used + expected + max(5, recovery)) / 10) * 10
-    if config.get('joint_workflow_version') == 2:
+    hard_limit = None
+    if config.get('chapter_body_version') == 4:
+        hard_limit = manuscript_limit(sum(len(u['original_text']) for u in units))
+        recommended = hard_limit
+        limit = hard_limit if limit is None else min(limit, hard_limit)
+        expected = min(expected, max(0, limit - used))
+        breakdown['generation'] = expected
+    elif config.get('joint_workflow_version') == 2:
         # The reference recording used 45 attempts. Treat that as headroom for
         # a new draft, not a universal cap or an extra 45 calls on each resume.
         recommended = max(COMPACT_CALL_LIMIT, used + expected + max(6, math.ceil(expected / 2)))
@@ -327,7 +340,8 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
         minimum -= breakdown['review']
         if config.get('joint_deadline_seconds') is not None:
             workflow_options['joint_deadline_seconds'] = config['joint_deadline_seconds']
-    return {'estimated_calls': expected, 'used_calls': used, 'minimum_limit': minimum,
+    return {**({'hard_limit': hard_limit} if hard_limit is not None else {}),
+            'estimated_calls': expected, 'used_calls': used, 'minimum_limit': minimum,
             'recommended_limit': recommended, 'max_llm_calls': limit, 'sufficient': limit >= max(recommended, used + expected),
             'can_start': limit >= minimum, 'breakdown': breakdown,
             'fingerprint': store.digest({'configuration': {**{k: config.get(k) for k in ('profile_id', 'base_url', 'model', 'use_proxy', 'context_length', 'max_output_tokens', 'extra_body', 'structured_output_mode', 'rewrite_mode', 'analyze_topics', 'summary_version', 'packet_version', 'packet_joint', 'packet_presence_penalty')}, **workflow_options, **({'english_source': True} if config.get('english_source') else {})}, 'batch_max_items': config.get('batch_max_items', 1), 'hotwords': hotwords, 'sources': [{k: u.get(k) for k in ('original_text', 'speaker', 'sources', 'scene_ids', '_detail_sources')} for u in units]})}
@@ -342,9 +356,11 @@ def admit(value: dict):
 def raise_limit(c, run_id: str, limit: int | None):
     if limit is None:
         return
-    row = c.execute("SELECT calls_limit,calls_used,json_extract(config_json,'$.compact_workflow_version') AS compact_version,json_extract(config_json,'$.joint_workflow_version') AS joint_version FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()
+    row = c.execute("SELECT calls_limit,calls_used,total_chars,json_extract(config_json,'$.chapter_body_version') AS chapter_version,json_extract(config_json,'$.compact_workflow_version') AS compact_version,json_extract(config_json,'$.joint_workflow_version') AS joint_version FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()
     if row is None:
         raise HTTPException(404, 'Optimization not found')
+    if row['chapter_version'] == 4:
+        limit = min(limit, manuscript_limit(row['total_chars']))
     if row['compact_version'] == 1 and row['joint_version'] != 2 and limit > COMPACT_CALL_LIMIT:
         raise HTTPException(409, f'本次总预算最多 {COMPACT_CALL_LIMIT} 次 / Compact workflow limit exceeded')
     if row['calls_limit'] is None or limit < max(row['calls_limit'], row['calls_used']):

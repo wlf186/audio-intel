@@ -42,7 +42,7 @@ def test_checkpoint_rejects_changed_fallback_and_does_not_double_count(configure
 def test_storage_failure_never_becomes_completed_fallback(configured, monkeypatch):
     def fail(*args, **kwargs):
         raise OSError('disk unavailable')
-    monkeypatch.setattr(store, 'checkpoint_part', fail)
+    monkeypatch.setattr(store, 'checkpoint', fail)
     identifier = job(source(2))
     with TestClient(api.create_app()) as client:
         start(client, identifier)
@@ -51,14 +51,14 @@ def test_storage_failure_never_becomes_completed_fallback(configured, monkeypatc
         assert state['candidate']['completed_units'] == state['candidate']['needs_review_units'] == 0
 
 
-@pytest.mark.parametrize('code, expected, attempts', [(400, 'failed', 1), (429, 'paused', 3), (503, 'paused', 3)])
+@pytest.mark.parametrize('code, expected, attempts', [(400, 'failed', 1), (429, 'paused', 2), (503, 'paused', 2)])
 def test_provider_errors_do_not_become_paragraph_fallback(configured, monkeypatch, code, expected, attempts):
     calls = []
     async def generate(*args):
         calls.append(code)
         response = httpx.Response(code, request=httpx.Request('POST', 'http://model.invalid/v1/chat/completions'))
         response.raise_for_status()
-    monkeypatch.setattr(engine, 'generate', generate)
+    monkeypatch.setattr(engine, 'structured', generate)
     identifier = job(source(2))
     with TestClient(api.create_app()) as client:
         start(client, identifier)
@@ -129,6 +129,11 @@ def configured(local, monkeypatch):
     monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW', '1')
     store.save_settings(PROFILE)
     monkeypatch.setattr(purge, 'settings', local)
+    async def chapters(config, payload):
+        rows = json.loads(payload['messages'][1]['content'])['chapters']
+        return {key: {'title': '预算', 'text': text.replace('那个', '').replace('阿特拉斯', 'Atlas')}
+                for key, text in rows.items()}
+    monkeypatch.setattr(engine, 'structured', chapters)
     async def check(self, profile):
         assert profile['model_digest'] == PROFILE['model_digest']
     async def generate(profile, batch, hotwords, before, after, activity):
@@ -175,6 +180,7 @@ def test_configuration_verification_binding_and_auth(local, monkeypatch):
         config['verification_token'] = verified['verification_token']
         assert client.put(root, json={**config, 'use_proxy': True}).status_code == 409
         assert client.put(root, json=config).json()['enabled'] is True
+        config.pop('verification_token')
         assert client.put(root, json={**config, 'enabled': False}).json()['enabled'] is False
         from dataclasses import replace
         with monkeypatch.context() as protected:
@@ -260,7 +266,7 @@ def test_complete_idempotency_summary_exports_latest_and_cleanup(configured):
         first = state['published']['id']
         assert state['published']['progress'] == 1
         result = client.get(url(identifier)+'/result', params={'run_id':first}).json()
-        assert result['complete'] and len(result['paragraphs']) == 8
+        assert result['complete'] and len(result['chapters']) == len(result['paragraphs']) == 1
         assert 'Atlas' in result['paragraphs'][0]['text']
         assert '阿特拉斯' in result['paragraphs'][0]['original_text']
         response = client.get(url(identifier))
@@ -274,16 +280,16 @@ def test_complete_idempotency_summary_exports_latest_and_cleanup(configured):
         assert response.status_code == 200, response.text
         document = Document(io.BytesIO(response.content))
         text = docx_text(response.content)
-        assert '原文 / Original' in text and '平台' in text and 'Mike Smith' not in text
-        assert len(document.tables) == 8
-        assert document.tables[0].cell(0,0).text == '原文 / Original'
+        assert '原稿 / Original' in text and '平台' in text and 'Mike Smith' not in text
+        assert len(document.tables) == 1
+        assert document.tables[0].cell(0,0).text.startswith('原稿 / Original')
         assert document.sections[0].page_width > document.sections[0].page_height
         assert document.styles['Normal'].font.size.pt == 11
         assert 'Atlas' in result['paragraphs'][0]['text']
         response = client.post(export,json={**body,'format':'html'})
         assert response.status_code == 200
         pdf = response.text
-        assert '原文' in pdf and '平台' in pdf and 'Mike Smith' not in pdf
+        assert '原稿' in pdf and '平台' in pdf and 'Mike Smith' not in pdf
         assert client.post(export,json={**body,'format':'srt'}).status_code == 422
         assert client.post(export,json={'format':'docx','text_version':'comparison'}).status_code == 422
         assert start(client,identifier,True,'optimization-second-key').status_code == 202
@@ -300,19 +306,22 @@ def test_complete_idempotency_summary_exports_latest_and_cleanup(configured):
 def test_pause_resume_disable_and_no_late_writes(configured, monkeypatch):
     calls = []
     blocked, cancelled = threading.Event(), threading.Event()
-    unit_count = 8
-    async def generate(profile,batch,hotwords,before,after,activity):
-        calls.append([p['ordinal'] for p in batch])
+    raw = source(12)
+    for row in raw['segments']:
+        row['text'] *= 10
+    store.save_settings({**PROFILE, 'max_output_tokens': 1024})
+    async def generate(profile, payload):
+        targets = json.loads(payload['messages'][1]['content'])['chapters']
+        calls.append(list(targets))
         if len(calls) == 2:
             blocked.set()
             try:
                 await asyncio.sleep(60)
             finally:
                 cancelled.set()
-        await asyncio.sleep(0)
-        return [(p['ordinal'],p['original_text'].replace('那个','')) for p in batch]
-    monkeypatch.setattr(engine,'generate',generate)
-    identifier = job(source(unit_count))
+        return {key: dict(title='预算', text=text) for key, text in targets.items()}
+    monkeypatch.setattr(engine,'structured',generate)
+    identifier = job(raw)
     with TestClient(api.create_app()) as client:
         start(client,identifier)
         state = wait(client,identifier,lambda s: bool(s['candidate'] and s['candidate']['completed_units']>0))
@@ -322,11 +331,11 @@ def test_pause_resume_disable_and_no_late_writes(configured, monkeypatch):
         assert cancelled.is_set()
         paused = client.get(url(identifier)).json()['candidate']
         assert paused['state'] == 'paused' and 0 < paused['progress'] < 1
-        assert not store.checkpoint(run,[(unit_count-1,'late output')])
+        assert not store.checkpoint(run,[(0,'late output')])
         assert client.post(f'/api/v1/jobs/{identifier}/transcript-export',json={'format':'html','text_version':'optimized','optimization_id':run}).status_code == 409
         assert client.post(url(identifier)+'/resume',json={'run_id':run}).status_code == 200
         state = wait(client,identifier,lambda s: bool(s['published']))
-        assert state['published']['completed_units'] == unit_count
+        assert state['published']['completed_units'] == state['published']['total_units']
         assert not any(set(calls[0])&set(batch) for batch in calls[1:])
         start(client,identifier,True,'optimization-regenerate-key')
         disabled = {k: PROFILE[k] for k in ('base_url','model','use_proxy')}
@@ -347,7 +356,7 @@ def test_failed_regeneration_retains_published_and_parent_purge(configured,monke
         first = wait(client,identifier,lambda s:bool(s['published']))['published']['id']
         async def fail(*args):
             raise ValueError('Model failed')
-        monkeypatch.setattr(engine,'generate',fail)
+        monkeypatch.setattr(engine,'structured',fail)
         start(client,identifier,True,'optimization-failed-generation')
         state=wait(client,identifier,lambda s:bool(s['candidate'] and s['candidate']['state']=='failed'))
         assert state['published']['id']==first
@@ -360,23 +369,22 @@ def test_failed_regeneration_retains_published_and_parent_purge(configured,monke
 
 def test_single_paragraph_checkpoints_and_restart_recovery(configured,monkeypatch):
     calls=[]
-    async def small(profile,batch,*args):
-        calls.append(len(batch))
-        if len(batch)>2:
-            raise engine.InvalidOutput('length')
-        return [(p['ordinal'],p['original_text']) for p in batch]
-    monkeypatch.setattr(engine,'generate',small)
+    async def small(profile,payload):
+        targets = json.loads(payload['messages'][1]['content'])['chapters']
+        calls.append(len(targets))
+        return {key: dict(title='讨论', text=text) for key, text in targets.items()}
+    monkeypatch.setattr(engine,'structured',small)
     identifier=job()
     with TestClient(api.create_app()) as client:
         start(client,identifier)
         state=wait(client,identifier,lambda s:bool(s['published']))
-        assert state['published']['completed_units']==8 and max(calls)==1
+        assert state['published']['completed_units']==1 and max(calls)==1
         run=state['published']['id']
     with db.connect() as connection:
         connection.execute("UPDATE transcript_optimizations SET published=0,state='running' WHERE id=?",(run,))
     with TestClient(api.create_app()) as client:
         state=wait(client,identifier,lambda s:bool(s['candidate'] and s['candidate']['state']=='paused'))
-        assert state['candidate']['completed_units']==8
+        assert state['candidate']['completed_units']==1
 
 
 def test_video_comparison_images_redaction_and_scene_reassignment(configured):
@@ -395,7 +403,7 @@ def test_video_comparison_images_redaction_and_scene_reassignment(configured):
         assert response.status_code==200,response.status_code
         document=Document(io.BytesIO(response.content))
         assert len(document.inline_shapes)==1
-        assert sum(len(table.columns)==2 for table in document.tables)==4
+        assert sum(table.cell(0, 0).text.startswith('原稿 / Original') for table in document.tables)==1
         result['video']['scenes'][0]['end']=9;result['video']['scenes'][1]['start']=9
         db.update_job(identifier,result_json=result)
         assert client.get(url(identifier)+'/result',params={'run_id':run}).status_code == 409
@@ -413,8 +421,8 @@ def test_queue_limit_and_settings_are_independent(local):
 
 
 def test_omitted_units_are_completed_and_exported_with_explicit_comparison(configured,monkeypatch):
-    async def omit(profile,batch,*args):return [(p['ordinal'],'') for p in batch]
-    monkeypatch.setattr(engine,'generate',omit)
+    async def omit(profile,payload):return {}
+    monkeypatch.setattr(engine,'structured',omit)
     data=source(2)
     for segment in data['segments']:segment['text']='呃。'
     identifier=job(data)
@@ -422,16 +430,16 @@ def test_omitted_units_are_completed_and_exported_with_explicit_comparison(confi
         start(client,identifier)
         state=wait(client,identifier,lambda s:bool(s['published']))
         run=state['published']['id']
-        assert state['published']['progress']==1 and state['published']['completed_units']==2
+        assert state['published']['progress']==1 and state['published']['completed_units']==1
         result=client.get(url(identifier)+'/result',params={'run_id':run}).json()
-        assert all(p['omitted'] and p['text']=='' for p in result['paragraphs'])
+        assert all(p['generation_method']=='basic_cleanup' and '呃。' in p['text'] for p in result['paragraphs'])
         endpoint=f'/api/v1/jobs/{identifier}/transcript-export'
         text=client.post(endpoint,json={'format':'txt','text_version':'optimized','optimization_id':run,'redact':False})
-        assert text.status_code==200 and '呃' not in text.text
+        assert text.status_code==200 and '呃' in text.text
         response=client.post(endpoint,json={'format':'docx','text_version':'comparison','optimization_id':run,'redact':False})
         assert response.status_code==200
         content=docx_text(response.content)
-        assert '已省略纯占位语' in content and '呃。' in content
+        assert '含原话整理' in content and '呃。' in content
 
 
 def test_old_candidate_regeneration_retains_published_and_connection_profile(configured):
@@ -587,7 +595,7 @@ def test_followup_service_change_requires_manual_start(configured):
         earlier = submit('before-service-change', {}).json()['id']
         assert status(earlier) == {'error': None}
         store.save_settings({**PROFILE, 'model': 'new-model'})
-        assert status(earlier)['error'] == SERVICE_CHANGED
+        assert status(earlier)['error'] is None  # The accepted follow-up retains its model snapshot.
         uploading = submit('during-service-change', {'expected_service': {
             'base_url': PROFILE['base_url'], 'model': PROFILE['model']}}).json()['id']
         db.finish_job(uploading, 'succeeded', result_json=source(2))
