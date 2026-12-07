@@ -115,6 +115,14 @@ def wording(source, candidate):
     if not isinstance(candidate,str) or not candidate.strip():
         return source, 'source_restored'
     if not questionable(source,candidate):
+        # A provider may stop cleanly after rewriting only the introduction.
+        # Keep the edit when its closing words uniquely locate the missing tail.
+        ending = candidate.strip().rstrip('。！？.!?').strip()[-18:]
+        if len(ending) == 18 and len(candidate) < len(source) * .55 and source.count(ending) == 1:
+            stop = source.index(ending) + len(ending)
+            tail = source[stop:].lstrip('。！？.!? \n')
+            if len(tail) > max(200, len(source)*.35):
+                return candidate.strip() + '\n\n' + tail, 'mixed'
         return candidate.strip(), 'model'
     sentences = re.split(r'(?<=[。！？!?])|\n', source)
     edited = re.split(r'(?<=[。！？!?])', candidate)
@@ -148,7 +156,11 @@ async def execute(run, result):
                     with calls.scope(run_id,'generation',key):
                         raw = await engine.structured(config,payload)
                     break
-                except (provider.InvalidOutput,provider.OutputLimitError):
+                except provider.OutputLimitError as exc:
+                    from .optimization_joint import complete_prefix
+                    raw = complete_prefix(exc.partial, [str(span[0]['at']) for span in spans])
+                    break
+                except provider.InvalidOutput:
                     raw = {}
                     break
                 except (httpx.HTTPError,TimeoutError,provider.ReportedError) as exc:

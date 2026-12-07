@@ -426,4 +426,5 @@ def document(result, run, units):
             by_scene[p['scene_ids'][0]]['paragraphs'].append(p)
     return dict(reading_plan_version=3, run_id=run['id'], complete=True, prompt_version=run['config']['prompt_version'],
                 model=run['model'], rewrite_mode=run['config']['rewrite_mode'], chapters=chapters, topics=directory['topics'],
-                paragraphs=paragraphs, scenes=list(by_scene.values()), review_state='completed')
+                paragraphs=paragraphs, scenes=list(by_scene.values()), review_state='completed',
+                basic_cleanup_units=sum(p.get('generation_method')=='basic_cleanup' for p in paragraphs))

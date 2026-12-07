@@ -483,68 +483,6 @@ class Manager:
             topics.pause(run_id)
             store.transition(run_id, 'failed', ('running',), error_message(exc))
 
-    @calls.tracked('review')
-    async def finish_review(self, run_id: str):
-        if not store.begin_review(run_id):
-            raise asyncio.CancelledError()
-        run = store.get(run_id)
-        failures = run['review_failures']
-        unavailable = {'outcome': 'unavailable', 'details': {'stage': 'review', 'issues': []}}
-        for unit in store.units(run_id):
-            chunks = store.parts(run_id, unit['ordinal'])
-            pending = []
-            for index, part in enumerate(chunks):
-                if part['review_outcome'] is not None:
-                    continue
-                left = index - 1 if index and chunks[index - 1]['source']['forced_after'] else index
-                right = index + 2 if part['source']['forced_after'] else index + 1
-                window = chunks[left:right]
-                pending.append({'id': str(index), 'original_text': ''.join(p['source']['original_text'] for p in window),
-                                'candidate': '\n\n'.join(p['text'] for p in window if p['text'])})
-            for packet in batching.pack(run['config'], 'review', pending, run['hotwords']):
-                approved = {}
-                if len(packet) > 1 and failures < 3:
-                    try:
-                        approved = await self.retry_io(lambda: batching.request(run['config'], 'review', packet, run['hotwords']), request_limit=1)
-                    except (engine.InvalidOutput, engine.ContextWindowError, httpx.HTTPError, TimeoutError):
-                        pass
-                for part in packet:
-                    if part['id'] in approved and not store.checkpoint_review(run_id, unit['ordinal'], int(part['id']), approved[part['id']]):
-                        raise asyncio.CancelledError()
-                for part in packet:
-                    if part['id'] in approved:
-                        continue
-                    verdict = unavailable
-                    if part['id'] not in approved and failures < 3:
-                        try:
-                            if run['config'].get('request_policy_version') == 2:
-                                verdict = await self.retry_io(lambda: engine.review(run['config'], part['original_text'], part['candidate'], run['hotwords']), request_limit=1 if len(packet) > 1 else 2)
-                            else:
-                                verdict = await engine.review(run['config'], part['original_text'], part['candidate'], run['hotwords'])
-                            failures = store.record_review_connection(run_id, False)
-                        except (httpx.HTTPError, TimeoutError):
-                            failures = store.record_review_connection(run_id, True)
-                        except (engine.InvalidOutput, ValueError):
-                            failures = store.record_review_connection(run_id, False)
-                    if not store.checkpoint_review(run_id, unit['ordinal'], int(part['id']), verdict):
-                        raise asyncio.CancelledError()
-        if engine.source_hash(parent(run['job_id'])['result'], source_assignment_version=run['config'].get('source_assignment_version', 1)) != run['source_hash']:
-            raise ValueError('Source changed; regenerate / 原文已变化，请重新生成')
-
-    def recover(self):
-        with db.connect() as connection:
-            connection.execute('BEGIN IMMEDIATE')
-            calls.recover_processing(connection)
-            connection.execute("UPDATE transcript_optimizations SET summary_state='paused',summary_revision=summary_revision+1,revision=revision+1,updated_at=? WHERE summary_state IN ('queued','running')", (db.utcnow(),))
-            connection.execute("UPDATE transcript_optimizations SET state='paused',error='服务中断 / Service interrupted',revision=revision+1,updated_at=? WHERE state IN ('running','pausing')", (db.utcnow(),))
-            connection.execute("UPDATE transcript_optimizations SET topic_state='paused',topic_revision=topic_revision+1 WHERE topic_state IN ('queued','running')")
-            interrupted_deletions = [row[0] for row in connection.execute("SELECT DISTINCT job_id FROM transcript_optimizations WHERE state='deleting'")]
-            connection.commit()
-            from .optimization_rollout import reconcile
-            reconcile(connection)
-        for job_id in interrupted_deletions:
-            store.delete(job_id)
-
     async def run(self):
         self.loop = asyncio.get_running_loop()
         try:

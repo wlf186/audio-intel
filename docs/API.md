@@ -1215,3 +1215,5 @@ curl -fsS -H "Authorization: Bearer ${AUDIO_INTEL_API_KEY}" \
 ### 表达优化模型配置
 
 在现有设置路径 `/api/v1/settings/transcript-optimization` 下，`GET /profiles` 返回配置列表和 `default_id`，`PUT /profiles/{id}/default` 设置默认模型，`DELETE /profiles/{id}` 归档非默认配置。发现、验证和保存支持查询参数 `profile_id`，新增时使用 `new`，保存时可传 `name`。省略配置选择沿用默认项。预估、创建及上传的 `optimization_after_transcription` 均支持可选的 `profile_id`。
+
+新建任务采用章节结果契约 v3。每个阅读段通过 `sources` 指向完整时间范围，混合说话人段的 `speaker` 可为 null。局部原话整理在 `review_details.method` 标为 `source_restored`，`generation_method` 为 `mixed` 或 `basic_cleanup`。原稿、整理稿和画面都通过同一组章节定位。

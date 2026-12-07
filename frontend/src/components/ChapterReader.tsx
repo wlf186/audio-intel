@@ -26,7 +26,7 @@ export function ChapterReader({job,result,query,speaker,illustrated,compare,onSe
   if(chapter)jump(chapter.id)
  },[reveal,result])
  useEffect(()=>{if(target)jump(target.id)},[target])
- return <div ref={root} className="optimization-reader chapter-reader">{chapters.map(c=>{
+ return <div ref={root} className="optimization-reader chapter-reader">{result.paragraphs.length>0&&result.paragraphs.every(p=>p.generation_method==='basic_cleanup')&&<p role="status">{t('chapterReader.allRestored')}</p>}{chapters.map(c=>{
   const rows=c.paragraph_ids.flatMap(id=>paragraphs.get(id)||[]).filter(p=>speaker==='all'||p.speaker===speaker||p.sources?.some(s=>sources.get(s.segment_id)?.speaker===speaker))
   if(!rows.length||query&&!([c.title,...rows.flatMap(p=>[p.text||'',p.original_text])].join(' ').toLowerCase().includes(query.toLowerCase())))return null
   const pictures=illustrated?c.scene_ids.flatMap(id=>frames.get(id)||[]).filter(s=>s.image&&!hiddenFrames.has(s.id)):[]
