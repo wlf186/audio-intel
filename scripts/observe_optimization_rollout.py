@@ -15,13 +15,14 @@ from audio_intel import optimization_rollout as rollout
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--chapters', action='store_true', help='Select the separate chapter manuscript cohort')
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('start').add_argument('--revision', required=True)
     commands.add_parser('status')
     args = parser.parse_args()
     if args.action == 'start':
-        rollout.start(args.revision)
-    print(json.dumps(rollout.report(), ensure_ascii=False, indent=2))
+        rollout.start(args.revision, chapters=args.chapters)
+    print(json.dumps(rollout.report(chapters=args.chapters), ensure_ascii=False, indent=2))
 
 
 if __name__ == '__main__':

@@ -1,4 +1,10 @@
 {
+  "chapterReader": {
+    "more": "更多画面",
+    "original": "原稿",
+    "edited": "阅读稿",
+    "read": "看本章原话"
+  },
   "uploadOptions": {
     "optimize": "转写完成后自动优化",
     "remember": "记住此选择，可在结果页暂停或继续。",

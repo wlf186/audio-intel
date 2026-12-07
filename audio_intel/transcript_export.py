@@ -184,6 +184,9 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
     # Unknown historical metadata can contain source text, identities or file paths.
     safe_fields = ("_optimized", "text_version", "optimization_policy", "review_notice", "language", "duration", "timestamp_precision", "diarization_mode", "model", "model_name", "model_revision", "compute_device", "compute_device_name", "precision", "quantized")
     exported = {key: deepcopy(result[key]) for key in safe_fields if key in result}
+    if result.get('chapter_directory'):
+        exported['chapter_topics'] = [{**t, 'title': replacer.text(t['title'])} for t in result.get('chapter_topics', [])]
+        exported['chapter_directory'] = [{**c, 'title': replacer.text(c['title'])} for c in result['chapter_directory']]
     if result.get('reading_outline'):
         outline = deepcopy(result['reading_outline'])
         for item in [*outline['groups'], *outline.get('merged_groups', []), *outline['items']]:
@@ -220,6 +223,9 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
         item.update(text=replacer.text(original), speaker_label=labels.get(item.get("speaker"), "Speaker"))
         if "original_text" in segment:
             item["original_text"] = replacer.text(segment["original_text"])
+            if 'original_turns' in segment:
+                item['original_turns'] = [dict(text=replacer.text(s['text']), speaker_label=labels.get(s.get('speaker'), 'Speaker'))
+                                          for s in segment['original_turns']]
             if segment.get('review_status') == 'needs_review':
                 item['review_status'] = 'needs_review'
         if segment.get('review_status') == 'needs_review':
@@ -325,6 +331,8 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
         if draft.get('basic_cleanup_units'):
             notices.append(f"{draft['basic_cleanup_units']} 组包含基础整理 / groups include basic cleanup")
         result['review_notice'] = '；'.join(notices)
+    from .transcript import join_text
+    chapter_sources = {s['id']: s for s in result['segments']} if draft.get('reading_plan_version') == 3 else {}
     result['segments'] = []
     for paragraph in draft['paragraphs']:
         if paragraph['omitted'] and policy.text_version == 'optimized':
@@ -357,6 +365,21 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
             item['text'] = '已省略纯占位语 / Filler omitted'
         if policy.text_version == 'comparison':
             item['original_text'] = paragraph['original_text']
+            if chapter_sources:
+                turns = []
+                previous = None
+                for ref in paragraph['sources']:
+                    segment = chapter_sources[ref['segment_id']]
+                    speaker = segment.get('speaker')
+                    if turns and turns[-1]['speaker'] == speaker:
+                        if previous and previous['segment_id'] == ref['segment_id'] and previous['end_offset'] == ref['start_offset']:
+                            turns[-1]['text'] += ref['text']
+                        else:
+                            turns[-1]['text'] = join_text(turns[-1]['text'], ref['text'])
+                    else:
+                        turns.append(dict(text=ref['text'], speaker=speaker, speaker_label=segment.get('speaker_label')))
+                    previous = ref
+                item['original_turns'] = turns
             item['review_status'] = paragraph['review_status']
             if version >= 6:
                 item['sources'] = deepcopy(paragraph.get('sources', []))
@@ -365,7 +388,11 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
         result['segments'].append(item)
     result['text'] = '\n'.join(p['text'] for p in result['segments'])
     result.pop('artifacts', None)
-    if policy.organization == 'topic':
+    if draft.get('reading_plan_version') == 3:
+        result['chapter_topics'] = draft['topics']
+        ordinals = {p['id']: p['ordinal'] for p in draft['paragraphs']}
+        result['chapter_directory'] = [{**c, 'paragraph_ids': [ordinals[k] for k in c['paragraph_ids']]} for c in draft['chapters']]
+    elif policy.organization == 'topic':
         attach_outline(result, job, run, policy)
     return export_result(result, policy)
 
@@ -396,6 +423,22 @@ def original_topic_export(job: dict, policy: TranscriptExportRequest) -> dict:
     if not run['published'] or engine.source_hash(job['result'], source_assignment_version=run['config'].get('source_assignment_version', 1)) != run['source_hash']:
         raise HTTPException(409, 'Source changed or draft is incomplete')
     result = deepcopy(job['result'])
+    if run['config'].get('reading_plan_version') == 3:
+        manuscript = engine.reading_result(result, run['id'])
+        raw = {s['id']: s for s in result['segments']}
+        paragraphs = {p['id']: p for p in manuscript['paragraphs']}
+        segments, chapters = [], []
+        for chapter in manuscript['chapters']:
+            first = len(segments)
+            for key in chapter['paragraph_ids']:
+                for ref in paragraphs[key]['sources']:
+                    segment = {**raw[ref['segment_id']], 'id': len(segments), 'text': ref['text'],
+                               'start': ref['start'], 'end': ref['end']}
+                    segment.pop('words', None)
+                    segments.append(segment)
+            chapters.append({**chapter, 'paragraph_ids': list(range(first, len(segments)))})
+        result.update(segments=segments, chapter_directory=chapters, chapter_topics=manuscript['topics'])
+        return export_result(result, policy)
     attach_outline(result, job, run, policy)
     if result['reading_outline']['version'] == 2:
         raw = {s['id']: s for s in result['segments']}

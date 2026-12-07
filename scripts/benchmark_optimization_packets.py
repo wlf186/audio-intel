@@ -41,6 +41,7 @@ parser.add_argument('--allow-dirty', action='store_true', help='Measure an expli
 parser.add_argument('--usage', action='store_true', help='Request streamed token usage on a provider confirmed to support include_usage')
 parser.add_argument('--integrated', action='store_true', help='Use the packet candidate profile; omit for the preserved baseline')
 parser.add_argument('--legacy', action='store_true', help='Select the maintenance rollback workflow in this trial only')
+parser.add_argument('--chapters', action='store_true', help='Run the chronological chapter workflow on the saved provider')
 parser.add_argument('--saved-profile', action='store_true', help='Replay the saved provider configuration, including packet eligibility and output limit')
 parser.add_argument('--model', help='Verify another model on the saved endpoint, inside this isolated trial')
 parser.add_argument('--compact', action='store_true', help='Opt into the compact workflow in the isolated saved-profile trial')
@@ -56,6 +57,9 @@ parser.add_argument('--configuration-stdin', action='store_true')
 parser.add_argument('--configuration-db', type=Path)
 parser.add_argument('--output-root', required=True, type=Path)
 args = parser.parse_args()
+if args.chapters and (not args.saved_profile or args.compact or args.joint or args.legacy):
+    parser.error('--chapters requires --saved-profile and its own workflow')
+os.environ['AUDIO_INTEL_OPTIMIZATION_CHAPTERS'] = '1' if args.chapters else '0'
 if args.joint:
     if args.mode != 'rewrite' or not args.analyze_topics:
         parser.error('--joint requires --mode rewrite and --analyze-topics')
@@ -210,9 +214,11 @@ def verify_export(client, job_id, run_id, draft, topic_layout):
         raise ValueError('Expected a nonempty optimized HTML transcript')
     if not links or not set(links).issubset(anchors):
         raise ValueError('HTML transcript directory links have missing destinations')
-    if topic_layout and 'data-hierarchical="1"' not in directory.group(0):
+    if topic_layout and draft.get('reading_plan_version') != 3 and 'data-hierarchical="1"' not in directory.group(0):
         raise ValueError('Expected the topic-organized transcript directory')
     rendered = [unescape(text) for text in re.findall(r'<p data-copy="primary">(.*?)</p>', page, re.S)]
+    if draft.get('reading_plan_version') == 3:
+        rendered = [unescape(text) for text in re.findall(r'<span data-copy="primary">(.*?)</span>', page, re.S)]
     if not any(p.strip() for p in paragraphs) or Counter(rendered) != Counter(paragraphs):
         raise ValueError('Exported paragraphs differ from the published optimization')
     return {'bytes': len(response.content), 'sha256': hashlib.sha256(response.content).hexdigest(),
@@ -385,7 +391,11 @@ try:
                 result.update(status='succeeded', result=draft.json(), insights=items.json())
                 if result['result'].get('run_id') != run_id or not result['result'].get('complete') or result['insights'].get('run_id') != run_id:
                     raise RuntimeError('Published draft or summaries did not match the requested run')
-                if args.analyze_topics:
+                if args.chapters:
+                    if result['result'].get('reading_plan_version') != 3 or not result['result'].get('chapters'):
+                        raise RuntimeError('Expected a published chapter manuscript')
+                    result['topics'] = result['result']['topics']
+                elif args.analyze_topics:
                     topics = client.get(endpoint + '/topics', params={'run_id': run_id})
                     topics.raise_for_status()
                     result['topics'] = topics.json()

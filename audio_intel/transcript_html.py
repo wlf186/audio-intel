@@ -49,6 +49,13 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     anchors = {s.get('id'): f'section-{i}' for i, s in enumerate(blocks)}
     hidden = set((result.get('video') or {}).get('export_hidden_scene_ids', []))
     image_bytes = 0
+    if result.get('chapter_topics'):
+        nav.append('<details><summary>' + tr('全片议题', 'Topics') + '</summary>')
+        for topic in result['chapter_topics']:
+            for key in topic['chapters']:
+                anchor = anchors[str(key)]
+                nav.append(f'<a href="#{anchor}">{escape(topic["title"])} · {escape(headings[str(key)])}</a>')
+        nav.append('</details>')
     next_time = 0
     has_summary = False
 
@@ -71,7 +78,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
             topic_heading(topic['title'], f'topic-{i}', topic['summary'])
             for span in topic.get('ranges', []):
                 add(f'<time>{period(span)}</time>')
-        if not result.get('video') and not result.get('_optimized'):
+        if not result.get('video') and not result.get('_optimized') and not result.get('chapter_directory'):
             blocks = [{'paragraphs': paragraphs(result.get('segments', []), include_sources=True)}]
     for i, section in enumerate(blocks):
         anchor = f'section-{i}'
@@ -82,13 +89,15 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
                     add(f'<a href="#{anchors[link]}">{escape(headings[link])}</a>')
             continue
         label = headings.get(section.get('id')) or (section.get('title_summary') or {}).get('title')
-        if not label and section.get('image'):
+        if not label and section.get('image') and not section.get('chapter_frame'):
             label = tr('画面 ', 'Frame ') + str(section['frame_number'])
         if label:
             heading(label, anchor, 3)
             method = insight_label(section.get("title_summary") or {})
             if method:
                 add(f"<small>{escape(method)}</small>")
+        if section.get('gallery_start'):
+            add('<details><summary>' + tr('更多画面', 'More frames') + '</summary>')
         if section.get('image'):
             add('<figure>')
             if section.get('frame_scene_id', section['id']) in hidden:
@@ -106,6 +115,27 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
                 add(f'<img loading="lazy" alt="{tr("转写画面","Transcript frame")}" src="data:image/jpeg;base64,{image}">')
             caption = tr('画面 ', 'Frame ') + str(section['frame_number'])
             add(f'<figcaption>{escape(caption)} · {period(section)}</figcaption></figure>')
+        if section.get('gallery_end'):
+            add('</details>')
+        if section.get('chapter'):
+            add(f'<time>{period(section)}</time><div class="chapter-columns">')
+            columns = [('text', tr('阅读稿', 'Edited transcript') if result.get('_optimized') else tr('原稿', 'Original'))]
+            if result.get('text_version') == 'comparison':
+                columns.insert(0, ('original_text', tr('原稿', 'Original')))
+            for key, caption in columns:
+                source_side = key == 'original_text'
+                add(f'<details class="chapter-raw source" open><summary>{caption}</summary>' if source_side else f'<div><h4>{caption}</h4>')
+                for paragraph in section['paragraphs']:
+                    if key == 'text' and paragraph.get('omitted'):
+                        continue
+                    role = 'original' if source_side else 'draft' if len(columns) == 2 else 'primary'
+                    for turn in paragraph.get('original_turns', [paragraph]) if source_side else [paragraph]:
+                        name = escape(str(turn.get('speaker_label') or turn.get('speaker') or ''))
+                        content = turn.get(key if turn is paragraph else 'text') or ''
+                        add(f'<p><b>{name}</b> <span data-copy="{role}">{escape(content)}</span></p>')
+                add('</details>' if source_side else '</div>')
+            add('</div>')
+            continue
         previous_speaker = None
         for j, p in enumerate(section['paragraphs']):
             if not label and not result.get('video') and p['start'] >= next_time:
@@ -218,7 +248,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     add(f'''<!doctype html><html lang="{locale}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'">
-<title>{title}</title><style>{css}</style></head><body class="{comparison_class}">
+<title>{title}</title><style>{css}.chapter-columns{{display:flex;gap:1.5rem}}.chapter-columns>*{{flex:1;min-width:0}}@media(max-width:959px){{.chapter-columns{{flex-direction:column-reverse}}}}</style></head><body class="{comparison_class}">
 <nav id="directory" data-hierarchical="{int(bool(result.get('reading_outline')))}"><b>{tr("目录","Contents")}</b><button id="closemenu" hidden>{tr("关闭","Close")}</button>{''.join(nav)}</nav>
 <main>
 <div class="tools" hidden>

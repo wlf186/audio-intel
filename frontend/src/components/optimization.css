@@ -224,3 +224,16 @@
 .optimization-dialog .optimization-progress-line progress{width:100%;height:5px;margin:0}
 .optimization-workflow>.button{grid-column:2}
 .optimization-dialog .modal-close{width:44px;height:44px}
+
+.chapter-reader { container-type: inline-size; }
+.chapter-reader section { margin-block-end: 2rem; }
+.chapter-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.25rem; overflow-wrap:anywhere; }
+.chapter-mobile-original { display:none; }
+.chapter-reader summary { min-height:44px; cursor:pointer; }
+@container (max-width:600px) {
+ .chapter-columns { display:block; }
+ .chapter-original { display:none; }
+ .chapter-mobile-original { display:block; }
+}
+
+.chapter-reader .video-frame img { max-height:min(34vh,300px); object-fit:contain; }

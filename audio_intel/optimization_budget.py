@@ -247,7 +247,11 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
     from . import optimization_engine as engine, optimization_store as store
     from . import optimization_batch as batching, optimization_summary_policy as policy
     breakdown = {}
-    if config.get('joint_workflow_version') in (1, 2):
+    if config.get('reading_plan_version') == 3:
+        breakdown = {'generation': sum(u.get('text') is None for u in units),
+                     'directory': int(len(units) > 1 and 'chapter_directory' not in config)}
+        topic_atoms = None
+    elif config.get('joint_workflow_version') in (1, 2):
         breakdown = _joint_breakdown(config, units, hotwords, pending_insights, topic_run_id)
     elif config.get('packet_version') == 1:
         from . import optimization_packet_policy as packets, optimization_packet_store as packet_store
@@ -314,6 +318,8 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
         limit = recommended
     workflow_options = {name: config[name] for name in ('compact_workflow_version', 'joint_workflow_version')
                             if config.get(name)}
+    if config.get('reading_plan_version') == 3:
+        workflow_options.update(reading_plan_version=3, refs_hash=store.digest([u['refs'] for u in units]))
     minimum = used + expected
     if config.get('joint_workflow_version') in (1, 2):
         # Disputed source ranges can be restored locally once the review

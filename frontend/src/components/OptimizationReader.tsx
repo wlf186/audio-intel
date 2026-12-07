@@ -1,3 +1,4 @@
+import {ChapterReader} from './ChapterReader'
 import {ReadingBlocks} from './ReadingBlocks'
 import {hasReadingContent,pictureNumbers,relatedTextStart} from '../lib/videoPresentation'
 import {VideoFramePreview} from './VideoFramePreview'
@@ -150,6 +151,7 @@ export function OptimizationReader(props:Parameters<typeof LegacyOptimizationRea
  const deferred=useDeferredValue(query)
  const paragraphs=useMemo(()=>new Map(result?.paragraphs.map(p=>[p.id,p])),[result])
  const [showChanges,setShowChanges]=useState(()=>readOptimizationChanges(job.id)),[showSources,setShowSources]=useState(()=>readSourceDetails(job.id))
+ if(result?.reading_plan_version===3)return <ChapterReader reveal={reveal} job={job} result={result} query={deferred} speaker={speaker} illustrated={illustrated!==false} onSeek={onSeek} compare={controller.compare}/>
  if(result?.reading_plan_version!==2)return <LegacyOptimizationReader {...props}/>
  const filter=controller.paragraphFilter
  if(!controller.compare&&!deferred.trim()&&result.paragraphs.length>0&&result.paragraphs.every(p=>p.omitted))return <div className="optimization-reader"><p>{t('optimization.allOmitted')} <button className="button" onClick={onModeChange}>{t('optimization.viewOmittedSources')}</button></p></div>

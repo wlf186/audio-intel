@@ -1,7 +1,7 @@
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {useTranslation} from 'react-i18next'
-import {request} from '../lib/api'
-import {optimizationPath,type InsightMetadata,type OptimizationSummary} from '../lib/optimization'
+import {request,formatTime} from '../lib/api'
+import {optimizationPath,type InsightMetadata,type OptimizationSummary,type OptimizationResult} from '../lib/optimization'
 import type {Segment} from '../lib/types'
 import {checkpointWorkspace,readMergedTopics,saveMergedTopics} from '../lib/workspaceSession'
 import {Modal} from './Modal'
@@ -49,14 +49,14 @@ export function RelatedTopics(){
  const {outline,grouped}=useReadingWorkspace()
  return grouped?<>{outline?.groups.filter(group=>!group.primary_item_ids.length&&group.related_item_ids.length).map(group=><TopicHeading key={group.topic_id} group={group}/>)}</>:null
 }
-export function ReadingWorkspace({jobId,run,management,onSeek,notices,onOutlineReady,filterTools,children}:{jobId:string;run?:OptimizationSummary|null;management?:ReactNode;notices?:ReactNode;filterTools?:ReactNode;onOutlineReady?:(available:boolean)=>void;onSeek:(time:number)=>void;children:ReactNode}){
+export function ReadingWorkspace({jobId,run,management,onSeek,notices,onOutlineReady,filterTools,manuscript,children}:{manuscript?:OptimizationResult;jobId:string;run?:OptimizationSummary|null;management?:ReactNode;notices?:ReactNode;filterTools?:ReactNode;onOutlineReady?:(available:boolean)=>void;onSeek:(time:number)=>void;children:ReactNode}){
  const {t}=useTranslation(),[outline,setOutline]=useState<ReadingOutline>(),[loading,setLoading]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0),[open,setOpen]=useState(true),[drawer,setDrawer]=useState(false),[grouped,setGrouped]=useState(()=>run?.id?readMergedTopics(jobId,run.id):false),[target,setTarget]=useState<{id:string;token:number}>(),[tools,setTools]=useState<HTMLElement|null>(null),[wide,setWide]=useState(false),[desktop,setDesktop]=useState(()=>matchMedia('(min-width:1024px) and (min-height:651px)').matches)
  const root=useRef<HTMLDivElement>(null)
  const state=run?.topic_state,runId=run?.id
  useEffect(()=>{setOutline(undefined);setError('');setGrouped(runId?readMergedTopics(jobId,runId):false);setTarget(undefined)},[jobId,runId])
  useEffect(()=>{const node=root.current;if(!node)return;const observer=new ResizeObserver(([entry])=>{setWide(entry.contentRect.width>=960);setDesktop(matchMedia('(min-width:1024px) and (min-height:651px)').matches)});observer.observe(node);return()=>observer.disconnect()},[])
  useEffect(()=>{
-  if(!runId||!state||state==='not_requested')return
+  if(!runId||!state||state==='not_requested'||run?.reading_plan_version===3)return
   const abort=new AbortController();setError('');setLoading(true)
   void request<{outline?:ReadingOutline|null}>(`${optimizationPath(jobId)}/topics?run_id=${runId}&include_outline=true&outline_version=2`,{signal:abort.signal}).then(data=>{if(!abort.signal.aborted&&data.outline){setOutline(data.outline);onOutlineReady?.(true)}}).catch(cause=>{if(!abort.signal.aborted)setError((cause as Error).message)}).finally(()=>{if(!abort.signal.aborted)setLoading(false)})
   return()=>abort.abort()
@@ -65,15 +65,21 @@ export function ReadingWorkspace({jobId,run,management,onSeek,notices,onOutlineR
  const value=useMemo(()=>({outline:projected,runId,grouped,tools,navigationTools:desktop?tools:null,seek:onSeek,target}),[projected,runId,grouped,tools,desktop,onSeek,target])
  const navigate=(item:OutlineItem)=>{onSeek(item.start);setTarget({id:item.id,token:Date.now()});setDrawer(false)}
  const items=useMemo(()=>new Map(outline?.items.map(item=>[item.id,item])),[outline])
+ const chapters=manuscript?.reading_plan_version===3&&manuscript.run_id===runId?manuscript.chapters:undefined
+ const hasDirectory=Boolean(outline||chapters?.length)
+ const chapterLink=(id:string)=>{
+  const chapter=chapters?.find(c=>c.id===id)
+  return chapter?<button onClick={()=>{onSeek(chapter.start);setTarget({id,token:Date.now()});setDrawer(false)}}>{formatTime(chapter.start,false)} · {chapter.title}</button>:null
+ }
  const directory=<><nav aria-label={t('reading.directory')}>
- {error?<p role="alert">{error}<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button></p>:!outline&&loading?<p role="status">{t('optimization.topics.loading')}</p>:!outline?<p>{t('reading.noTopics')}{state&&state!=='not_requested'?<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button>:null}</p>:null}
+ {chapters?<><ol>{chapters.map(c=><li key={c.id}>{chapterLink(c.id)}</li>)}</ol>{manuscript?.topics?.map((topic,i)=><details key={i}><summary>{topic.title}</summary><ol>{topic.chapters.map(id=><li key={id}>{chapterLink(String(id))}</li>)}</ol></details>)}</>:error?<p role="alert">{error}<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button></p>:!outline&&loading?<p role="status">{t('optimization.topics.loading')}</p>:!outline?<p>{t('reading.noTopics')}{state&&state!=='not_requested'?<button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button>:null}</p>:null}
  {projected?.groups.map(group=><details key={group.occurrence_id??group.topic_id??'unclassified'} open><summary>{group.title}</summary><ol>{group.primary_item_ids.map(id=>{const item=items.get(id);return item?<li key={id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>{item.number?`${item.number}. `:''}{item.title}<ReadingTitleNotice method={item.title_method}/></button></li>:null})}{group.related_item_ids.map(id=>{const item=items.get(id);return item?<li key={'related:'+id}><button aria-current={target?.id===item.id?'location':undefined} onClick={()=>navigate(item)}>↗ {item.title}<ReadingTitleNotice method={item.title_method}/></button></li>:null})}</ol></details>)}
  </nav>{management}</>
- return <ReadingContext.Provider value={value}><div className="reading-workspace" ref={root} data-sidebar={wide&&open&&Boolean(outline)&&!drawer}>
- <div className="reading-workspace-tools">{state&&state!=='not_requested'?<button className="button" aria-expanded={wide?open&&Boolean(outline):drawer} onClick={()=>wide&&outline?setOpen(v=>!v):setDrawer(v=>!v)}>{t('reading.directory')}</button>:null}{outline?<label className="reading-merge-toggle" title={t('reading.mergeHelp')}><input type="checkbox" aria-description={t('reading.mergeHelp')} checked={grouped} onChange={e=>{checkpointWorkspace();setGrouped(e.target.checked);if(runId)saveMergedTopics(jobId,runId,e.target.checked)}}/>{t('reading.mergeRepeated')}</label>:null}<div className="optimization-filter-row">{filterTools}</div><div className="reading-reader-tools" ref={setTools}/>{notices?<details className="reader-options"><summary>{t('reading.mediaStatus')}</summary><div className="optimization-summary">{notices}</div></details>:null}</div>
- {wide&&open&&outline&&!drawer?<aside className="reading-directory">{directory}</aside>:null}
+ return <ReadingContext.Provider value={value}><div className="reading-workspace" ref={root} data-sidebar={wide&&open&&hasDirectory&&!drawer}>
+ <div className="reading-workspace-tools">{(chapters||(state&&state!=='not_requested'&&run?.reading_plan_version!==3))?<button className="button" aria-expanded={wide?open&&hasDirectory:drawer} onClick={()=>wide&&hasDirectory?setOpen(v=>!v):setDrawer(v=>!v)}>{t('reading.directory')}</button>:null}{outline?<label className="reading-merge-toggle" title={t('reading.mergeHelp')}><input type="checkbox" aria-description={t('reading.mergeHelp')} checked={grouped} onChange={e=>{checkpointWorkspace();setGrouped(e.target.checked);if(runId)saveMergedTopics(jobId,runId,e.target.checked)}}/>{t('reading.mergeRepeated')}</label>:null}<div className="optimization-filter-row">{filterTools}</div><div className="reading-reader-tools" ref={setTools}/>{notices?<details className="reader-options"><summary>{t('reading.mediaStatus')}</summary><div className="optimization-summary">{notices}</div></details>:null}</div>
+ {wide&&open&&hasDirectory&&!drawer?<aside className="reading-directory">{directory}</aside>:null}
  <div className="reading-content">{children}</div>
- {!drawer&&!(wide&&open&&outline)?<div className="reading-management-standby">{management}</div>:null}
+ {!drawer&&!(wide&&open&&hasDirectory)?<div className="reading-management-standby">{management}</div>:null}
  {drawer?<Modal className="reading-directory-modal" title={t('reading.directory')} closeLabel={t('common.actions.close')} onClose={()=>setDrawer(false)}>{directory}</Modal>:null}
  </div></ReadingContext.Provider>
 }

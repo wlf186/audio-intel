@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -333,7 +334,23 @@ class OptimizedParagraph(BaseModel):
     segment_ids: list[int]
 
 
+class ManuscriptChapter(BaseModel):
+    id: str
+    title: str
+    start: float
+    end: float
+    paragraph_ids: list[str]
+    scene_ids: list[str]
+
+
+class ManuscriptTopic(BaseModel):
+    title: str
+    chapters: list[int] = Field(description='对应章节的起始锚点 / Chapter start anchors')
+
+
 class OptimizedResult(BaseModel):
+    chapters: list[ManuscriptChapter] = Field(default_factory=list)
+    topics: list[ManuscriptTopic] = Field(default_factory=list)
     reading_blocks: list[dict] = Field(default_factory=list, description='讲述片段，可含 title_method 标识标题来源 / Reading blocks with optional title_method provenance.')
     reading_plan_version: int = 1
     summary_status: SummaryStatus | None = None
@@ -447,6 +464,10 @@ class Manager:
             if engine.source_hash(job['result'], source_assignment_version=run['config'].get('source_assignment_version', 1)) != run['source_hash']:
                 raise ValueError('原文已变化，请重新生成 / Source changed; regenerate')
             await engine.ensure_context(profile, load=True)
+            if profile.get('reading_plan_version') == 3:
+                from .optimization_chapters import execute
+                await execute(self, run, job['result'])
+                return
             if profile.get('reading_plan_version') == 2 and not profile.get('reading_plan_ready'):
                 from .reading_plan import freeze
                 await topics.process(run_id, job['result'])
@@ -728,11 +749,18 @@ def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, lim
               'batch_max_items': settings.get('batch_max_items', batching.DEFAULT_MAX_ITEMS),
               'call_limit_override': limit,
               'summary_scene_ids': [s['id'] for s in (result.get('video') or {}).get('scenes', [])]}
+    hotwords = list(dict.fromkeys(term for item in job['request'].get('hotword_lists', []) for term in item.get('terms', [])))
+    if os.environ.get('AUDIO_INTEL_OPTIMIZATION_CHAPTERS') == '1':
+        from .optimization_chapters import prepare
+        config.update(reading_plan_version=3, summary_version=None, max_output_tokens=settings.get('max_output_tokens', 4096))
+        units = prepare(config, result, hotwords)
+        estimate = calls.estimate(config, units, hotwords, limit=limit)
+        config.update(call_estimate=estimate, max_llm_calls=estimate['max_llm_calls'])
+        return config, hotwords, units
     packet_policy.configure(config)
     if config.get('joint_workflow_version') == packet_policy.JOINT_VERSION:
         duration = result.get('duration') or max((s.get('end') or 0 for s in result.get('segments', [])), default=0)
         config['joint_deadline_seconds'] = max(540, round(duration / 30))
-    hotwords = list(dict.fromkeys(term for item in job['request'].get('hotword_lists', []) for term in item.get('terms', [])))
     if config.get('packet_version'):
         units = packet_policy.prepare(config, result, hotwords)
     else:
@@ -850,7 +878,7 @@ def register(app, api):
                                   topic_atoms=topics.sources(result) if item['topic_state'] != 'completed' else None,
                                   topic_run_id=item['id'])
         units = store.units(item['id'])
-        if item['config'].get('compact_workflow_version') != 1:
+        if item['config'].get('reading_plan_version') != 3 and item['config'].get('compact_workflow_version') != 1:
             for unit in units:
                 unit['_parts'] = store.parts(item['id'], unit['ordinal'])
         with db.connect() as c:
@@ -1011,7 +1039,7 @@ def register(app, api):
                 await asyncio.gather(manager.current, return_exceptions=True)
             return public_status(job_id)
 
-    @app.get(jobs + '/result', summary='读取优化稿 / Read optimized transcript', description=api.bilingual('读取已完成正文及不可变来源；阅读计划v2按议题边界冻结讲述片段，画面为关联资料。生成、检查及首轮小结尝试结束才可读和导出，未发布候选返回 409。新版流程对高风险改写保存复核结论或恢复原句，并记录处理方式。', 'Read completed source-backed prose in one SQLite snapshot; reading plan v2 fixes topic-bounded fragments with associated scenes. Generation, bounded checks and initial summary attempts must finish before publication; candidates return 409. complete means readable and exportable. Risky edits may be restored to their source wording before publication, with the review method recorded. Video paragraphs belong to one scene. Paragraph generation_method identifies model/basic_cleanup/mixed; nested group_summary and title_summary use their separate insight methods and fallback notices.'), operation_id='getOptimizedTranscript', tags=[TAG], response_model=OptimizedResult, responses=errors)
+    @app.get(jobs + '/result', summary='读取优化稿 / Read optimized transcript', description=api.bilingual('章节稿 v3 返回按时间排列的 chapters、带说话人的 paragraphs 和可选全片 topics，整稿完成后发布。读取已完成正文及不可变来源；阅读计划v2按议题边界冻结讲述片段，画面为关联资料。生成、检查及首轮小结尝试结束才可读和导出，未发布候选返回 409。新版流程对高风险改写保存复核结论或恢复原句，并记录处理方式。', 'Version 3 publishes chronological chapters, speaker turns and optional recording-wide topics together. Read completed source-backed prose in one SQLite snapshot; reading plan v2 fixes topic-bounded fragments with associated scenes. Generation, bounded checks and initial summary attempts must finish before publication; candidates return 409. complete means readable and exportable. Risky edits may be restored to their source wording before publication, with the review method recorded. Video paragraphs belong to one scene. Paragraph generation_method identifies model/basic_cleanup/mixed; nested group_summary and title_summary use their separate insight methods and fallback notices.'), operation_id='getOptimizedTranscript', tags=[TAG], response_model=OptimizedResult, responses=errors)
     def result(job_id: str, run_id: str = Query(..., pattern=r'^[a-f0-9]{32}$'), _: None = auth):
         with reader_lease(job_id), speaker_update_lock(job_id):
             owned(job_id, run_id)

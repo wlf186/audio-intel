@@ -91,7 +91,7 @@ def install(app, root, auth, manager, owned, parent, public_status, errors):
 
     def eligible(job_id, body):
         run = owned(job_id, body.run_id)
-        if run['config'].get('reading_plan_version') == 2:
+        if run['config'].get('reading_plan_version') in (2, 3):
             raise HTTPException(409, '议题与正文已绑定，请重新生成完整优化稿 / Topics are source-bound; regenerate the complete draft')
         if not run['published'] or run['calls_limit'] is None or run['config'].get('prompt_version') != engine.PROMPT_VERSION:
             raise HTTPException(409, '需要兼容的已发布稿及已记录预算，请重新优化 / Regenerate a compatible draft with a recorded budget')
@@ -109,6 +109,17 @@ def install(app, root, auth, manager, owned, parent, public_status, errors):
             return Response(status_code=304, headers={'ETag': etag})
         response.headers.update({'ETag': etag, 'Cache-Control': 'no-store'})
         value = topics.read(run_id)
+        if run['published'] and run['config'].get('reading_plan_version') == 3 and run['config']['analyze_topics']:
+            manuscript = engine.reading_result(parent(job_id)['result'], run_id)
+            chapters = {c['id']: c for c in manuscript['chapters']}
+            paragraphs = {p['id']: p for p in manuscript['paragraphs']}
+            def chapter_range(key):
+                chapter = chapters[str(key)]
+                refs = [s for pid in chapter['paragraph_ids'] for s in paragraphs[pid]['sources']]
+                return dict(start=chapter['start'], end=chapter['end'], timing_precision='segment', source_refs=refs)
+            value['result'] = {'topics': [dict(id=f'topic-{i}', title=t['title'], summary='',
+                ranges=[chapter_range(key) for key in t['chapters']]) for i, t in enumerate(manuscript['topics'])],
+                'unclassified': [], 'no_substantive_content': not any(p['text'] for p in paragraphs.values())}
         if not run['published']:
             value['result'] = None
         if include_outline and value['result']:

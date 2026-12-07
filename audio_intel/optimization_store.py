@@ -283,6 +283,11 @@ def create(job_id: str, key: str, regenerate: bool, config: dict, source_hash: s
             rollout.admitted(identifier, job_id, config, now)
             return identifier, False
         connection.executemany('INSERT INTO optimization_units(run_id,ordinal,source_json) VALUES(?,?,?)', [(identifier, i, encode({k: v for k, v in p.items() if k != '_parts'})) for i, p in enumerate(paragraphs)])
+        if config.get('reading_plan_version') == 3:
+            connection.execute('DELETE FROM optimization_followups WHERE job_id=?', (job_id,))
+            connection.commit()
+            rollout.admitted(identifier, job_id, config, now)
+            return identifier, False
         if config.get('prompt_version', 1) >= 6:
             from .optimization_engine import prepare_parts
             for ordinal, unit in enumerate(paragraphs):
@@ -363,6 +368,12 @@ def publish(run_id: str) -> bool:
         row = connection.execute("SELECT job_id FROM transcript_optimizations WHERE id=? AND state='running' AND completed_units=total_units AND review_state='completed' AND (summary_version IS NULL OR summary_state IN ('completed','partial')) AND topic_state IN ('not_requested','completed')", (run_id,)).fetchone()
         if not row:
             return False
+        candidate = connection.execute("SELECT source_hash,json_extract(config_json,'$.reading_plan_version') FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()
+        if candidate[1] == 3:
+            from .optimization_engine import source_hash
+            current = connection.execute('SELECT result_json FROM jobs WHERE id=?', (row['job_id'],)).fetchone()
+            if source_hash(json.loads(current[0])) != candidate[0]:
+                raise ValueError('Source changed; regenerate / 原稿已变化，请重新生成')
         connection.execute('DELETE FROM transcript_optimizations WHERE job_id=? AND published=1', (row['job_id'],))
         connection.execute("UPDATE transcript_optimizations SET published=1,state='succeeded',phase='complete',review_state='completed',revision=revision+1,updated_at=? WHERE id=?", (db.utcnow(), run_id))
         connection.commit()

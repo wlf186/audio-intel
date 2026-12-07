@@ -72,20 +72,20 @@ export function OptimizationControls({controller,video,topicsSupported=false,onR
   setup==='regenerate'&&canGenerate?'regenerate':setup==='resume'&&current?.budget_error?'resume':
   setup==='summaryRetry'&&retrySummary?'summaryRetry':undefined
  const description=run?.rewrite_mode?t('optimization.currentMode',{mode:t(`optimization.rewriteModes.${run.rewrite_mode}.label`)})+' · '+run.model:run?.model??''
- const openDraft=()=>{setOpen(false);onModeChange('optimized')}
+ const openDraft=()=>{setOpen(false);onModeChange(published?.reading_plan_version===3?'comparison':'optimized')}
  const close=()=>setOpen(false)
  const actions=<div className="optimization-actions">
   {jobId?<button className="button" aria-haspopup="dialog" aria-label={t('optimization.title')} aria-describedby={current?stateId:undefined} aria-expanded={open} onClick={show}>
    <Sparkles size={15}/>{t('optimization.title')}{current?<span id={stateId} className="optimization-trigger-state">{t(`optimization.states.${current.state}`)}</span>:null}
   </button>:null}
-  {topicsSupported&&published&&(!published.topic_state||published.topic_state==='not_requested')&&published.calls_limit!=null?<button className="button" disabled={!status?.enabled||busy} onClick={onRequestTopics}>{t('optimization.topics.generate')}</button>:null}
+  {topicsSupported&&published&&(!published.topic_state||published.topic_state==='not_requested')&&published.calls_limit!=null?<button className="button" disabled={!status?.enabled||busy} onClick={published.reading_plan_version===3?()=>{setRequestTopics(true);setSetup('regenerate');setOpen(true)}:onRequestTopics}>{t('optimization.topics.generate')}</button>:null}
   {children}
  </div>
  return <>
   <div className="optimization-toolbar">
    <div className="optimization-modes" role="group" aria-label={t('optimization.readingMode')}>
     <button aria-pressed={!controller.view} onClick={()=>onModeChange('original')}>{t('optimization.original')}</button>
-    <button aria-pressed={controller.mode==='optimized'} disabled={!published} onClick={()=>onModeChange('optimized')}>{t('optimization.draft')}</button>
+    {published?.reading_plan_version!==3&&<button aria-pressed={controller.mode==='optimized'} disabled={!published} onClick={()=>onModeChange('optimized')}>{t('optimization.draft')}</button>}
     <button aria-pressed={controller.compare} disabled={!published} onClick={()=>onModeChange('comparison')}>{t('optimization.compare')}</button>
    </div>
    {video?<div className="optimization-modes reading-layout-switch" role="group" aria-label={t('optimization.layout')}>

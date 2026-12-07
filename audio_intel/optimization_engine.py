@@ -322,11 +322,14 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
     failure = None
     capture = {}
     usage_token = provider.usage_capture.set(capture)
-    service_errors_token = provider.report_service_errors.set(config.get('joint_workflow_version') == 2)
+    service_errors_token = provider.report_service_errors.set(config.get('joint_workflow_version') == 2 or config.get('reading_plan_version') == 3)
     try:
         body = provider.request_body(config, payload)
         capture['request_bytes'] = len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode())
-        async with asyncio.timeout(120), client(config) as connection:
+        timeout = 120
+        if config.get('reading_plan_version') == 3:
+            timeout = max(timeout, min(480, 120 * body.get('max_completion_tokens', body.get('max_tokens', 4096)) / 4096))
+        async with asyncio.timeout(timeout), client(config) as connection:
             text = await provider.completion(connection, body, activity)
             capture['response_bytes'] = len(text.encode())
             observer = _verification_usage.get()
@@ -555,6 +558,9 @@ def reading_result(result: dict, run_id: str, *, complete: bool = False) -> dict
         raise ValueError('请等待优化完成后导出 / Export requires a completed draft')
     if source_hash(result, source_assignment_version=run['config'].get('source_assignment_version', 1)) != run['source_hash']:
         raise ValueError('原文已变化，请重新优化 / Source text changed; regenerate the draft')
+    if run['config'].get('reading_plan_version') == 3:
+        from .optimization_chapters import document
+        return document(result, run, units)
     current = {s['id']: s for s in result.get('segments', [])}
     scenes = deepcopy(result.get('video', {}).get('scenes', []))
     for scene in scenes:

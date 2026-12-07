@@ -53,6 +53,11 @@
       const text=copy.textContent
       if(!text.trim())continue
       const speech=paragraph.closest('.speech')
+      if(!speech){
+        const speaker=paragraph.parentElement.querySelector('b')?.textContent
+        lines.push((speaker?speaker+'：':'')+text)
+        continue
+      }
       const start=speech.querySelector('.clock summary').textContent
       const speaker=speech.querySelector('header strong').textContent
       lines.push('['+start+'] '+(speaker?speaker+'：':'')+text)

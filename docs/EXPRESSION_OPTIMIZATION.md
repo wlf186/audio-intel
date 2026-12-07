@@ -421,3 +421,13 @@ curl -H "Authorization: Bearer $API_KEY" -H "Idempotency-Key: $(uuidgen)" \
 Video JSON accepts the same options as an object. Example: `scripts/submit_video.py lecture.mp4 --optimize rewrite --analyze-topics --scene-min-change-percent 4`. Omit the optimization field for transcription alone. The job-specific optimization status includes a nullable `followup` while scheduling is pending or needs attention.
 
 The optional `expected_service` object binds an upload to the displayed `base_url` and `model`. A mismatch leaves the transcript available and asks the user to confirm the service in the results dialog.
+
+## 按时间章节阅读的对照稿（v3）
+
+在 API 进程环境设置 `AUDIO_INTEL_OPTIMIZATION_CHAPTERS=1` 后，新提交和转写后自动提交的优化采用章节流程。默认保留现行流程，验收后再启用。切换时按本项目的本地部署步骤运行。历史稿及暂停任务按各自的配置快照读取和恢复。
+
+自然润色、流畅重写和深度成稿共享时间章节。原稿可回听，对照页在桌面并列展示原话和整理后的对谈，手机按章展开原话。章内发言标明归属，目录显示讨论转折。视频每章可查看代表图及其他画面，导出遵照画面隐藏设置。请求议题分析时，全片议题链接至相应章节。
+
+短稿合并生成目录和正文。长稿分批整理，再统一目录。系统在提交前预估调用次数并沿用已验证的输出上限。结构异常有一次修复机会，遇到事实风险会合并检查相关发言。一次完成的批次保存一个检查点，暂停或重启后从检查点继续。完整发布前可使用原稿和上一次发布的对照稿。
+
+隔离对照可用 `scripts/benchmark_optimization_packets.py --chapters --saved-profile --verify-export`，按脚本帮助指定来源、档位、独立试验目录和配置数据库。记录首次下载耗时、各阶段调用、供应端 token 收据覆盖率和进程净写入。验收后可用 `scripts/observe_optimization_rollout.py --chapters start --revision <本地提交SHA>` 启用首批 20 个自然任务的独立观察，使用 `--chapters status` 读取状态。

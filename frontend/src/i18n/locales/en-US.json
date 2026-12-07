@@ -1,4 +1,10 @@
 {
+  "chapterReader": {
+    "more": "More frames",
+    "original": "Original",
+    "edited": "Edited transcript",
+    "read": "Read original"
+  },
   "uploadOptions": {
     "optimize": "Optimize after transcription",
     "remember": "Remember this choice. Pause or resume from the results.",

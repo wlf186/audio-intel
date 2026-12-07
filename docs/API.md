@@ -1201,3 +1201,13 @@ The optional revision header returns 412 when shared settings have changed since
 
 
 文档朗读分析 v3 在 `narration_options.skip_kinds` 中支持 `url`，新分析默认跳过网址。读取 `GET /api/v1/jobs/{job_id}/document/sections` 查看已完成章节及 `missing_chunks`。可对已完成章节调用 `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio`，接收支持 Range 的 MP3。
+
+### 章节对照稿 / Chapter manuscripts
+
+`GET /api/v1/jobs/{job_id}/transcript-optimization/result?run_id=…` 的 `reading_plan_version=3` 表示按时间排列的章节稿。每个 `chapters[]` 包含 `id,title,start,end,paragraph_ids,scene_ids`。按 `paragraph_ids` 从同一响应的 `paragraphs` 读取对谈与全部来源，按 `scene_ids` 查阅画面。可选 `topics[].chapters` 包含章节起始锚点，转为字符串后与章节 ID 对应。未发布候选返回 409。HTML 和 Word 继续使用原导出接口的 `text_version=comparison` 和 `optimization_id`。
+
+```sh
+curl -fsS -H "Authorization: Bearer ${AUDIO_INTEL_API_KEY}" \
+  "${AUDIO_INTEL_BASE_URL}/api/v1/jobs/${JOB_ID}/transcript-optimization/result?run_id=${RUN_ID}" |
+  python -c 'import json,sys; print([(c["start"], c["title"]) for c in json.load(sys.stdin)["chapters"]])'
+```

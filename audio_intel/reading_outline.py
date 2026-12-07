@@ -78,6 +78,19 @@ def _build(result: dict, catalogue: dict, titles: dict | None = None) -> dict:
 
 def sections(result: dict) -> list[dict]:
     """Reorder presentation only, keeping each image and paragraph exactly once."""
+    if result.get('chapter_directory'):
+        paragraphs = {p['id']: p for p in result['segments']}
+        frames = {s['id']: (i, s) for i, s in enumerate((result.get('video') or {}).get('scenes', []), 1)}
+        output = []
+        for chapter in result['chapter_directory']:
+            output.append({**chapter, 'chapter': True, 'paragraphs': [paragraphs[k] for k in chapter['paragraph_ids'] if k in paragraphs]})
+            images = [frames[k] for k in chapter['scene_ids'] if k in frames and frames[k][1].get('image') and
+                      k not in (result.get('video') or {}).get('export_hidden_scene_ids', [])]
+            for j, (number, scene) in enumerate(images):
+                output.append({**scene, 'id': 'frame:' + scene['id'], 'frame_scene_id': scene['id'], 'frame_number': number,
+                               'chapter_frame': True, 'gallery_start': j == 1, 'gallery_end': j > 0 and j == len(images)-1,
+                               'paragraphs': []})
+        return output
     outline = result.get('reading_outline')
     if outline and outline['version'] == 2:
         return block_sections(result, outline)
@@ -156,6 +169,8 @@ def block_sections(result: dict, outline: dict) -> list[dict]:
 def export_headings(result: dict, sections: list[dict]) -> dict[str, str]:
     """Visible export titles keyed by the same IDs as internal navigation."""
     outline = result.get('reading_outline')
+    if result.get('chapter_directory'):
+        return {c['id']: c['title'] for c in result['chapter_directory']}
     if not outline:
         return {}
     source_items = items_by_id(outline)

@@ -16,8 +16,8 @@ FILENAME = 'optimization-rollout.sqlite3'
 LOG = logging.getLogger(__name__)
 
 
-def ledger() -> Path:
-    return db.settings.log_dir / FILENAME
+def ledger(chapters: bool = False) -> Path:
+    return db.settings.log_dir / ('optimization-chapters-rollout.sqlite3' if chapters else FILENAME)
 
 
 def _scope() -> str:
@@ -26,10 +26,10 @@ def _scope() -> str:
     return hashlib.sha256(str(db.settings.database_path.resolve()).encode()).hexdigest()
 
 
-def start(revision: str) -> None:
+def start(revision: str, *, chapters=False) -> None:
     if not re.fullmatch(r'[a-f0-9]{40}', revision):
         raise ValueError('Use the full 40-character local deployment commit SHA')
-    path = ledger()
+    path = ledger(chapters)
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as connection, connection:
         path.chmod(0o600)
@@ -47,9 +47,9 @@ def start(revision: str) -> None:
             raise ValueError('A different deployment is recorded. Archive its ledger before starting another.')
 
 
-def _observe(operation) -> None:
+def _observe(operation, chapters=False) -> None:
     try:
-        path = ledger()
+        path = ledger(chapters)
         if not path.is_file():
             return
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True, timeout=1)) as conn, conn:
@@ -68,8 +68,9 @@ def _add(conn, run_id, job_id, mode, accepted):
 
 
 def admitted(run_id: str, job_id: str, config: dict, accepted: str) -> None:
-    if config.get('joint_workflow_version') == 2:
-        _observe(lambda conn: _add(conn, run_id, job_id, config['rewrite_mode'], accepted))
+    chapters = config.get('reading_plan_version') == 3
+    if chapters or config.get('joint_workflow_version') == 2:
+        _observe(lambda conn: _add(conn, run_id, job_id, config['rewrite_mode'], accepted), chapters)
 
 
 _COUNTER = {'paused': 'unexpected_pauses', 'user_paused': 'requested_pauses',
@@ -84,12 +85,17 @@ def _outcome(conn, run_id, state):
                      WHERE run_id=? AND last_outcome IS NOT ?''', (state, state, run_id, state))
 
 
+def observe_existing(operation):
+    for chapters in (False, True):
+        _observe(operation, chapters)
+
+
 def outcome(run_id: str, state: str) -> None:
-    _observe(lambda conn: _outcome(conn, run_id, state))
+    observe_existing(lambda conn: _outcome(conn, run_id, state))
 
 
 def resumed(run_id: str) -> None:
-    _observe(lambda conn: conn.execute(
+    observe_existing(lambda conn: conn.execute(
         "UPDATE runs SET resumes=resumes+1,last_outcome='queued' WHERE run_id=? AND last_outcome IS NOT 'queued'",
         (run_id,)))
 
@@ -103,11 +109,11 @@ def observe_export(job_id: str, run_id: str | None):
         yield
     except Exception as exc:
         status = getattr(exc, 'status_code', 500)
-        _observe(lambda conn: conn.execute('''UPDATE runs SET first_export=coalesce(first_export,?),
+        observe_existing(lambda conn: conn.execute('''UPDATE runs SET first_export=coalesce(first_export,?),
                      export_error=? WHERE run_id=? AND job_id=? AND export_error IS NOT ?''', (status, status, run_id, job_id, status)))
         raise
     else:
-        _observe(lambda conn: conn.execute('''UPDATE runs SET first_export=coalesce(first_export,200),
+        observe_existing(lambda conn: conn.execute('''UPDATE runs SET first_export=coalesce(first_export,200),
                      exported=1,export_recovered=(export_error IS NOT NULL)
                      WHERE run_id=? AND job_id=? AND (exported=0 OR (export_error IS NOT NULL AND export_recovered=0))''', (run_id, job_id)))
 
@@ -117,8 +123,8 @@ def reconcile(source: sqlite3.Connection) -> None:
     def scan(conn):
         started = conn.execute('SELECT started FROM deployment').fetchone()[0]
         for row in source.execute('''SELECT id,job_id,json_extract(config_json,'$.rewrite_mode'),created_at,state
-                    FROM transcript_optimizations WHERE created_at>=? AND json_extract(config_json,'$.joint_workflow_version')=2
-                    ORDER BY created_at,id LIMIT ?''', (started, LIMIT)):
+                    FROM transcript_optimizations WHERE created_at>=? AND json_extract(config_json,?)=?
+                    ORDER BY created_at,id LIMIT ?''', (started, '$.reading_plan_version' if chapters else '$.joint_workflow_version', 3 if chapters else 2, LIMIT)):
             run_id, job_id, mode, accepted, state = row
             _add(conn, run_id, job_id, mode, accepted)
             previous = conn.execute('SELECT last_outcome FROM runs WHERE run_id=?', (run_id,)).fetchone()
@@ -126,11 +132,12 @@ def reconcile(source: sqlite3.Connection) -> None:
                 continue
             if state in ('succeeded', 'failed', 'paused', 'deleting'):
                 _outcome(conn, run_id, {'succeeded': 'published', 'deleting': 'user_deleted'}.get(state, state))
-    _observe(scan)
+    for chapters in (False, True):
+        _observe(scan, chapters)
 
 
-def report() -> dict:
-    path = ledger()
+def report(*, chapters=False) -> dict:
+    path = ledger(chapters)
     if not path.exists():
         return {'active': False, 'observed': 0, 'target': LIMIT}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as conn:

@@ -137,6 +137,13 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
         update.set(qn('w:val'), 'true')
         document.settings.element.append(update)
         document.add_page_break()
+    if result.get('chapter_topics'):
+        document.add_heading('全片议题 / Topics', 2)
+        for topic in result['chapter_topics']:
+            line = document.add_paragraph(topic['title'] + '　')
+            for key in topic['chapters']:
+                add_link(line, titles[str(key)] + '　', str(key))
+    gallery = None
     frame_root = (output_dir / 'frames').resolve()
     for index, item in enumerate(sections):
         if 'topic_heading' in item:
@@ -146,18 +153,38 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
             for related in item['related_item_ids']:
                 add_link(document.add_paragraph(), '相关内容 / Related: ' + titles[related], related)
             continue
+        if item.get('chapter'):
+            gallery = None
+            paragraph = document.add_heading(titles[item['id']], 1)
+            bookmark(paragraph, item['id'], index+1)
+            document.add_paragraph(f"{timecode(item['start'])} – {timecode(item['end'])}")
+            fields = [('text', '阅读稿 / Edited transcript' if result.get('_optimized') else '原稿 / Original')]
+            if result.get('text_version') == 'comparison':
+                fields.insert(0, ('original_text', '原稿 / Original'))
+            cells = document.add_table(rows=1, cols=len(fields)).rows[0].cells
+            for cell, (key, title) in zip(cells, fields):
+                cell.paragraphs[0].add_run(title).bold = True
+                for row in item['paragraphs']:
+                    if key == 'text' and row.get('omitted'):
+                        continue
+                    for turn in row.get('original_turns', [row]) if key == 'original_text' else [row]:
+                        p = cell.add_paragraph()
+                        p.add_run(str(turn.get('speaker_label') or turn.get('speaker') or '') + ' ').bold = True
+                        p.add_run(turn.get(key if turn is row else 'text') or '')
+            continue
         if result.get('reading_outline') and not item.get('reading_resource'):
             paragraph = document.add_heading(titles[item['id']], 2)
             bookmark(paragraph, item.get('id', str(index)), index+1)
         if result.get('video'):
             title = (item.get('title_summary') or {}).get('title')
-            if item.get('image') and not result.get('reading_outline'):
+            if item.get('image') and not item.get('chapter_frame') and not result.get('reading_outline'):
                 frame = document.add_heading(level=1).add_run(f"画面 {item['frame_number']}" + (f" · {title}" if title else ''))
                 frame.font.color.rgb = muted
                 frame.bold = False
             elif title and not result.get('reading_outline'):
                 document.add_paragraph().add_run(title).font.color.rgb = muted
-            document.add_paragraph(f"{timecode(item['start'])} – {timecode(item['end'])}")
+            if not item.get('chapter_frame'):
+                document.add_paragraph(f"{timecode(item['start'])} – {timecode(item['end'])}")
             if item.get('reading_block') and item.get('frame_number'):
                 document.add_paragraph(f"关联画面 / Associated frame {item['frame_number']}")
             method = insight_label(item.get('title_summary') or {})
@@ -181,7 +208,19 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
                 picture = Image.from_file(stream)
                 scale = min(int(section.page_width - section.left_margin - section.right_margin) / picture.width, int(Mm(100)) / picture.height)
                 stream.seek(0)
-                document.add_picture(stream, width=int(picture.width * scale), height=int(picture.height * scale))
+                if item.get('chapter_frame'):
+                    if gallery is None:
+                        gallery = document.add_table(rows=0, cols=2)
+                        frame_index = 0
+                    if frame_index % 2 == 0:
+                        cells = gallery.add_row().cells
+                    cell = cells[frame_index % 2]
+                    frame_index += 1
+                    scale = min(scale, int(Mm(65)) / picture.width, int(Mm(45)) / picture.height)
+                    cell.paragraphs[0].add_run().add_picture(stream, width=int(picture.width*scale), height=int(picture.height*scale))
+                    cell.add_paragraph(timecode(item.get('frame_time') or item['start']))
+                else:
+                    document.add_picture(stream, width=int(picture.width * scale), height=int(picture.height * scale))
         if item.get('related_start') is not None:
             document.add_paragraph(f"相关文字 / Related text: {timecode(item['related_start'])}")
         for paragraph in item['paragraphs']:

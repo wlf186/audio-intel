@@ -761,3 +761,7 @@ English: No new database migration, automatic historical parse refresh or audio 
 
 SQLite v28 新增自动优化预约记录。升级前使用 SQLite 一致性备份，验收成功后清理该临时备份。历史转写和媒体继续使用原有数据。
 SQLite v28 adds pending optimization requests. Take a consistent database-only backup before upgrade and remove the temporary backup after deployment acceptance.
+
+### 章节稿试用与回切
+
+设置 `AUDIO_INTEL_OPTIMIZATION_CHAPTERS=1` 后，新优化任务使用章节稿协议。现有 SQLite 表保存任务快照与批次检查点，本次无需数据迁移。取消该设置并按部署流程重启可将新任务切回原流程。已提交任务继续使用各自版本，已发布稿可照常读取。首次启用前完成[章节稿隔离验收](EXPRESSION_OPTIMIZATION.md)，首批自然任务使用单独的观察记录。
