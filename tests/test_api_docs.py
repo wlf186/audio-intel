@@ -130,6 +130,29 @@ def test_optimization_openapi_examples_validate_and_describe_v2(tmp_path, monkey
     assert capability['asr']['transcript_optimization']['summaries']['automatic_fallback']
 
 
+def test_openapi_documents_current_manuscript_and_document_recovery(tmp_path, monkeypatch):
+    local = docs_settings(tmp_path)
+    monkeypatch.setattr(api_module, 'settings', local)
+    monkeypatch.setattr(db_module, 'settings', local)
+    schema = api_module.create_app().openapi()
+    description = schema['info']['description']
+    settings_path = '/api/v1/settings/transcript-optimization'
+    jobs_path = '/api/v1/jobs/{job_id}'
+    assert 'reading_plan_version=3' in description
+    assert 'hard_limit' in description
+    assert 'quality=compact' in description
+    assert 'missing_chunks' in description
+    assert 'get' in schema['paths'][settings_path + '/profiles']
+    assert 'put' in schema['paths'][settings_path + '/profiles/{profile_id}/default']
+    assert 'delete' in schema['paths'][settings_path + '/profiles/{profile_id}']
+    models = schema['components']['schemas']
+    assert 'profile_id' in models['EstimateRequest']['properties']
+    assert 'hard_limit' in models['CallEstimate']['properties']
+    assert {'chapters', 'topics'} <= models['OptimizedResult']['properties'].keys()
+    section_audio = schema['paths'][jobs_path + '/document/sections/{section_id}/audio']['get']
+    assert '206' in section_audio['responses']
+
+
 def test_swagger_is_fully_local_and_protected_by_csp(tmp_path, monkeypatch) -> None:
     local = docs_settings(tmp_path)
     monkeypatch.setattr(api_module, "settings", local)

@@ -2,11 +2,11 @@
 
 ## v0.1.49 之后的开发版 / Development after v0.1.49
 
-从 v0.1.49 的 SQLite v28 更新到 v29 时，停服并按[升级备份范围](#upgrade-backup-scope)备份数据库。重建前端，恢复原有服务并完成验收后清理此次临时备份。已经迁移到 v29 的实例仅更新 HTML 阅读器时无需额外升级备份。
+从 v0.1.49 的 SQLite v28 更新到 v29，或从尚无 `optimization_profiles` 表的开发版首次升级到多模型配置时，停服并按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性备份。即使已有 v29，仍会新增配置表并将原来保存的模型连接作为默认配置。已经完成这次配置迁移的实例，更新文档或 HTML 阅读器无需重复备份。重建需要更新的前端，恢复原有服务并完成验收后清理此次临时备份。
 
 新版首次读取浏览器导出偏好时会清除本地关键词规则。需要保留的规则请在升级前自行留存，升级后录入「资料库 → 脱敏规则」。资料包 v3 可迁移共享配置。已完成的 ASR 和文档 TTS 任务重新下载 HTML 即可使用新控件；要将新的跳读规则应用于旧书录音，需重新分析原件并提交新的合成任务。
 
-Upgrading from v0.1.49 to schema v29 requires a SQLite snapshot. Save any browser-local keyword rules before upgrading and enter them in the shared Library afterwards. Download existing transcripts or audiobooks again to get the current HTML controls.
+Take a consistent SQLite snapshot before upgrading from v0.1.49 or from a development database that lacks the `optimization_profiles` table, including existing schema v29 databases. The migration seeds the default profile from the saved model connection, when present. Save any browser-local keyword rules before upgrading and enter them in the shared Library afterwards. Download existing transcripts or audiobooks again to get the current HTML controls.
 
 ## 从 v0.1.48 升级至 v0.1.49 / Upgrading from v0.1.48 to v0.1.49
 
@@ -220,22 +220,13 @@ English: Choose the smallest necessary upgrade backup scope: no extra backup wit
 
 ## 表达优化默认调用预算 / Default optimization call cap
 
-升级后，新建和重新优化使用服务端为本任务计算的建议上限。以前依赖系统设置固定额度的脚本，可在创建请求中显式传 `max_llm_calls`。连接配置的旧字段仅供旧客户端读写，保存时省略会保留原值。既有任务按原额度和检查点继续，已迁移至当前数据库版本的实例无需额外升级备份。
+新建、重新优化及上传后预约的任务使用[章节稿](EXPRESSION_OPTIMIZATION.md#新建章节整理稿)。`max_llm_calls` 可调低本次额度，累计尝试受按原文长度计算的 `hard_limit` 限制。已发布旧稿保留原格式与导出，过时流程的未完成候选需要重新优化。现行章节任务可使用剩余额度从已保存的批次继续。
 
-New and regenerated drafts use their own recommended limit. Clients that relied on a fixed settings value can send `max_llm_calls` on each creation request. The deprecated connection field still round-trips for older clients. Existing runs resume with their saved limits and checkpoints. This policy change requires no data migration.
+New and regenerated drafts use the chronological chapter workflow. The preflight reports a source-length hard limit, and a per-run `max_llm_calls` override can lower it. Published legacy drafts remain readable and exportable. Regenerate obsolete unfinished candidates and continue compatible chapter runs from their saved checkpoints.
 
-### 表达优化联合生成上线与维护
+### 历史联合生成观察
 
-新建、重新优化及上传后预约的任务共用按实际上下文和输出上限分包的流程。三档编辑指令各自保留。已有稿件与暂停中的任务继续使用创建时的配置和检查点。应用数据库无需迁移，现有媒体无需复制。按下文重建前端、恢复原进程并验证历史稿和新稿的导出。
-
-维护窗口内可设置 `AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW=1` 并按原配置重启服务，使此后新建的任务使用历史规划器。恢复默认值后再次重启，可重新启用联合生成。已提交稿件的策略始终取自其持久化快照。
-
-部署验收完成后，可在与服务相同的数据和日志目录配置下，记录前 20 个自然提交的新任务。以下命令在项目根目录执行，状态可重复查询。观察记录只含有界的任务状态、错误类别及计数，保存在本机日志目录。结果指标以已完成、已观察到的事件为准。隔离的 Linux 进程写入对照中，建账写入 24 KiB，记录 20 个一次提交、发布并导出的任务共写入 1.56 MiB，最终文件为 16 KiB。第 21 个新任务的额外写入为零。该测量使用应用进程计数，SSD 控制器内部写放大未测量。
-
-```bash
-.runtime/api/bin/python scripts/observe_optimization_rollout.py start --revision "$(git rev-parse HEAD)"
-.runtime/api/bin/python scripts/observe_optimization_rollout.py status
-```
+历史联合生成流程的隔离 Linux 观察用例建账写入 24 KiB。记录 20 个一次提交、发布并导出的任务共写入 1.56 MiB，最终文件为 16 KiB。第 21 项没有额外写入。该计量来自应用进程。现行章节稿的观察命令和测量见[表达优化指南](EXPRESSION_OPTIMIZATION.md#按时间章节阅读的对照稿v3)。
 
 ## Local development and deployment
 
@@ -761,7 +752,3 @@ English: No new database migration, automatic historical parse refresh or audio 
 
 SQLite v28 新增自动优化预约记录。升级前使用 SQLite 一致性备份，验收成功后清理该临时备份。历史转写和媒体继续使用原有数据。
 SQLite v28 adds pending optimization requests. Take a consistent database-only backup before upgrade and remove the temporary backup after deployment acceptance.
-
-### 章节稿试用与回切
-
-设置 `AUDIO_INTEL_OPTIMIZATION_CHAPTERS=1` 后，新优化任务使用章节稿协议。现有 SQLite 表保存任务快照与批次检查点，本次无需数据迁移。取消该设置并按部署流程重启可将新任务切回原流程。已提交任务继续使用各自版本，已发布稿可照常读取。首次启用前完成[章节稿隔离验收](EXPRESSION_OPTIMIZATION.md)，首批自然任务使用单独的观察记录。

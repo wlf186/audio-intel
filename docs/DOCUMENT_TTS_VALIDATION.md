@@ -144,3 +144,7 @@ Frontend typechecking/i18n and production build, all platform/profile dependency
 Release preflight also exposed a Windows locale bug in the offline album-tag rollback reader. A cp1252-default regression reproduced both explicit rollback and replacement-failure recovery errors on Linux; reading the UTF-8 journal explicitly fixes them while retaining strict task/checksum comparisons. Native Windows CI validates the final fix. Public document links are also checked for inclusion in Git, so ignored local files cannot mask missing release targets.
 
 An English voice-clone incident was reproduced with the original reference and a recorded recovery seed. Removing two sentence spaces exhausted the 750-step budget. Restoring them gave natural EOS at 90, 91 and 101 steps across the three recorded recovery seeds. This comparison checks termination for the affected passage. The regression uses synthetic text to cover sentence spacing and packing limits.
+
+## Document chunk recovery and URL narration
+
+The development update adds verified chunk reuse and URL handling to document recovery. The real GPU generation-guard check on the updated implementation produced identical raw audio in all 30 matched normal-case pairs, with zero recovery calls. Median and P95 latency increased by 1.20% and 2.85% respectively, and maximum reported peak-memory change was below 0.001%. This comparison exercises normal generation. Separate regression cases cover gap reporting, recovery of missing chunks and access to already completed chapters.

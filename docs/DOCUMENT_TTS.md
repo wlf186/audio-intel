@@ -215,4 +215,4 @@ New jobs preserve whitespace between sentences packed into the same chunk. To ap
 
 新版朗读分析默认跳过可见网址。参考书目与网址可独立选择；旧导入可重新分析。CLI 的 `--narration-options` 文件可以传入 `{"skip_enabled":true,"skip_kinds":["url"]}` 以仅跳过网址。任务重试使用已保存设置。保留网址时，异常块可展开读出字符、符号与大小写；正文也可按句拆分恢复。每个原块共享三次额外调用。
 
-未完成章节在任务私有目录保留已验证音频，重试只补缺失块；已完成章节可经受鉴权的 `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio` 播放或下载，支持 Range。所有章节完成后可导出整书。
+未完成章节在任务私有目录保留已验证音频，重试只补缺失块。章节列表的 `missing_chunks` 记录缺失块的序号，从 1 开始编号。已完成章节可经鉴权接口 `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio` 播放或下载，支持 Range。整书下载在任务成功后开放，可选择原版或 32 kbps 轻量版 MP3 和 HTML。

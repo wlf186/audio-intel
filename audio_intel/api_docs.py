@@ -15,9 +15,9 @@ API_DESCRIPTION = r"""
 
 ## 文档朗读处理 / Document narration processing
 
-新文档预览接受 `narration_options` JSON 对象，文档任务提交接受同名 JSON 字符串表单字段。默认跳过有证据的 `page_number`、`note_reference`、`note_body`、重复页眉页脚与目录定位符，原文保留并在预览中区分样式；普通数字和参考文献条目保留。`natural_pauses` 默认开启，段落／章节增加 350／700 ms 静音，普通块间隔仍为 180 ms。API 的 `overrides` 使用原文 Unicode code point `[start,end)` 偏移及 `speak`／`skip`，最多 1000 项，必须绑定当前 `analysis_revision`。预览和提交选项必须一致；过期版本 409，非法范围 422。
+新文档预览接受 `narration_options` JSON 对象，文档任务提交接受同名 JSON 字符串表单字段。默认跳过有证据的 `page_number`、`note_reference`、`note_body`、重复页眉页脚、目录定位符与新版分析识别的网址，原文保留并在预览中区分样式；普通数字和参考文献条目保留。`natural_pauses` 默认开启，段落／章节增加 350／700 ms 静音，普通块间隔仍为 180 ms。API 的 `overrides` 使用原文 Unicode code point `[start,end)` 偏移及 `speak`／`skip`，最多 1000 项，必须绑定当前 `analysis_revision`。预览和提交选项必须一致；过期版本 409，非法范围 422。
 
-New previews accept a `narration_options` JSON object and document submissions accept the same options as a JSON form string. High-confidence page numbers, note references, note bodies, repeated running headers/footers and contents locators are skipped by default while retained in the annotated source preview. Ordinary numbers and bibliography entries remain. Natural pauses add 350/700 ms at paragraphs/chapters; ordinary chunks retain 180 ms. API-only range overrides use Unicode code-point offsets, not UTF-16 or byte offsets, and require the current analysis revision. Options are part of preview identity and idempotency. Capability discovery publishes categories and defaults; text windows return annotations and boundaries.
+New previews accept a `narration_options` JSON object and document submissions accept the same options as a JSON form string. High-confidence page numbers, note references, note bodies, repeated running headers/footers contents locators and visible URLs recognized in v3 analyses are skipped by default while retained in the annotated source preview. Ordinary numbers and bibliography entries remain. Natural pauses add 350/700 ms at paragraphs/chapters; ordinary chunks retain 180 ms. API-only range overrides use Unicode code-point offsets, not UTF-16 or byte offsets, and require the current analysis revision. Options are part of preview identity and idempotency. Capability discovery publishes categories and defaults; text windows return annotations and boundaries.
 
 旧导入可通过 `POST /api/v1/tts/document-imports/{identifier}/reanalyze`（必需 `Idempotency-Key`）显式重新分析，失败保留旧解析。新任务快照固定处理结果；旧任务、重试检查点和历史音频不自动改写。
 
@@ -665,11 +665,15 @@ Structural `auto` uses the character target only as a fallback for unstructured 
 
 New document jobs snapshot server-owned album metadata. Section, ZIP and complete MP3 exports share the document/voice/UTC-time album; selected sections have track order, complete audio has no section track number. Downloads stream on demand without stored complete exports. Historical jobs are not automatically retagged.
 
+章节列表通过 `missing_chunks` 标出需要补生成的块（从 1 开始编号）。重试复用已验证的块。通过鉴权接口 `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio` 可获取已完成章节，支持 Range。任务成功后，整书下载的 `complete` 和 `html_complete` 模式支持 `quality=compact`，按需输出 32 kbps 音频。
+
+Section status reports one-based `missing_chunks` when gaps are recorded. Retry reuses verified chunks. The authenticated section audio endpoint above supports MP3 byte ranges for completed chapters. After job success, complete MP3 and HTML downloads accept `quality=compact` to stream 32 kbps audio.
+
 ## 语音生成保护 / TTS generation guard
 
 单条、文档、序列及兼容 TTS 默认按内部文本块限制异常生成；8192 是生成上限，不是文档分段字数。未自然结束、空音频或非有限波形触发局部重试，每原始块最多额外 3 次；只在重试时清理符合条件的目录点线。重试次数通过日志跨文档资源恢复保留；手动任务重试开启新预算，序列仍完整重跑保存请求。
 
-Generation protection covers single, document, sequence and compatible TTS. Only invalid original chunks receive up to three extra singleton calls, with the same voice/reference and existing sampling parameters. Normal rows are preserved. Durable journals preserve the allowance through resource recovery. User-initiated retries start a new attempt; sequences replay the complete saved request. Exhaustion fails with `TtsGenerationGuardError`, retaining complete document sections and cleaning the incomplete section.
+Generation protection covers single, document, sequence and compatible TTS. Only invalid original chunks receive up to three extra singleton calls, with the same voice/reference and existing sampling parameters. Normal rows are preserved. Durable journals preserve the allowance through resource recovery. User-initiated retries start a new attempt. Sequences replay the complete saved request. If gaps remain at the end of a document job, `TtsGenerationGuardError` leaves completed sections and verified chunks available for retry.
 
 `tts_chunk_retry` 阶段以 `current/total`、`unit=attempt` 表示额外尝试，整体进度不倒退。详情/结果可选 `generation_guard` 包含 `version`、`checked_chunks`、`retried_chunks`、`retry_attempts`、`recovered_chunks`；不计历史复用段，字段缺失表示未记录，不能视为已检查。全局列表/SSE 仍仅摘要。
 
@@ -1526,26 +1530,28 @@ API_DESCRIPTION += '''
 
 ## 合并正文与细分小结 / Merged prose and fine insights
 
-所有通过验证的外接模型共用三档联合生成流程；来源保持说话人和画面归属。
+以下字段用于兼容历史稿。 / These fields describe compatible historical drafts.
+
+历史联合生成流程保持来源的说话人和画面归属。
 结果中 group_summary.subgroups 按来源顺序提供 id、start、end、小结和交付方式；
 小结轻量接口的 groups 仍使用正文 ordinal，并增加 d: 前缀的细分来源键。
-历史稿的 subgroups 为空，不重写旧稿。新稿在同一请求中生成正文和适用的标题、小结，对高风险正文另行复核。
+适用的历史版本在同一请求中生成正文、标题和小结，对高风险正文另行复核。更早的稿件可省略 subgroups。
 所有请求、自动修复和失败尝试仍计入同一运行的预算；暂停继续使用原来源和请求计划。
 
-All verified Chat Completions connections use the same source-bound planner for new drafts in all three modes.
+The historical joint workflow used a source-bound planner across all three modes.
 group_summary.subgroups carries ordered source IDs, times and insight metadata.
 The lightweight groups map adds d: prefixed fine IDs alongside body ordinals.
-Legacy drafts remain unchanged. New drafts generate prose and applicable titles and summaries together. Risky edits receive a separate review.
+Applicable historical versions requested prose, titles and summaries together and reviewed risky edits separately.
 All attempts still consume the same durable run allowance.
 
-三档新稿在段落上记录检查方式 review_details.method。
+历史稿可在段落上记录检查方式 review_details.method。
 local_check 表示本地规则检查，independent_model 表示独立模型复核，
 source_restored 表示部分或全部正文使用原句。完成独立模型复核时可另记 independent_model=true。
 independent_verdict 记录独立模型的原判（pass、fact 或 uncertain）；本地来源检查可另有判断。
 restored_spans 按 original_text 的 Unicode 码点给出左闭右开区间，candidate_outcome 表示恢复前的候选判断。
 restoration_reason 区分复核时间不足（deadline）、调用额度不足（call_budget）、无有效判断（missing_verdict）、候选存疑（uncertain）或事实差异（fact）。
 restored_elapsed_ms 表示从创建本次运行到记录恢复原文的实际经过毫秒数。
-单个句群或整段可恢复原话，段内其他改动仍可保留。历史稿按已存策略续跑，缺失的检查方式视为未知。
+单个句群或整段可恢复原话，段内其他改动仍可保留。已发布历史记录保留原字段，缺失的检查方式视为未知。
 
 Published paragraphs in all three rewrite modes can report review_details.method as
 local_check, independent_model or source_restored. The last value can cover part or all of a paragraph.
@@ -1831,6 +1837,8 @@ with httpx.Client(base_url=base, headers=headers, timeout=360) as client:
 
 ## 分组小结与画面标题 / Group summaries and scene titles
 
+本节适用于兼容的历史稿。 / This section applies to compatible historical drafts.
+
 正文策略 v7、小结策略 v2 与 SQLite v22 是独立版本。新建／重新优化先完成正文及复核，再生成小结与标题及必要的自动兜底，最后发布。旧 v1 小结保持原策略；用户暂停或服务重启后需显式继续。
 
 V2 gives each insight/reduction node at most three model requests and 60 seconds including transport retries: generate, repair explicit abnormalities, then extract literal keywords. Accepted source-matched, length-compliant keywords finish the item. Only if no usable keywords remain does local extraction select a bounded clause/phrase; a short group may fit in full. Long-scene fallback may select from saved reduction notes. Chinese summary/title limits remain 50/20 characters; word-separated languages use 30/10 words, and mixed scripts use proportional budgets.
@@ -1949,23 +1957,36 @@ Use actual original segment IDs belonging to one speaker. Missing enhanced audio
 
 API_DESCRIPTION += """
 
-## 来源请求包 / Source packets
+## 章节对照稿 / Chapter manuscripts
 
-所有已验证的模型共用来源分包、联合生成与按风险复核。正文、适用标题和小结可在同一请求交付；字段补全失败时标明原文摘录。档位、来源、议题及有效参数相同，模型名称不改变预估或首次分包。历史稿按已存策略继续。
+表达优化启用后，新建、重新优化和上传后预约均按时间章节生成正文。三档共用章界，章标题与可选议题随正文生成。推理结果存疑时，相关时间范围保留原话。已发布旧稿可照常阅读和导出，过时的未完成候选需要重新优化。
 
-All verified models share the source planner, joint generation and risk-based review. Failed insight fields may use a labelled excerpt from their own source. With identical input, mode, topic choice and effective limits, changing the model ID does not change the estimate or initial packing. Old drafts resume with their saved policy.
+New, regenerated and scheduled optimization runs use chronological chapters. Published results include `reading_plan_version=3` and `chapters[]`, with paragraph and scene IDs referring to the same result. Optional `topics[].chapters` holds chapter start anchors. The same chapters appear in HTML and Word comparisons. Published legacy drafts retain their saved formats.
 
-## 调用预算 / LLM call budget
+## 模型配置与调用预算 / Model profiles and LLM call budget
 
-新建和重新优化默认使用本次预估的建议上限，已包含重试余量。所有阶段及失败尝试共用本稿额度，继续和补试沿用余额。系统配置的旧字段仅供旧客户端读写。
-`POST /api/v1/jobs/{job_id}/transcript-optimization/estimate` 不调用模型，返回正常预估、最小及建议总上限。
-创建支持 `max_llm_calls` 一次性覆盖；继续与小结补试允许调高当前总上限，额度耗尽保留检查点并暂停。
-`GET .../usage?run_id=...` 返回实际尝试次数及阶段分布，历史未记录用量为null。
-预算不足返回409：`code=optimization_budget_insufficient`，附 `estimate`。队列／磁盘不足仍为429。
-配置 `max_output_tokens` 控制单次最大输出，默认4096；`context_length` 是输入加输出的客户端总预算。
-UI用K tokens（1K=1024），API用整数tokens；高级输出参数不得与显式上限冲突。
-新建表达优化按时间章节生成阅读稿。预估返回 estimated_calls（正常生成次数）和 hard_limit（包含失败、自动重试和继续的累计上限）。不足 7,000 字最多 3 次，50,000 字最多 10 次。对照页及 HTML/Word 保留原稿和画面。Kimi Coding 可使用 https://api.kimi.com/coding 及空的 extra_body。历史发布稿可按原格式导出。
-New and regenerated drafts use their recommended limit, including retry headroom. An explicit per-run limit takes precedence. All stages and failed attempts count toward the saved allowance. Resume and follow-up work share it. The deprecated connection setting is retained for older clients. Context includes input, output and safety allowance; UI uses K tokens while API fields use integer tokens. Estimate/usage endpoints and the executable example above show one-run overrides. All verified models use source packets sized to the configured context and output limits. Historical runs resume with their saved policy.
+在 `/api/v1/settings/transcript-optimization` 下，`GET /profiles` 返回配置和默认 ID，`PUT /profiles/{profile_id}/default` 设置已验证的默认项，`DELETE /profiles/{profile_id}` 归档非默认项。发现、验证和保存支持查询参数 `profile_id`，新建用 `new`，保存可传 `name`。预估、创建和音视频预约支持可选的 `profile_id`。省略时选择默认项，继续时使用原快照。
+
+`POST .../estimate` 不调用模型。章节稿返回计划调用数 `estimated_calls`、按原文长度计算的 `hard_limit` 和实际生效的 `max_llm_calls`。失败、自动重试和继续共用本稿额度。预算不足返回 409 和新的预估，准入不足返回 429。通过 `GET .../usage?run_id=...` 查询用量。
+
+List, select and archive saved profiles through the settings routes above. Estimate, create and upload follow-ups accept an optional `profile_id`. A resume uses the saved profile. Preflight is local and reports `estimated_calls` and a source-length `hard_limit`. An explicit `max_llm_calls` can lower the effective limit. Failed calls, retries and continuation share the run allowance. Context includes input, output and safety room, with a default output cap of 4096 tokens. The UI uses K tokens (1K = 1024).
+
+```python
+import os
+import httpx
+
+api_key = os.environ.get("AUDIO_INTEL_API_KEY", "")
+headers = {"Authorization": "Bearer " + api_key} if api_key else {}
+job_id = os.environ["JOB_ID"]
+profile_id = os.environ.get("OPTIMIZATION_PROFILE_ID")
+options = {"profile_id": profile_id} if profile_id else {}
+with httpx.Client(base_url=os.environ["AUDIO_INTEL_BASE_URL"], headers=headers) as client:
+    response = client.post(f"/api/v1/jobs/{job_id}/transcript-optimization/estimate",
+                           json=options)
+    estimate = response.raise_for_status().json()
+    print(estimate["estimated_calls"], estimate["hard_limit"], estimate["max_llm_calls"])
+```
+
 """
 
 
@@ -1973,7 +1994,7 @@ API_DESCRIPTION += """
 
 ## 全片议题 / Recording topics
 
-新稿 `analyze_topics:true` 使用阅读计划v2：先识别主议题，按原文偏移冻结讲述片段，再批量生成正文、复核和标题，统一发布。`GET .../result` 增加 `reading_plan_version`、`reading_blocks`，段落带 `reading_block_id`、`reading_topic_id`、`occurrence_id`；`GET .../summaries` 的 `blocks` 返回片段标题。画面仍是父任务中的关联资料，不增加视觉模型调用。
+章节稿使用 `analyze_topics:true` 随正文生成可选议题，发布结果的 `topics[].chapters` 指向章节锚点。以下为历史 v2 契约，在正文前识别议题并冻结讲述片段。`GET .../result` 增加 `reading_plan_version`、`reading_blocks`，段落带 `reading_block_id`、`reading_topic_id`、`occurrence_id`；`GET .../summaries` 的 `blocks` 返回片段标题。画面仍是父任务中的关联资料，不增加视觉模型调用。
 
 GET `.../transcript-optimization/topics?run_id=...&include_outline=true&outline_version=2` 返回来源偏移、时间精度、片段/段落ID与关联画面编号；`groups` 保留每次议题出现的位置，`merged_groups` 是显式合并投影。省略 `outline_version` 保持v1；ETag包含该选项。未发布内容不公开。
 
@@ -1981,7 +2002,7 @@ HTML/Word的 `organization:topic` 要求同任务已发布的 `optimization_id`�
 
 新阅读计划拒绝狭义 `/topics` 写入、预估、暂停、继续并返回409。需要更改议题时，对整个表达优化流程预估，再提交 `regenerate:true, analyze_topics:true`；旧成功稿保留到新稿发布。兼容的旧阅读计划仍支持 `/topics/estimate`、`/topics`、`/topics/pause`、`/topics/resume`；创建与继续要求Idempotency-Key，保留202/200/409/429语义和原预算。`summary_method:source_excerpt` 标记原文小结。`title_method:source_excerpt` 独立标记摘自所属原文的议题标题，历史记录保留原有字段。`usage.token_usage`缺失表示未知，字节数不是tokens。
 
-**English:** New topic-enabled workflows discover topics before freezing source-offset reading blocks and generating prose. Opt into outline_version=2 for chronological occurrences plus an explicit merged_groups projection; omitted versions remain v1. Result paragraphs carry stable reading block/topic/occurrence IDs; summaries.blocks contains their titles. HTML/Word accept merge_repeated_topics=false for source order or true to consolidate recurrences; omission preserves legacy organization. Images remain associated resources. Narrow topic operations return409 for source-bound plans: explicitly estimate and regenerate the complete draft. Previous successful drafts remain readable until publication. Compatible legacy workflows retain their auxiliary topic endpoints and idempotent submission contracts. Topic titles drawn verbatim from their assigned sources carry `title_method:source_excerpt`, independently of `summary_method`. Historical catalogues retain their original fields. Reads and exports make no model calls; unknown provider token counts remain null.
+Current chapter manuscripts link optional topics to chapter anchors in the published result. In historical v2 workflows, topic discovery precedes freezing source-offset reading blocks and generating prose. Opt into outline_version=2 for chronological occurrences plus an explicit merged_groups projection; omitted versions remain v1. Result paragraphs carry stable reading block/topic/occurrence IDs; summaries.blocks contains their titles. HTML/Word accept merge_repeated_topics=false for source order or true to consolidate recurrences; omission preserves legacy organization. Images remain associated resources. Narrow topic operations return409 for source-bound plans: explicitly estimate and regenerate the complete draft. Previous successful drafts remain readable until publication. Compatible legacy workflows retain their auxiliary topic endpoints and idempotent submission contracts. Topic titles drawn verbatim from their assigned sources carry `title_method:source_excerpt`, independently of `summary_method`. Historical catalogues retain their original fields. Reads and exports make no model calls; unknown provider token counts remain null.
 
 Executable example: `python3 scripts/optimize_transcript.py --url http://localhost:20815 --job JOB_ID --analyze-topics`
 """
