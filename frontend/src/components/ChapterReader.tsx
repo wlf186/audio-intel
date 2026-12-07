@@ -27,11 +27,11 @@ export function ChapterReader({job,result,query,speaker,illustrated,compare,onSe
  },[reveal,result])
  useEffect(()=>{if(target)jump(target.id)},[target])
  return <div ref={root} className="optimization-reader chapter-reader">{chapters.map(c=>{
-  const rows=c.paragraph_ids.flatMap(id=>paragraphs.get(id)||[]).filter(p=>speaker==='all'||p.speaker===speaker)
+  const rows=c.paragraph_ids.flatMap(id=>paragraphs.get(id)||[]).filter(p=>speaker==='all'||p.speaker===speaker||p.sources?.some(s=>sources.get(s.segment_id)?.speaker===speaker))
   if(!rows.length||query&&!([c.title,...rows.flatMap(p=>[p.text||'',p.original_text])].join(' ').toLowerCase().includes(query.toLowerCase())))return null
   const pictures=illustrated?c.scene_ids.flatMap(id=>frames.get(id)||[]).filter(s=>s.image&&!hiddenFrames.has(s.id)):[]
   const raw=rows.flatMap(p=>p.sources||[]).map((s,i)=><p key={i}><b>{sources.get(s.segment_id)?.speaker_label||sources.get(s.segment_id)?.speaker}</b> {highlightText(s.text,query)}</p>)
-  const body=rows.filter(p=>p.text).map(p=><p key={p.id}><b>{p.speaker_label||p.speaker}</b> {highlightText(p.text||'',query)}</p>)
+  const body=rows.filter(p=>p.text).map(p=><p key={p.id}>{p.review_details?.method==='source_restored'&&<small>{t('chapterReader.restored')}</small>} <b>{p.speaker_label||p.speaker}</b> {highlightText(p.text||'',query)}</p>)
   return <section key={c.id} data-chapter={c.id}><h3>{c.title}</h3><button className="button" onClick={()=>onSeek(c.start)}>{formatTime(c.start,false)} – {formatTime(c.end,false)}</button>
    {pictures[0]&&<Frame jobId={job.id} scene={pictures[0]}/>}
    {pictures.length>1&&<details><summary>{t('chapterReader.more')} ({pictures.length-1})</summary>{pictures.slice(1).map(s=><Frame key={s.id} jobId={job.id} scene={s}/>)}</details>}

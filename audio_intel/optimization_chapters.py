@@ -403,7 +403,11 @@ def document(result, run, units):
                 speaker=first['speaker'], speaker_label=segments[first['segment_id']].get('speaker_label'),
                 original_text=''.join(s['text'] for s in sources), sources=sources, segment_ids=list(dict.fromkeys(r['segment_id'] for r in span)),
                 scene_ids=[], text=turn['text'], omitted=not turn['text'], review_status='accepted', generation_method='model'))
-            if run['config'].get('chapter_body_version') and turn['text'] == paragraphs[-1]['original_text']:
+            if run['config'].get('chapter_body_version') == 4:
+                if any(r['speaker'] != first['speaker'] for r in span):
+                    paragraphs[-1].update(speaker=None, speaker_label=None)
+                paragraphs[-1]['generation_method'] = {'source_restored':'basic_cleanup','mixed':'mixed'}.get(turn['method'],'model')
+            elif run['config'].get('chapter_body_version') and turn['text'] == paragraphs[-1]['original_text']:
                 paragraphs[-1]['generation_method'] = None
             if turn.get('restored'):
                 paragraphs[-1]['review_details'] = dict(stage='review', method='source_restored',

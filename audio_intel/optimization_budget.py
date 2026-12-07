@@ -249,7 +249,7 @@ def estimate(config: dict, units: list[dict], hotwords: list[str], *, used: int 
     breakdown = {}
     if config.get('reading_plan_version') == 3:
         breakdown = {'generation': sum(u.get('text') is None for u in units),
-                     'directory': int(len(units) > 1 and 'chapter_directory' not in config)}
+                     'directory': int(config.get('chapter_body_version') != 4 and len(units) > 1 and 'chapter_directory' not in config)}
         topic_atoms = None
     elif config.get('joint_workflow_version') in (1, 2):
         breakdown = _joint_breakdown(config, units, hotwords, pending_insights, topic_run_id)

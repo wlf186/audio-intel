@@ -167,6 +167,8 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
                 for row in item['paragraphs']:
                     if key == 'text' and row.get('omitted'):
                         continue
+                    if key == 'text' and row.get('review_method') == 'source_restored':
+                        cell.add_paragraph('含原话整理 / Includes source wording')
                     for turn in row.get('original_turns', [row]) if key == 'original_text' else [row]:
                         p = cell.add_paragraph()
                         p.add_run(str(turn.get('speaker_label') or turn.get('speaker') or '') + ' ').bold = True

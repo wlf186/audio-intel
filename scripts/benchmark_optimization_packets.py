@@ -42,6 +42,7 @@ parser.add_argument('--usage', action='store_true', help='Request streamed token
 parser.add_argument('--integrated', action='store_true', help='Use the packet candidate profile; omit for the preserved baseline')
 parser.add_argument('--legacy', action='store_true', help='Select the maintenance rollback workflow in this trial only')
 parser.add_argument('--chapters', action='store_true', help='Run the chronological chapter workflow on the saved provider')
+parser.add_argument('--profile-id', help='Verified profile in the read-only configuration database')
 parser.add_argument('--saved-profile', action='store_true', help='Replay the saved provider configuration, including packet eligibility and output limit')
 parser.add_argument('--model', help='Verify another model on the saved endpoint, inside this isolated trial')
 parser.add_argument('--compact', action='store_true', help='Opt into the compact workflow in the isolated saved-profile trial')
@@ -93,6 +94,11 @@ else:
     path = args.configuration_db.resolve()
     connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
     config = json.loads(connection.execute('SELECT value_json FROM optimization_settings').fetchone()[0])
+    if args.profile_id:
+        row = connection.execute('SELECT value_json FROM optimization_profiles WHERE id=? AND archived=0', (args.profile_id,)).fetchone()
+        if not row or not json.loads(row[0]).get('verified_at'):
+            parser.error('Verified profile not found')
+        config = {**json.loads(row[0]), 'enabled':config.get('enabled')}
     key = connection.execute('SELECT api_key FROM optimization_credentials WHERE id=? AND base_url=?', (config.get('credential_ref'), config['base_url'])).fetchone()
     config.pop('credential_ref', None)
     config['_api_key'] = key[0] if key else ''
@@ -171,6 +177,17 @@ def memory_credential(profile):
         raise ValueError('Benchmark credential endpoint mismatch')
     return benchmark_key
 store.credential = memory_credential
+if args.chapters:
+    from audio_intel import optimization_engine
+    original_streamed = optimization_engine.streamed_text
+
+    async def capture_streamed(*arguments, **kwargs):
+        raw = await original_streamed(*arguments, **kwargs)
+        with (folder / 'model-responses.jsonl').open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(raw, ensure_ascii=False)+'\n')
+        return raw
+
+    optimization_engine.streamed_text = capture_streamed
 
 def io_counters():
     return {line.split(':')[0]: int(line.split(':')[1]) for line in Path('/proc/self/io').read_text().splitlines()}

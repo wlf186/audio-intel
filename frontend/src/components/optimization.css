@@ -237,3 +237,5 @@
 }
 
 .chapter-reader .video-frame img { max-height:min(34vh,300px); object-fit:contain; }
+
+.chapter-reader p { white-space:pre-wrap; }

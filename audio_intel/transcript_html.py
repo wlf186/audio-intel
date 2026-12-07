@@ -128,6 +128,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
                 for paragraph in section['paragraphs']:
                     if key == 'text' and paragraph.get('omitted'):
                         continue
+                    if not source_side and paragraph.get('review_method') == 'source_restored':
+                        add('<small>'+tr('含原话整理','Includes source wording')+'</small>')
                     role = 'original' if source_side else 'draft' if len(columns) == 2 else 'primary'
                     for turn in paragraph.get('original_turns', [paragraph]) if source_side else [paragraph]:
                         name = escape(str(turn.get('speaker_label') or turn.get('speaker') or ''))
@@ -248,7 +250,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     add(f'''<!doctype html><html lang="{locale}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'">
-<title>{title}</title><style>{css}.chapter-columns{{display:flex;gap:1.5rem}}.chapter-columns>*{{flex:1;min-width:0}}@media(max-width:959px){{.chapter-columns{{flex-direction:column-reverse}}}}</style></head><body class="{comparison_class}">
+<title>{title}</title><style>{css}.chapter-columns{{display:flex;gap:1.5rem}}.chapter-columns p{{white-space:pre-wrap}}.chapter-columns>*{{flex:1;min-width:0}}@media(max-width:959px){{.chapter-columns{{flex-direction:column-reverse}}}}</style></head><body class="{comparison_class}">
 <nav id="directory" data-hierarchical="{int(bool(result.get('reading_outline')))}"><b>{tr("目录","Contents")}</b><button id="closemenu" hidden>{tr("关闭","Close")}</button>{''.join(nav)}</nav>
 <main>
 <div class="tools" hidden>
