@@ -42,6 +42,8 @@ parser.add_argument('--usage', action='store_true', help='Request streamed token
 parser.add_argument('--integrated', action='store_true', help='Use the packet candidate profile; omit for the preserved baseline')
 parser.add_argument('--legacy', action='store_true', help='Select the maintenance rollback workflow in this trial only')
 parser.add_argument('--chapters', action='store_true', help='Run the chronological chapter workflow on the saved provider')
+parser.add_argument('--comparison-context', type=int, help='Limit isolated sample runs to the common input/output context')
+parser.add_argument('--comparison-output', type=int, help='Limit isolated sample runs to the common output capacity')
 parser.add_argument('--profile-id', help='Verified profile in the read-only configuration database')
 parser.add_argument('--saved-profile', action='store_true', help='Replay the saved provider configuration, including packet eligibility and output limit')
 parser.add_argument('--model', help='Verify another model on the saved endpoint, inside this isolated trial')
@@ -110,6 +112,11 @@ else:
         parser.error('--saved-profile requires an enabled provider')
     advanced = config.get('extra_body', {})
     config.setdefault('max_output_tokens', advanced.get('max_completion_tokens', advanced.get('max_tokens', 4096)))
+for cap, key in ((args.comparison_context,'context_length'),(args.comparison_output,'max_output_tokens')):
+    if cap is not None:
+        if not args.saved_profile or not 1024 <= cap <= config[key]:
+            parser.error('Common comparison budgets must fit the verified profile')
+        config[key] = cap
 if args.usage:
     config['extra_body'] = {**config.get('extra_body', {}), 'stream_options': {'include_usage': True}}
 if args.integrated:
