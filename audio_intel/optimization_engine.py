@@ -330,6 +330,9 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
         timeout = 120
         if config.get('reading_plan_version') == 3:
             timeout = max(timeout, min(480, 120 * body.get('max_completion_tokens', body.get('max_tokens', 4096)) / 4096))
+        if config.get('chapter_body_version') == 4:
+            # Keep the read-idle deadline while allowing a healthy stream to finish.
+            timeout = max(timeout, 300)
         async with asyncio.timeout(timeout), client(config) as connection:
             text = await provider.completion(connection, body, activity)
             capture['response_bytes'] = len(text.encode())

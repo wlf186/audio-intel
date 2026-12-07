@@ -101,3 +101,39 @@ def test_exhausted_outage_offers_regeneration(configured):
         assert client.get(url(identifier)).json()['candidate']['requires_regeneration']
         assert client.post(url(identifier)+'/resume',json={'run_id':run}).status_code == 409
         assert client.post(url(identifier),json={'regenerate':True},headers={'Idempotency-Key':'fresh-run-key'}).status_code == 202
+
+
+def test_slow_provider_overlaps_two_batches_and_preserves_source_order(configured, monkeypatch):
+    import asyncio
+    import json
+    from fastapi.testclient import TestClient
+    from audio_intel import api, optimization_engine as engine, optimization_budget as budget, optimization_store as store
+    from test_optimization import job, source, start, url, wait
+    assert manuscript.parallel_width(3, 90) == manuscript.parallel_width(9, 5) == 1
+    assert manuscript.parallel_width(9, 30) == 2
+    monkeypatch.setattr(manuscript, 'parallel_width', lambda *_: 2)
+    raw = source(60)
+    for row in raw['segments']:
+        row['text'] *= 10
+    store.save_settings({**store.settings(), 'max_output_tokens': 2048})
+    active = peak = 0
+    async def respond(config, payload):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        receipt = budget.reserve()
+        try:
+            targets = json.loads(payload['messages'][1]['content'])['chapters']
+            await asyncio.sleep(.01)
+            return {key: dict(title='预算', text=text) for key, text in targets.items()}
+        finally:
+            budget.finish(receipt,None)
+            active -= 1
+    monkeypatch.setattr(engine, 'structured', respond)
+    identifier = job(raw)
+    with TestClient(api.create_app()) as client:
+        assert start(client, identifier).status_code == 202
+        run = wait(client, identifier, lambda s: s['published'])['published']
+        assert peak == 2 and run['calls_used'] <= run['calls_limit']
+        result = client.get(url(identifier)+'/result',params={'run_id':run['id']}).json()
+        assert [r['segment_id'] for p in result['paragraphs'] for r in p['sources']] == list(range(60))

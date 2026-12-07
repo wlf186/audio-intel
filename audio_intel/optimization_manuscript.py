@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 import re
+import time
 from difflib import SequenceMatcher
 from itertools import groupby
 
@@ -142,78 +143,111 @@ def wording(source, candidate):
     return ''.join(edited), 'mixed'
 
 
+def chapter_value(spans, segments, raw):
+    value = {'turns': [], 'cuts': []}
+    for span in spans:
+        first = span[0]
+        at = first['at']
+        item = raw.get(str(at),{})
+        if not isinstance(item,dict):
+            item = {}
+        body, method = wording(dialogue(span,segments),item.get('text'))
+        turn = dict(at=at,text=body,method=method)
+        if method!='model':
+            turn['restored']='Uncertain source wording'
+        value['turns'].append(turn)
+        if at==first['chapter']:
+            title = item.get('title')
+            if not isinstance(title,str) or not title.strip():
+                title = '%02d:%02d' % divmod(int(first['start']),60)
+            value['cuts'].append(dict(at=at,title=title[:120],topic=item.get('topic')))
+    return value
+
+
+def parallel_width(count, first_seconds):
+    # Probe serially. Slow long jobs can overlap two independent batches.
+    return 2 if count >= 4 and first_seconds >= 20 else 1
+
+
 async def execute(run, result):
     config, run_id = run['config'], run['id']
     segments = {s['id']: s for s in result['segments']}
-    cuts, topics = [], {}
     units = store.units(run_id)
-    pending = [i for i,u in enumerate(units) if u['text'] is None]
+    pending = [i for i, unit in enumerate(units) if unit['text'] is None]
     available = min(len(pending), run['calls_limit'] - run['calls_used'])
     if pending and available <= 0 and not run['completed_units']:
         store.transition(run_id, 'failed', ('running',), '模型服务未返回正文且已达调用上限，请重新生成 / No response before the call limit; regenerate')
         return
-    selected = {pending[i*len(pending)//available] for i in range(available)}
-    for index, unit in enumerate(units):
-        spans = groups(unit['refs'])
-        if unit['text'] is not None:
-            value = json.loads(unit['text'])
-        else:
-            payload = request(config, spans, segments, run['hotwords'])
-            # Transport attempts on completed and resumed batches share the same allowance.
-            with db.connect() as connection:
-                used = connection.execute("SELECT count(*) FROM optimization_calls WHERE run_id=? AND node_key LIKE 'chapter-retry-%'", (run_id,)).fetchone()[0]
-                remaining = connection.execute("SELECT calls_limit-calls_used FROM transcript_optimizations WHERE id=?", (run_id,)).fetchone()[0]
+    selected = [pending[i * len(pending) // available] for i in range(available)]
+    selected_set = set(selected)
+
+    def save(index, raw):
+        value = chapter_value(groups(units[index]['refs']), segments, raw)
+        encoded = store.encode(value)
+        if not store.checkpoint(run_id, [(index, encoded)]):
+            raise asyncio.CancelledError()
+        units[index]['text'] = encoded
+
+    async def generate(index, retry=False):
+        spans = groups(units[index]['refs'])
+        payload = request(config, spans, segments, run['hotwords'])
+        key = ('chapter-retry-' if retry else 'chapter-') + str(index)
+        try:
+            with calls.scope(run_id, 'generation', key):
+                raw = await engine.structured(config, payload)
+        except provider.OutputLimitError as exc:
+            from .optimization_joint import complete_prefix
+            raw = complete_prefix(exc.partial, [str(span[0]['at']) for span in spans])
+        except provider.InvalidOutput:
             raw = {}
-            attempts = 0
-            if index in selected:
-                selected.remove(index)
-                # Leave one opportunity to resume after a provider-wide outage.
-                spare = remaining - len(selected)
-                reserve_resume = int(not selected and not run['completed_units'] and index == 0)
-                attempts = min(3 - min(2, used), max(1, spare - reserve_resume))
-            for attempt in range(attempts):
-                key = ('chapter-retry-' if attempt else 'chapter-')+str(index)
+        save(index, raw)
+
+    width, offset = 1, 0
+    while offset < available:
+        batch = selected[offset:offset + width]
+        started = time.monotonic()
+        outcomes = await asyncio.gather(*(generate(i) for i in batch), return_exceptions=True)
+        offset += len(batch)
+        if offset == 1:
+            width = parallel_width(available, time.monotonic() - started)
+        for index, error in zip(batch, outcomes):
+            if error is None:
+                continue
+            if not isinstance(error, (httpx.HTTPError, TimeoutError)) or not provider.retryable_failure(error):
+                raise error
+            width = 1
+            local_retries = 0
+            while True:
+                with db.connect() as c:
+                    remaining, completed = c.execute('SELECT calls_limit-calls_used,completed_units FROM transcript_optimizations WHERE id=?', (run_id,)).fetchone()
+                    retries = c.execute("SELECT count(*) FROM optimization_calls WHERE run_id=? AND node_key LIKE 'chapter-retry-%'", (run_id,)).fetchone()[0]
+                # Unsent batches get a first attempt. A short run keeps one chance
+                # to resume if the provider is still down after automatic recovery.
+                reserve = available - offset + int(available == 1 and not completed)
+                if max(local_retries, retries) >= 2 - int(available == 1 and not completed) or remaining <= reserve:
+                    if remaining == 0:
+                        if completed:
+                            save(index, {})
+                            break
+                        store.transition(run_id, 'failed', ('running',), '模型服务未恢复且已达调用上限，请重新生成 / Service unavailable at call limit; regenerate')
+                        return
+                    raise error
+                await asyncio.sleep(2 ** retries)
+                local_retries += 1
                 try:
-                    with calls.scope(run_id,'generation',key):
-                        raw = await engine.structured(config,payload)
+                    await generate(index, retry=True)
                     break
-                except provider.OutputLimitError as exc:
-                    from .optimization_joint import complete_prefix
-                    raw = complete_prefix(exc.partial, [str(span[0]['at']) for span in spans])
-                    break
-                except provider.InvalidOutput:
-                    raw = {}
-                    break
-                except (httpx.HTTPError,TimeoutError,provider.ReportedError) as exc:
+                except (httpx.HTTPError, TimeoutError) as exc:
                     if not provider.retryable_failure(exc):
                         raise
-                    if attempt + 1 >= attempts:
-                        if remaining <= attempts:
-                            if run['completed_units'] or index:
-                                break
-                            store.transition(run_id, 'failed', ('running',), '模型服务未恢复且已达调用上限，请重新生成 / Service unavailable at call limit; regenerate')
-                            return
-                        raise
-                    await asyncio.sleep(2**attempt)
-            value = {'turns': [], 'cuts': []}
-            for span in spans:
-                first = span[0]
-                at = first['at']
-                item = raw.get(str(at),{})
-                if not isinstance(item,dict):
-                    item = {}
-                body, method = wording(dialogue(span,segments),item.get('text'))
-                turn = dict(at=at,text=body,method=method)
-                if method!='model':
-                    turn['restored']='Uncertain source wording'
-                value['turns'].append(turn)
-                if at==first['chapter']:
-                    title = item.get('title')
-                    if not isinstance(title,str) or not title.strip():
-                        title = '%02d:%02d' % divmod(int(first['start']),60)
-                    value['cuts'].append(dict(at=at,title=title[:120],topic=item.get('topic')))
-            if not store.checkpoint(run_id,[(index,store.encode(value))]):
-                raise asyncio.CancelledError()
+                    error = exc
+
+    for index in pending:
+        if index not in selected_set:
+            save(index, {})
+    cuts, topics = [], {}
+    for unit in units:
+        value = json.loads(unit['text'])
         for cut in value['cuts']:
             cuts.append(dict(at=cut['at'],title=cut['title']))
             if config['analyze_topics'] and isinstance(cut.get('topic'),str) and cut['topic'].strip():
