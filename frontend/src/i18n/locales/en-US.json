@@ -1592,6 +1592,12 @@
     }
   },
   "optimization": {
+    "profiles": "Model profiles",
+    "addProfile": "Add model",
+    "profileName": "Profile name",
+    "defaultProfile": "Set as default",
+    "archiveProfile": "Archive profile",
+
     "viewOmittedSources": "View omitted source text",
     "budgetNotice": "Verification checks synthetic text and JSON generation, not the allocated context. Configure the actual Ollama context on its server.",
     "apiKey": "Model service API key",

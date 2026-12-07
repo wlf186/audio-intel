@@ -69,6 +69,7 @@ class OptimizationModelsResponse(BaseModel):
 
 
 class ConfigurationResponse(BaseModel):
+    profile_id: str | None = None
     token_usage_mode: Literal['automatic', 'include_usage', 'unavailable'] | None = Field(None, description='合成验证观察到的 Token 回传方式 / Token reporting observed during synthetic verification, null for older profiles.')
     max_llm_calls: int = Field(calls.LEGACY_SETTINGS_LIMIT, deprecated=True, description='为旧客户端回显的配置值。请使用任务预估读取本次上限。 / Legacy settings value. Read the run estimate for the effective cap.')
     max_output_tokens: int = Field(4096, description='单次最大输出tokens，受总上下文限制 / Per-call output ceiling in tokens, constrained by total context')
@@ -200,6 +201,7 @@ class OptimizationStatus(BaseModel):
 
 
 class CreateRequest(BaseModel):
+    profile_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     analyze_topics: bool = Field(False, strict=True, description='识别全片主要议题，正文与议题统一发布 / Discover source-bound recording topics before publication')
     model_config = ConfigDict(extra='forbid')
     max_llm_calls: int | None = Field(None, strict=True, ge=1, le=2147483647, description='本次调用总上限。新建或重新优化时省略即使用本次建议值。 / One-run call cap. Omit to use the recommended limit when creating or regenerating a draft.')
@@ -775,7 +777,7 @@ def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, lim
 def register(app, api):
     manager = Manager(api.settings)
     app.state.optimization_manager = manager
-    probes: dict[str, tuple[float, dict]] = {}
+    probes: dict[str, tuple[float, dict, str | None]] = {}
     probe_gate = asyncio.Semaphore(1)
     auth = Depends(api.require_api_key)
     root = '/api/v1/settings/transcript-optimization'
@@ -807,39 +809,72 @@ def register(app, api):
                 _managers.pop(key, None)
     app.router.lifespan_context = lifespan
 
+    def editing(profile_id):
+        if profile_id == 'new':
+            return {'max_llm_calls': calls.LEGACY_SETTINGS_LIMIT, 'enabled': False}
+        return store.selected_profile(profile_id)
+
+    @app.get(root + '/profiles', tags=[TAG])
+    def model_profiles(_: None = auth):
+        return {'default_id': store.settings().get('profile_id'),
+                'profiles': [{**public_configuration(item), 'name': item['name']} for item in store.profiles()]}
+
+    @app.put(root + '/profiles/{profile_id}/default', tags=[TAG])
+    async def default_profile(profile_id: str, _: None = auth):
+        async with manager.gate:
+            profile = store.selected_profile(profile_id)
+            if not profile.get('verified_at'):
+                raise HTTPException(409, 'Verify the model first')
+            store.save_settings(profile, profile_id=profile_id, make_default=True)
+            return public_configuration(store.settings())
+
+    @app.delete(root + '/profiles/{profile_id}', tags=[TAG])
+    async def archive_profile(profile_id: str, _: None = auth):
+        async with manager.gate:
+            if store.settings().get('profile_id') == profile_id:
+                raise HTTPException(409, 'Select another default first')
+            with db.connect() as connection:
+                if not connection.execute('UPDATE optimization_profiles SET archived=1 WHERE id=? AND archived=0', (profile_id,)).rowcount:
+                    raise HTTPException(404, 'Model profile not found')
+            return {'archived': True}
+
     @app.get(root, summary='读取优化配置 / Get optimization configuration', description=api.bilingual('读取 Chat Completions 连接与启用状态；密钥只返回是否配置。', 'Read the saved Chat Completions connection and key presence; never the key.'), operation_id='getOptimizationConfiguration', tags=[TAG], response_model=ConfigurationResponse, responses=errors)
     def configuration(_: None = auth):
         return public_configuration(store.settings())
 
     @app.post(root + '/discover', summary='获取模型 / Discover models', description=api.bilingual('可选获取兼容接口模型列表；失败仍可手动输入模型，不发送历史转写。', 'Optionally discover Chat Completions model IDs; manual IDs do not require discovery.'), operation_id='discoverOptimizationModels', tags=[TAG], response_model=OptimizationModelsResponse, responses=errors)
-    async def discover(body: Connection, _: None = auth):
+    async def discover(body: Connection, profile_id: str | None = None, _: None = auth):
         try:
             async with probe_gate:
-                return await asyncio.wait_for(engine.discover(connection_input(body, store.settings())), 30)
+                return await asyncio.wait_for(engine.discover(connection_input(body, editing(profile_id))), 30)
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
 
     @app.post(root + '/verify', summary='验证优化模型 / Verify optimization model', description=api.bilingual('330 秒内用内置示例验证正文、JSON 输出及 Token 回传能力。必要时追加一次合成用量探测。', 'Verify prose, JSON and token reporting with synthetic examples within 330 seconds, including at most one optional usage probe.'), operation_id='verifyOptimizationModel', tags=[TAG], response_model=ConfigurationResponseWithToken, responses=errors)
-    async def verify(body: ModelConnection, _: None = auth):
+    async def verify(body: ModelConnection, profile_id: str | None = None, _: None = auth):
         try:
-            value = connection_input(body, store.settings())
+            current = editing(profile_id)
+            bound_id = profile_id or current.get("profile_id")
+            value = connection_input(body, current)
             async with probe_gate:
                 profile = await asyncio.wait_for(engine.verify(value), 330)
             token = uuid.uuid4().hex
             for key in list(probes):
                 if probes[key][0] < time.monotonic() or len(probes) >= 16:
                     del probes[key]
-            probes[token] = (time.monotonic() + 600, profile)
+            probes[token] = (time.monotonic() + 600, profile, bound_id)
             return {**public_configuration(profile), 'verification_token': token}
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
 
     @app.put(root, summary='保存优化配置 / Save optimization configuration', description=api.bilingual('启用需要匹配且有效的验证凭证或未更改的已验证配置；关闭会暂停未完成工作。', 'Enabling requires a matching verified profile. Disabling pauses pending work.'), operation_id='saveOptimizationConfiguration', tags=[TAG], response_model=ConfigurationResponse, responses=errors)
-    async def save(body: SaveConfiguration, _: None = auth):
+    async def save(body: SaveConfiguration, profile_id: str | None = None, name: str | None = Query(None, min_length=1, max_length=128), _: None = auth):
         async with manager.gate:
-            current = store.settings()
+            current = editing(profile_id)
             probe = probes.get(body.verification_token or '')
-            profile = probe[1] if probe and probe[0] > time.monotonic() else current
+            if probe and (probe[0] <= time.monotonic() or probe[2] != (profile_id or current.get("profile_id"))):
+                raise HTTPException(409, "Verify this profile again")
+            profile = probe[1] if probe else current
             # A verify/save roundtrip may omit both the draft key and budget.
             candidate = connection_input(body, profile if probe else current)
             candidate.pop('enabled', None)
@@ -850,12 +885,13 @@ def register(app, api):
                 raise HTTPException(409, '请先验证所选模型 / Verify the selected model first')
             legacy_limit = candidate['max_llm_calls'] if 'max_llm_calls' in body.model_fields_set else current['max_llm_calls']
             value = {**(profile if verified else candidate), '_api_key': candidate['_api_key'], 'enabled': body.enabled, 'max_llm_calls': legacy_limit, 'max_output_tokens': candidate['max_output_tokens']}
-            store.save_settings(value)
+            identifier = uuid.uuid4().hex if profile_id == "new" else profile_id
+            store.save_settings(value, profile_id=identifier, name=name)
             manager.wake.set()
-            if not body.enabled:
+            if not store.settings().get("enabled"):
                 for job_id in store.summaries():
                     await manager.stop(job_id)
-            return public_configuration(store.settings())
+            return public_configuration(store.selected_profile(identifier))
 
     @app.get(jobs, summary='读取优化状态 / Get optimization status', description=api.bilingual('返回已发布稿与候选摘要、当前阶段及已保存检查进度；生成、有限检查及首轮小结尝试结束才发布。支持 ETag 轮询。', 'Return published/candidate summaries, workflow phase and persisted reviewed_parts/total_parts. Published means generation, bounded checks and initial summary attempts are complete. Supports ETag polling.'), operation_id='getOptimizationStatus', tags=[TAG], response_model=OptimizationStatus, responses=errors)
     def status(job_id: str, request: Request, response: Response, _: None = auth):
@@ -893,7 +929,7 @@ def register(app, api):
             item = owned(job_id, body.run_id)
             return remaining_estimate(item, body.max_llm_calls)
         try:
-            config, _, _ = new_run_plan(store.settings(), job, body.rewrite_mode, body.analyze_topics, body.max_llm_calls)
+            config, _, _ = new_run_plan(store.selected_profile(body.profile_id), job, body.rewrite_mode, body.analyze_topics, body.max_llm_calls)
         except (engine.ContextWindowError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
         return config['call_estimate']
@@ -903,8 +939,10 @@ def register(app, api):
         owned(job_id, run_id)
         return calls.usage(run_id)
 
-    async def enqueue(job_id, key, body):
-        settings = store.settings()
+    async def enqueue(job_id, key, body, snapshot=None):
+        settings = snapshot or store.selected_profile(body.profile_id)
+        if not store.settings().get("enabled") or (body.profile_id and not settings.get("verified_at")):
+            raise HTTPException(409, "Enable and verify the selected service")
         if not settings.get('enabled'):
             raise HTTPException(409, '请在系统状态启用表达优化 / Enable expression optimization in System')
         candidate = store.status(job_id)['candidate']
@@ -914,6 +952,7 @@ def register(app, api):
             with reader_lease(job_id), speaker_update_lock(job_id):
                 job = parent(job_id)
                 config, hotwords, units = new_run_plan(settings, job, body.rewrite_mode, body.analyze_topics, body.max_llm_calls)
+                config["requested_profile_id"] = body.profile_id
                 if body.estimate_fingerprint and body.estimate_fingerprint != config['call_estimate']['fingerprint']:
                     raise api.ApiProblem(409, 'optimization_estimate_stale', '来源或配置已变化，请刷新预估 / Source or configuration changed; refresh estimate', extras={'estimate': config['call_estimate']})
                 calls.admit(config['call_estimate'])
@@ -927,13 +966,13 @@ def register(app, api):
     async def dispatch_followup():
         async with manager.gate:
             with db.connect() as connection:
-                row = connection.execute("""SELECT f.job_id,f.options FROM optimization_followups f
+                row = connection.execute("""SELECT f.job_id,f.options,f.profile_snapshot FROM optimization_followups f
                     CROSS JOIN jobs j ON j.id=f.job_id WHERE f.error IS NULL AND f.retry_at<=?
                     AND j.state='succeeded' ORDER BY j.finished_at,j.id LIMIT 1""", (time.time(),)).fetchone()
             if row is None:
                 return
             try:
-                await enqueue(row['job_id'], 'automatic-' + row['job_id'], CreateRequest.model_validate_json(row['options']))
+                await enqueue(row['job_id'], 'automatic-' + row['job_id'], CreateRequest.model_validate_json(row['options']), json.loads(row['profile_snapshot']) if row['profile_snapshot'] else None)
             except Exception as exc:
                 retry = isinstance(exc, HTTPException) and exc.status_code == 429
                 delay = int((exc.headers or {}).get('Retry-After', 5)) if retry else 0
@@ -947,7 +986,7 @@ def register(app, api):
     async def create(job_id: str, body: CreateRequest, response: Response, idempotency_key: str = Header(..., alias='Idempotency-Key'), _: None = auth):
         key = api.validate_idempotency_key(idempotency_key)
         async with manager.gate:
-            if store.replay(job_id, key, body.regenerate, body.rewrite_mode if 'rewrite_mode' in body.model_fields_set else None, body.max_llm_calls, body.analyze_topics):
+            if store.replay(job_id, key, body.regenerate, body.rewrite_mode if 'rewrite_mode' in body.model_fields_set else None, body.max_llm_calls, body.analyze_topics, body.profile_id):
                 response.status_code = 200
                 return public_status(job_id)
             replayed = await enqueue(job_id, key, body)

@@ -5,11 +5,11 @@ import {optimizationPath,type CallEstimate,type RewriteMode} from '../lib/optimi
 
 export type BudgetChoice={limit?:number;fingerprint:string}
 type Props={
- jobId:string;runId?:string;mode:RewriteMode;analyzeTopics:boolean
+ jobId:string;runId?:string;profileId?:string;mode:RewriteMode;analyzeTopics:boolean
  adjust:boolean;onPlan:(plan:BudgetChoice|undefined)=>void
 }
 
-export function OptimizationBudget({jobId,runId,mode,analyzeTopics,adjust,onPlan}:Props){
+export function OptimizationBudget({jobId,runId,profileId,mode,analyzeTopics,adjust,onPlan}:Props){
  const {t}=useTranslation()
  const [estimate,setEstimate]=useState<CallEstimate>()
  const [override,setOverride]=useState<number>()
@@ -23,13 +23,13 @@ export function OptimizationBudget({jobId,runId,mode,analyzeTopics,adjust,onPlan
   setError('')
   void request<CallEstimate>(optimizationPath(jobId)+'/estimate',{
    method:'POST',signal:abort.signal,headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({rewrite_mode:mode,...(analyzeTopics?{analyze_topics:true}:{}),...(runId?{run_id:runId}:{})}),
+   body:JSON.stringify({profile_id:profileId,rewrite_mode:mode,...(analyzeTopics?{analyze_topics:true}:{}),...(runId?{run_id:runId}:{})}),
   }).then(value=>{
    if(![value.minimum_limit,value.recommended_limit,value.max_llm_calls].every(Number.isSafeInteger))throw new Error(t('optimization.estimateError'))
    if(!abort.signal.aborted)setEstimate(value)
   }).catch(cause=>{if(!abort.signal.aborted)setError((cause as Error).message)})
   return ()=>abort.abort()
- },[jobId,runId,mode,analyzeTopics,reload,t])
+ },[jobId,runId,profileId,mode,analyzeTopics,reload,t])
 
  const savedLimit=runId?estimate?.max_llm_calls:undefined
  const minimum=Math.max(1,estimate?.minimum_limit??1,savedLimit??1)

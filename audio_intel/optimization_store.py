@@ -96,6 +96,16 @@ def migrate(connection: sqlite3.Connection) -> None:
 
     from . import optimization_budget
     with connection:
+        connection.execute("""CREATE TABLE IF NOT EXISTS optimization_profiles (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, value_json TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)""")
+        saved = connection.execute("SELECT value_json FROM optimization_settings WHERE singleton=1").fetchone()
+        if saved:
+            config = json.loads(saved[0])
+            if config.get('model') and not config.get('profile_id'):
+                config['profile_id'] = uuid.uuid4().hex
+                connection.execute('INSERT INTO optimization_profiles(id,name,value_json) VALUES(?,?,?)',
+                                   (config['profile_id'], config['model'], encode(config)))
+                connection.execute('UPDATE optimization_settings SET value_json=? WHERE singleton=1', (encode(config),))
         optimization_budget.migrate(connection)
         from . import optimization_packet_store
         optimization_packet_store.migrate(connection)
@@ -130,10 +140,33 @@ def credential(config: dict) -> str:
     return row[1]
 
 
-def save_settings(value: dict) -> None:
+def profiles() -> list[dict]:
+    with db.connect() as connection:
+        rows = connection.execute('SELECT id,name,value_json FROM optimization_profiles WHERE archived=0 ORDER BY name,id').fetchall()
+    return [{**json.loads(row['value_json']), 'profile_id': row['id'], 'name': row['name']} for row in rows]
+
+
+def selected_profile(profile_id: str | None) -> dict:
+    current = settings()
+    if profile_id is None or current.get('profile_id') == profile_id:
+        return current
+    with db.connect() as connection:
+        row = connection.execute('SELECT value_json FROM optimization_profiles WHERE archived=0 AND id=?', (profile_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, 'Model profile not found')
+    return {**json.loads(row[0]), 'enabled': current['enabled']}
+
+
+def save_settings(value: dict, *, profile_id: str | None = None, name: str | None = None,
+                  make_default: bool = False) -> None:
     value = dict(value)
     with db.connect() as connection:
         connection.execute('BEGIN IMMEDIATE')
+        row = connection.execute('SELECT value_json FROM optimization_settings WHERE singleton=1').fetchone()
+        current = json.loads(row[0]) if row else {}
+        default_id = current.get('profile_id')
+        identifier = profile_id or default_id or uuid.uuid4().hex
+        value['profile_id'] = identifier
         if '_api_key' in value:
             key = value.pop('_api_key')
             reference = value.get('credential_ref')
@@ -143,12 +176,18 @@ def save_settings(value: dict) -> None:
             connection.execute('INSERT INTO optimization_credentials VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET api_key=excluded.api_key',
                                (reference, value['base_url'], key))
             value['credential_ref'] = reference
+        connection.execute("""INSERT INTO optimization_profiles(id,name,value_json) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
+            name=COALESCE(?,optimization_profiles.name),value_json=excluded.value_json""",
+            (identifier, name or value['model'], encode(value), name))
+        if profile_id and default_id and profile_id != default_id and not make_default:
+            connection.commit()
+            return
         connection.execute('INSERT INTO optimization_settings VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET value_json=excluded.value_json', (encode(value),))
         from .optimization_followup import SERVICE_CHANGED
-        connection.execute('UPDATE optimization_followups SET error=? WHERE error IS NULL AND (?=0 OR base_url IS NOT ? OR model IS NOT ?)',
+        connection.execute('UPDATE optimization_followups SET error=? WHERE error IS NULL AND (?=0 OR (profile_snapshot IS NULL AND (base_url IS NOT ? OR model IS NOT ?)))',
                            (SERVICE_CHANGED, bool(value.get('enabled')), value.get('base_url'), value.get('model')))
         # Keep credentials while any historical run can retry its insights.
-        connection.execute("DELETE FROM optimization_credentials WHERE id != COALESCE(?, '') AND id NOT IN (SELECT json_extract(config_json, '$.credential_ref') FROM transcript_optimizations WHERE json_extract(config_json, '$.credential_ref') IS NOT NULL)", (value.get('credential_ref'),))
+        connection.execute("DELETE FROM optimization_credentials WHERE id != COALESCE(?, '') AND id NOT IN (SELECT json_extract(profile_snapshot,'$.credential_ref') FROM optimization_followups WHERE json_extract(profile_snapshot,'$.credential_ref') IS NOT NULL) AND id NOT IN (SELECT json_extract(value_json,'$.credential_ref') FROM optimization_profiles WHERE json_extract(value_json,'$.credential_ref') IS NOT NULL) AND id NOT IN (SELECT json_extract(config_json, '$.credential_ref') FROM transcript_optimizations WHERE json_extract(config_json, '$.credential_ref') IS NOT NULL)", (value.get('credential_ref'),))
         connection.commit()
 
 
@@ -224,15 +263,16 @@ def snapshot(run_id: str) -> tuple[dict, list[dict]]:
         return run, _units(connection, run_id)
 
 
-def replay(job_id: str, key: str, regenerate: bool, rewrite_mode: str | None = None, max_llm_calls: int | None = None, analyze_topics: bool = False) -> bool:
+def replay(job_id: str, key: str, regenerate: bool, rewrite_mode: str | None = None, max_llm_calls: int | None = None, analyze_topics: bool = False, profile_id: str | None = None) -> bool:
     with db.connect() as connection:
         row = connection.execute('SELECT fingerprint FROM transcript_optimizations WHERE job_id=? AND key_hash=?', (job_id, digest(key))).fetchone()
     if row is None:
         return False
     override = {'max_llm_calls': max_llm_calls} if max_llm_calls is not None else {}
+    if profile_id: override['profile_id'] = profile_id
     if analyze_topics: override['analyze_topics'] = True
     fingerprints = [digest({'regenerate': regenerate, 'rewrite_mode': rewrite_mode or DEFAULT_MODE, **override})]
-    if rewrite_mode is None and max_llm_calls is None and not analyze_topics:
+    if rewrite_mode is None and max_llm_calls is None and not analyze_topics and not profile_id:
         fingerprints.append(digest({'regenerate': regenerate}))
     if row['fingerprint'] not in fingerprints:
         raise HTTPException(409, 'Idempotency key conflict')
@@ -243,7 +283,7 @@ def create(job_id: str, key: str, regenerate: bool, config: dict, source_hash: s
     import shutil
     if '_api_key' in config or 'api_key' in config:
         raise ValueError('Task snapshots cannot contain credentials')
-    fingerprint = digest({'regenerate': regenerate, **({'analyze_topics': True} if config.get('analyze_topics') else {}), **({'rewrite_mode': config['rewrite_mode']} if 'rewrite_mode' in config else {}), **({'max_llm_calls': config['call_limit_override']} if config.get('call_limit_override') is not None else {})})
+    fingerprint = digest({'regenerate': regenerate, **({'profile_id': config['requested_profile_id']} if config.get('requested_profile_id') else {}), **({'analyze_topics': True} if config.get('analyze_topics') else {}), **({'rewrite_mode': config['rewrite_mode']} if 'rewrite_mode' in config else {}), **({'max_llm_calls': config['call_limit_override']} if config.get('call_limit_override') is not None else {})})
     key_hash = digest(key)
     with db.connect() as connection:
         connection.execute('BEGIN IMMEDIATE')

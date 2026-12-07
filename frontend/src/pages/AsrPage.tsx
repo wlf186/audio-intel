@@ -10,6 +10,7 @@ import {TopicDirectory} from '../components/TopicDirectory'
 import {SceneDetection} from '../components/SceneDetection'
 import {OptimizationReader} from '../components/OptimizationReader'
 import {request} from '../lib/api'
+import {ProfileChoice} from '../components/OptimizationProfiles'
 import {readAutoOptimize,saveAutoOptimize,readRewriteMode,saveRewriteMode,readAnalyzeTopics,saveAnalyzeTopics,rewriteModes,needsServiceNotice,optimizationSettingsPath,type OptimizationConfiguration,type FollowupOptions,type RewriteMode} from '../lib/optimization'
 import {SceneDetectionFields,SceneModeChoice,SceneDetailChoice} from '../components/SceneDetectionFields'
 import {loadSceneDetail,saveSceneDetail,type SceneDetail,loadSceneMode,saveSceneMode,loadDetection,saveDetection,detectionDefaults,validDetection,type SceneDetectionSettings} from '../lib/sceneDetection'
@@ -221,7 +222,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const invalidScene=sceneMode==='custom'&&Boolean(isVideoTab&&sceneSettings&&sceneCapability&&!validDetection(sceneSettings,sceneCapability))
   const savedOptions=locked?.params.optimization_after_transcription as FollowupOptions|undefined
   const wantsOptimization=locked?Boolean(savedOptions):autoOptimize
-  const options:FollowupOptions|undefined=followupSupported&&wantsOptimization?(savedOptions??{...(connection?.enabled?{expected_service:{base_url:connection.base_url,model:connection.model}}:{}),rewrite_mode:rewriteMode,analyze_topics:Boolean(topicsSupported&&topics)}):undefined
+  const options:FollowupOptions|undefined=followupSupported&&wantsOptimization?(savedOptions??{...(connection?.enabled?{profile_id:connection.profile_id,expected_service:{base_url:connection.base_url,model:connection.model}}:{}),rewrite_mode:rewriteMode,analyze_topics:Boolean(topicsSupported&&topics)}):undefined
   const waitingForConfiguration=Boolean(options&&!locked&&!connection?.enabled)
   useEffect(()=>{
     if(view==='results'){setSceneDraft(undefined);return}
@@ -797,7 +798,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           {options?<><label>{t('optimization.chooseMode')}<select value={options.rewrite_mode} onChange={event=>{const mode=event.target.value as RewriteMode;setRewriteMode(mode);saveRewriteMode(mode)}}>
             {rewriteModes.map(mode=><option key={mode} value={mode}>{t(`optimization.rewriteModes.${mode}.label`)}</option>)}</select></label>
             {topicsSupported?<SettingToggleRow id="asr-auto-topics" label={t('optimization.topics.option')} description={t('optimization.topics.help')} checked={options.analyze_topics} onChange={value=>{setTopics(value);saveAnalyzeTopics(value)}}/>:null}
-            {!locked?(connectionError?<p role="alert">{connectionError} <button className="button" onClick={()=>setReloadConnection(n=>n+1)}>{t('common.actions.retry')}</button></p>:!connection?<p role="status">{t('common.states.loading')}</p>:connection.enabled?<p>{t('optimization.model')} · {connection.model}{needsServiceNotice(connection.base_url)?<> · {connection.base_url}<br/>{t('optimization.metrics.serviceNotice')}</>:null}</p>:<p>{t('uploadOptions.unavailable')} <a href="#system">{t('optimization.configure')}</a></p>):null}
+            {!locked?(connectionError?<p role="alert">{connectionError} <button className="button" onClick={()=>setReloadConnection(n=>n+1)}>{t('common.actions.retry')}</button></p>:!connection?<p role="status">{t('common.states.loading')}</p>:connection.enabled?<div><ProfileChoice value={connection} onChange={setConnection}/>{needsServiceNotice(connection.base_url)?<> · {connection.base_url}<br/>{t('optimization.metrics.serviceNotice')}</>:null}</div>:<p>{t('uploadOptions.unavailable')} <a href="#system">{t('optimization.configure')}</a></p>):null}
           </>:null}
         </fieldset>:null}
         {isVideoTab&&sceneCapability&&sceneSettings?<fieldset className="upload-followup" disabled={busy||Boolean(locked)}>

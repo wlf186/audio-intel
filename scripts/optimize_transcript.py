@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', required=True)
     parser.add_argument('--job', required=True)
+    parser.add_argument('--profile-id', help='Saved external model profile for a new draft or estimate')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--regenerate', action='store_true', help='Explicitly replace the candidate; retain the published draft until success')
     mode.add_argument('--resume', action='store_true', help='Resume a candidate using its saved policy and checkpoints')
@@ -32,6 +33,8 @@ def main():
     args = parser.parse_args()
     if args.max_llm_calls is not None and (args.usage or not 1 <= args.max_llm_calls <= 2147483647):
         parser.error('--max-llm-calls requires 1–2147483647 and applies to preflight, creation or resume')
+    if args.profile_id and (args.usage or args.resume):
+        parser.error("Existing drafts retain their saved model")
     if args.resume and (args.rewrite_mode or args.analyze_topics):
         parser.error('--resume uses the saved mode; use --regenerate to change it')
     if args.phase == 'review' and not args.resume:
@@ -53,6 +56,8 @@ def main():
         return
     limit = {'max_llm_calls': args.max_llm_calls} if args.max_llm_calls is not None else {}
     options = dict(limit)
+    if args.profile_id:
+        options["profile_id"] = args.profile_id
     if args.analyze_topics:
         options['analyze_topics'] = True
     if args.rewrite_mode:

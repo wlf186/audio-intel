@@ -433,3 +433,7 @@ The optional `expected_service` object binds an upload to the displayed `base_ur
 隔离对照可用 `scripts/benchmark_optimization_packets.py --chapters --saved-profile --verify-export`，按脚本帮助指定来源、档位、独立试验目录和配置数据库。记录首次下载耗时、各阶段调用、供应端 token 收据覆盖率和进程净写入。验收后可用 `scripts/observe_optimization_rollout.py --chapters start --revision <本地提交SHA>` 启用首批 20 个自然任务的独立观察，使用 `--chapters status` 读取状态。
 
 2026-12-07 的真实 9B 验收保留了生产默认设置。实验开关下的新任务按同一人的连续发言定位模型引用的原文，再应用通过检查的替换。三档短音频和视频都已导出，指定长稿三档均在引文核对后暂停，短音频的编辑也集中在开头。完整耗时、调用数、token、写入及质量抽查见[三档真实验收记录](EXPRESSION_OPTIMIZATION_THREE_MODE_VALIDATION.md#时间章节稿-v3-的真实-9b-验收2026-12-07)。
+
+## 外接模型配置
+
+在「系统状态 → 表达优化 → 模型配置」选择「添加模型」，填写名称、地址和模型 ID，验证后保存。保存第二款模型会保留原默认项。可将已验证配置设为默认，或归档其他配置。任务设置和上传页可单次选择模型。已提交任务沿用服务快照。每份配置单独保存凭据，同地址的其他配置不会继承密钥。

@@ -1211,3 +1211,7 @@ curl -fsS -H "Authorization: Bearer ${AUDIO_INTEL_API_KEY}" \
   "${AUDIO_INTEL_BASE_URL}/api/v1/jobs/${JOB_ID}/transcript-optimization/result?run_id=${RUN_ID}" |
   python -c 'import json,sys; print([(c["start"], c["title"]) for c in json.load(sys.stdin)["chapters"]])'
 ```
+
+### 表达优化模型配置
+
+在现有设置路径 `/api/v1/settings/transcript-optimization` 下，`GET /profiles` 返回配置列表和 `default_id`，`PUT /profiles/{id}/default` 设置默认模型，`DELETE /profiles/{id}` 归档非默认配置。发现、验证和保存支持查询参数 `profile_id`，新增时使用 `new`，保存时可传 `name`。省略配置选择沿用默认项。预估、创建及上传的 `optimization_after_transcription` 均支持可选的 `profile_id`。

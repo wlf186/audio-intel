@@ -213,3 +213,23 @@ def test_verification_negotiates_usage_only_on_synthetic_requests(monkeypatch, b
     new_request = provider.request_body(verified, {'messages':[]})
     assert bool(new_request.get('stream_options', {}).get('include_usage')) == (mode == 'include_usage')
     assert not provider.request_body(config, {'messages':[]}).get('stream_options', {}).get('include_usage')
+
+
+def test_profiles_isolate_credentials_and_default(local):
+    with TestClient(api.app) as client:
+        store.save_settings({**CONFIG, 'enabled': True, 'verified_at': 'verified', '_api_key': 'first'})
+        first = store.settings()
+        second = 'b' * 32
+        store.save_settings({**CONFIG, 'enabled': True, 'verified_at': 'verified', '_api_key': 'second'},
+                            profile_id=second, name='Alternative')
+        catalog = client.get(ROOT + '/profiles').json()
+        assert catalog['default_id'] == first['profile_id']
+        assert len(catalog['profiles']) == 2
+        assert all('credential_ref' not in p and 'api_key' not in p for p in catalog['profiles'])
+        assert store.credential(store.selected_profile(second)) == 'second'
+        assert client.put(ROOT + '/profiles/' + second + '/default').status_code == 200
+        assert store.settings()['profile_id'] == second
+        assert store.credential(first) == 'first'
+        assert client.delete(ROOT + '/profiles/' + first['profile_id']).is_success
+        assert len(store.profiles()) == 1
+        assert store.credential(first) == 'first'
