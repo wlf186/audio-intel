@@ -11,7 +11,9 @@ from audio_intel import api, db, optimization_engine as engine, optimization_sto
 from audio_intel import optimization_topics as topics, optimization_budget as calls
 from test_optimization import configured, job, source, url, wait
 from test_voiceprint_groups_exports import local
+from historical_optimization import historical_optimization
 
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 @pytest.fixture
 def model(configured, monkeypatch):

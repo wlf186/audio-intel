@@ -112,7 +112,7 @@ export function OptimizationControls({controller,video,topicsSupported=false,onR
      </RunProgress>}
      <OptimizationUsage key={run.id} jobId={jobId} run={run}/>
      {run.error?<p className="error" role="alert">{run.error}</p>:null}
-     {run.requires_regeneration?<p>{t('optimization.oldPolicy')}</p>:null}
+     {run.requires_regeneration&&!run.error?<p>{t('optimization.oldPolicy')}</p>:null}
      {run.published&&Boolean(run.needs_review_units||run.uncertain_units||run.unavailable_units)?<p className="optimization-attention">{t('optimization.checkWarnings',{facts:run.needs_review_units??0,uncertain:run.uncertain_units??0,unavailable:run.unavailable_units??0})}</p>:null}
      {run.published&&summaries?.version&&Boolean(activeSummary||retrySummary||keywords||extracts)?<div className="optimization-summary-report">
       {activeSummary||retrySummary?<><p>{t('optimization.summaryProgress',{

@@ -16,6 +16,9 @@ from audio_intel import optimization_provider as provider, optimization_store as
 from audio_intel import optimization_summary_policy as summaries
 from test_optimization import PROFILE, job, start, url, wait
 from test_voiceprint_groups_exports import local
+from historical_optimization import historical_optimization
+
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 
 def transcript(count=1, *, length=1, video=False):

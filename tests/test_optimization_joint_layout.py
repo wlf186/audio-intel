@@ -11,7 +11,9 @@ from audio_intel import optimization_provider as provider, optimization_store as
 from test_optimization import PROFILE, job, url, wait
 from test_optimization_joint_runner import window_response
 from test_voiceprint_groups_exports import local
+from historical_optimization import historical_optimization
 
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 @pytest.mark.parametrize('topics_enabled,automatic', [(False, False), (False, True), (True, False)])
 def test_production_video_layout_and_exports(local, monkeypatch, topics_enabled, automatic):

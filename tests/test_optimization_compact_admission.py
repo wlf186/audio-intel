@@ -11,7 +11,9 @@ from audio_intel import api, db, optimization_budget as budget, optimization_sto
 from audio_intel import optimization_engine as engine, optimization_packet_policy as policy
 from test_optimization import PROFILE, job, source, url, wait
 from test_voiceprint_groups_exports import local
+from historical_optimization import historical_optimization
 
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 @pytest.fixture(autouse=True)
 def legacy_compact_policy(monkeypatch):

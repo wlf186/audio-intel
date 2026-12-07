@@ -16,6 +16,9 @@ from audio_intel import api, db, optimization_api as routes, optimization_engine
 from audio_intel.transcript_export import TranscriptExportRequest, optimized_export_result, format_transcript
 from audio_intel import transcript_docx, transcript_html
 from test_optimization import configured, local, job, source, start, url, wait, PROFILE
+from historical_optimization import historical_optimization
+
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 
 def test_summary_round_precedes_publication_and_uses_source(configured, monkeypatch):

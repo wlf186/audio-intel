@@ -1,6 +1,12 @@
 from audio_intel.optimization_sources import scene_reading_groups
 
 
+import pytest
+from historical_optimization import historical_optimization
+
+pytestmark = pytest.mark.usefixtures('historical_optimization')
+
+
 def test_scene_sources_follow_original_assignment_and_keep_offsets():
     result = {'segments': [{'id': 1, 'speaker': 's0', 'text': '你好世界', 'start': 0, 'end': 4,
                             'words': [{'text': '你好', 'start': 0, 'end': 2},

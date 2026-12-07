@@ -10,6 +10,9 @@ import pytest
 from audio_intel import api, db, optimization_engine as engine, optimization_store as store
 from test_voiceprint_groups_exports import local
 from test_optimization import PROFILE, configured, job, source, start, url, wait
+from historical_optimization import historical_optimization
+
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 
 def test_new_content_cannot_export_until_unified_check_finishes(configured, monkeypatch):

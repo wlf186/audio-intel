@@ -19,7 +19,9 @@ from audio_intel import optimization_store as store, optimization_summaries as i
 from audio_intel import optimization_summary_policy as policy, transcript_docx, transcript_html
 from audio_intel.transcript_export import TranscriptExportRequest, optimized_export_result
 from test_optimization import configured, local, job, source, start, url, wait, PROFILE
+from historical_optimization import historical_optimization
 
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 @pytest.fixture
 def v2(configured, monkeypatch):

@@ -191,6 +191,13 @@ def save_settings(value: dict, *, profile_id: str | None = None, name: str | Non
         connection.commit()
 
 
+def exhausted_manuscript(row) -> bool:
+    from .optimization_budget import manuscript_limit
+    return (row['reading_plan_version'] == 3 and row['state'] == 'failed'
+            and row['completed_units'] == 0 and row['calls_used'] is not None
+            and row['calls_used'] >= manuscript_limit(row['total_chars']))
+
+
 def summary(row: Any) -> dict:
     item = dict(row)
     from .optimization_summaries import status as insight_status
@@ -201,7 +208,7 @@ def summary(row: Any) -> dict:
         item['calls_used'] = None
     item['published'] = bool(item['published'])
     version = item.pop('prompt_version')
-    item['requires_regeneration'] = not item['published'] and version != PROMPT_VERSION
+    item['requires_regeneration'] = not item['published'] and (version != PROMPT_VERSION or exhausted_manuscript(item))
     item['review_total_units'] = item['total_units']
     item['progress'] = item['completed_chars'] / max(1, item['total_chars'])
     return item
@@ -362,9 +369,13 @@ def resume(run_id: str, max_llm_calls: int | None = None) -> None:
         connection.execute('BEGIN IMMEDIATE')
         from .optimization_budget import raise_limit
         raise_limit(connection, run_id, max_llm_calls)
-        row = connection.execute('SELECT state FROM transcript_optimizations WHERE id=?', (run_id,)).fetchone()
+        row = connection.execute("""SELECT state,calls_used,completed_units,total_chars,
+            json_extract(config_json,'$.reading_plan_version') AS reading_plan_version
+            FROM transcript_optimizations WHERE id=?""", (run_id,)).fetchone()
         if not row:
             raise HTTPException(404, 'Optimization not found')
+        if exhausted_manuscript(row):
+            raise HTTPException(409, '模型调用已用完，请重新生成 / Call limit reached; regenerate')
         if row['state'] in ACTIVE:
             return
         if row['state'] not in ('paused', 'failed'):

@@ -8,6 +8,9 @@ from audio_intel import optimization_engine as engine, optimization_store as sto
 from audio_intel.optimization_concurrency import ordered_maps
 from test_optimization import configured, job
 from test_voiceprint_groups_exports import local
+from historical_optimization import historical_optimization
+
+pytestmark = pytest.mark.usefixtures('historical_optimization')
 
 
 def test_recurring_ranges_and_ambiguous_rows_expand_to_exact_source_ids():

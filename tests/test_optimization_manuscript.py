@@ -85,3 +85,19 @@ def test_equivalent_spoken_numbers_do_not_discard_a_whole_chapter():
     assert not manuscript.questionable('四十九点八赫兹，百分之九十。', '49.8 赫兹，90%。')
     assert not manuscript.questionable('十秒降到零點二秒。', '0.2秒。')
     assert manuscript.questionable('八十一起故障。', '80起故障。')
+
+
+def test_exhausted_outage_offers_regeneration(configured):
+    from fastapi.testclient import TestClient
+    from audio_intel import api, db, optimization_api as routes, optimization_engine as engine, optimization_store as store
+    from test_optimization import job, source, url
+    raw = source(2)
+    identifier = job(raw)
+    config, terms, units = routes.new_run_plan(store.settings(), db.get_job(identifier), 'rewrite', False, None)
+    run, _ = store.create(identifier, 'exhausted-run-key', False, config, engine.source_hash(raw), terms, units)
+    with db.connect() as c:
+        c.execute("UPDATE transcript_optimizations SET state='failed',calls_used=calls_limit WHERE id=?", (run,))
+    with TestClient(api.create_app()) as client:
+        assert client.get(url(identifier)).json()['candidate']['requires_regeneration']
+        assert client.post(url(identifier)+'/resume',json={'run_id':run}).status_code == 409
+        assert client.post(url(identifier),json={'regenerate':True},headers={'Idempotency-Key':'fresh-run-key'}).status_code == 202

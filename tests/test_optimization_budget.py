@@ -8,6 +8,7 @@ import pytest
 
 from audio_intel import api, db, optimization_budget as budget, optimization_batch as batch
 from audio_intel import optimization_engine as engine, optimization_store as store, optimization_provider as provider
+from historical_optimization import historical_optimization
 from test_optimization import configured, local, job, source, url, wait, PROFILE
 
 
@@ -224,7 +225,7 @@ def test_new_budget_endpoints_are_documented(local):
     assert 'max_output_tokens' in schema['components']['schemas']['SaveConfiguration']['properties']
 
 
-def test_summary_retry_uses_same_allowance_and_conflicts_on_changed_override(configured):
+def test_summary_retry_uses_same_allowance_and_conflicts_on_changed_override(historical_optimization, configured):
     from audio_intel import optimization_summaries as insights
     identifier = job(source(1))
     with TestClient(api.create_app()) as client:

@@ -49,6 +49,7 @@ export function OptimizationSettings(){
  try{const value:unknown=JSON.parse(extraText);if(!value||typeof value!=='object'||Array.isArray(value))validExtra=false;else extraBody=value as Record<string,unknown>}catch{validExtra=false}
  const validOutput=Number.isSafeInteger(config?.max_output_tokens)&&(config?.max_output_tokens??0)>=1024&&(config?.max_output_tokens??0)+1024<(config?.context_length??0)
  const validContext=Number.isSafeInteger(config?.context_length)&&(config?.context_length??0)>=16384
+ const needsVerification=Boolean(config&&!config.verified_at&&!(saved?.enabled&&!config.enabled))
  async function run(kind:'discover'|'verify'|'save'){
   if(!config)return
   controller.current?.abort();const active=new AbortController();controller.current=active
@@ -61,9 +62,9 @@ export function OptimizationSettings(){
     const value=await request<{models:{name:string}[]}>(root+'/discover'+query,{method:'POST',signal:active.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url:next.base_url,use_proxy:next.use_proxy,...credentials})})
     if(!active.signal.aborted){setModels(value.models.map(m=>m.name));setNotice(t(value.models.length?'optimization.connected':'optimization.noModels'))}
    }else{
-    if(kind==='verify'||!next.verified_at){
-    const value=await request<OptimizationConfiguration>(root+'/verify'+query,{method:'POST',signal:active.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url:next.base_url,use_proxy:next.use_proxy,...credentials,model:next.model,context_length:next.context_length,max_output_tokens:next.max_output_tokens,extra_body:next.extra_body})})
-    if(!active.signal.aborted){setConfig({...value,enabled:next.enabled,max_output_tokens:value.max_output_tokens??next.max_output_tokens??4096});setDirty(true);setNotice(t('optimization.verified'))}
+    if(kind==='verify'||needsVerification){
+     const value=await request<OptimizationConfiguration>(root+'/verify'+query,{method:'POST',signal:active.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({base_url:next.base_url,use_proxy:next.use_proxy,...credentials,model:next.model,context_length:next.context_length,max_output_tokens:next.max_output_tokens,extra_body:next.extra_body})})
+     if(!active.signal.aborted){setConfig({...value,enabled:next.enabled,max_output_tokens:value.max_output_tokens??next.max_output_tokens??4096});setDirty(true);setNotice(t('optimization.verified'))}
      if(kind==='verify'||active.signal.aborted)return
      next.base_url=value.base_url;next.verification_token=value.verification_token
     }
@@ -92,7 +93,7 @@ export function OptimizationSettings(){
    <small className="muted">{t('optimization.outputHelp')}</small>
    <small id="optimization-context-help" className="muted">{t('optimization.contextHelp')}{validContext?` ${t('optimization.requestedWindow',{value:(config.context_length??0)/1024})}`:''}</small>
    {busy==='verify'?<p role="status">{t('optimization.verifying')}</p>:config.verified_at?<details className="optimization-verified"><summary>{t('optimization.connectionDetails')}</summary><p>{t('optimization.metrics.tokenCapability')} · {t(`optimization.metrics.${config.token_usage_mode??'unverified'}`)}</p><p>{t('optimization.budgetNotice')}</p><p>{t('optimization.verifiedAt',{time:config.verified_at})}</p></details>:null}
-   <div className="optimization-settings-actions">{(!identifier||identifier===catalog?.default_id)&&<SettingToggleRow id="optimization-service-enabled" checked={config.enabled} disabled={Boolean(busy)} onChange={value=>{setConfig({...config,enabled:value});setDirty(true)}} label={t('optimization.enable')} description={t(config.verified_at?'reading.serviceSaved':'reading.verifyFirst')} help={t('optimization.settingsHelp')}/>}<button className="primary" disabled={!dirty||!config.model||!validContext||!validOutput||!validExtra||Boolean(busy)} onClick={()=>void run('save')}>{t(busy==='save'?'optimization.saving':!config.verified_at?'optimization.verifySave':config.enabled?'optimization.saveEnable':'optimization.save')}</button></div>
+   <div className="optimization-settings-actions">{(!identifier||identifier===catalog?.default_id)&&<SettingToggleRow id="optimization-service-enabled" checked={config.enabled} disabled={Boolean(busy)} onChange={value=>{setConfig({...config,enabled:value});setDirty(true)}} label={t('optimization.enable')} description={t(config.verified_at?'reading.serviceSaved':'reading.verifyFirst')} help={t('optimization.settingsHelp')}/>}<button className="primary" disabled={!dirty||!config.model||!validContext||!validOutput||!validExtra||Boolean(busy)} onClick={()=>void run('save')}>{t(busy==='save'?'optimization.saving':needsVerification?'optimization.verifySave':config.enabled?'optimization.saveEnable':'optimization.save')}</button></div>
    {error?<p className="error" role="alert">{error}</p>:notice?<p role="status">{notice}</p>:null}
   </>}
  </section>

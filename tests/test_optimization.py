@@ -124,7 +124,7 @@ def wait(client, identifier, predicate, timeout=8):
 
 
 @pytest.fixture
-def configured(local, monkeypatch):
+def configured(local, monkeypatch, request):
     # This fixture emulates the original single-part wire protocol used by existing runs.
     monkeypatch.setenv('AUDIO_INTEL_OPTIMIZATION_LEGACY_WORKFLOW', '1')
     store.save_settings(PROFILE)
@@ -133,7 +133,8 @@ def configured(local, monkeypatch):
         rows = json.loads(payload['messages'][1]['content'])['chapters']
         return {key: {'title': '预算', 'text': text.replace('那个', '').replace('阿特拉斯', 'Atlas')}
                 for key, text in rows.items()}
-    monkeypatch.setattr(engine, 'structured', chapters)
+    if 'historical_optimization' not in request.fixturenames:
+        monkeypatch.setattr(engine, 'structured', chapters)
     async def check(self, profile):
         assert profile['model_digest'] == PROFILE['model_digest']
     async def generate(profile, batch, hotwords, before, after, activity):

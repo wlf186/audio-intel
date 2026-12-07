@@ -63,20 +63,7 @@ def test_complete_benchmark_has_real_call_count_and_no_persisted_credential(tmp_
                 self.end_headers()
                 self.wfile.write(b'{"error":"Temporary outage"}')
                 return
-            values = {}
-            for row in data:
-                result = {}
-                for part in row.get('稿件', []):
-                    if isinstance(part, dict):
-                        for field, text in part.items():
-                            result['成稿' + field[0]] = text
-                if '去赘底稿' in row:
-                    result['采用底稿'] = False
-                if 's' in row['fields']:
-                    result['s'] = '预算还没批准。'
-                if 't' in row['fields']:
-                    result['t'] = '预算审批'
-                values[row['id']] = result
+            values = {key: {'title': '预算审批', 'text': text} for key,text in data['chapters'].items()}
             content = json.dumps(values, ensure_ascii=False)
             payload = json.dumps({'choices': [{'message': {'content': content},
                                                 'finish_reason': 'stop'}]}).encode()
@@ -123,28 +110,19 @@ def test_complete_benchmark_has_real_call_count_and_no_persisted_credential(tmp_
         if recover:
             assert result.returncode == 1, result.stdout + result.stderr
             interrupted = json.loads(original)
-            assert interrupted['status'] == 'paused' and interrupted['usage']['calls_used'] == 3
-            denied = subprocess.run([*command, '--resume', '--max-calls', '3'], cwd=stage,
-                input=json.dumps(config), text=True, encoding='utf-8', capture_output=True, timeout=30)
-            denied_file = initial.with_name('isolated-smoke.resume-1.json')
-            paused = json.loads(denied_file.read_text(encoding='utf-8'))
-            assert denied.returncode == 1 and paused['status'] == 'paused'
-            assert paused['calls_in_phase'] == 0 and paused['usage']['calls_used'] == len(requests) == 3
-            assert paused['resume_http_status'] == 409
-            assert paused['resume_error']['code'] == 'optimization_budget_insufficient'
-            assert paused['resume_error']['estimate']['minimum_limit'] > 3
+            assert interrupted['status'] == 'paused' and interrupted['usage']['calls_used'] == 2
             available.set()
             result = subprocess.run([*command, '--resume'], cwd=stage,
                 input=json.dumps(config), text=True, encoding='utf-8', capture_output=True, timeout=30)
             assert result.returncode == 0, result.stdout + result.stderr
             assert initial.read_bytes() == original
-            phase_file = initial.with_name('isolated-smoke.resume-2.json')
+            phase_file = initial.with_name('isolated-smoke.resume-1.json')
             phase = json.loads(phase_file.read_text(encoding='utf-8'))
             aggregate = json.loads(initial.with_name('isolated-smoke.aggregate.json').read_text(encoding='utf-8'))
-            assert phase['calls_in_phase'] == 1 and phase['usage']['calls_used'] == 4
+            assert phase['calls_in_phase'] == 1 and phase['usage']['calls_used'] == 3
             for metric in ('storage_write_bytes', 'seconds'):
-                assert aggregate[metric] == interrupted[metric] + paused[metric] + phase[metric]
-            assert aggregate['phases'] == [initial.name, denied_file.name, phase_file.name]
+                assert aggregate[metric] == interrupted[metric] + phase[metric]
+            assert aggregate['phases'] == [initial.name, phase_file.name]
         else:
             assert result.returncode == 0, result.stdout + result.stderr
     finally:
@@ -153,7 +131,7 @@ def test_complete_benchmark_has_real_call_count_and_no_persisted_credential(tmp_
         thread.join(5)
     report = aggregate if recover else json.loads(original)
     assert report['status'] == 'succeeded'
-    assert report['usage']['calls_used'] == len(requests) == (4 if recover else 1)
+    assert report['usage']['calls_used'] == len(requests) == (3 if recover else 1)
     assert report['result']['run_id'] == report['usage']['run_id']
     assert 0 < report['publish_phase_seconds'] <= report['seconds']
     assert report['publish_seconds'] >= report['publish_phase_seconds']
@@ -163,9 +141,9 @@ def test_complete_benchmark_has_real_call_count_and_no_persisted_credential(tmp_
         assert probes == ['/api/ps'] * 2 and report['model_observed_unloaded']
         assert report['provider_residency']['state'] == 'unloaded'
         assert report['saved_profile'] and report['max_output_tokens'] == 3000
-        assert report['usage']['max_llm_calls'] == 45
+        assert report['usage']['max_llm_calls'] == 3
     assert report['html_export']['verified_paragraphs'] == len(report['result']['paragraphs'])
-    assert report['joint_workflow_version'] == 2
+    assert report['result']['reading_plan_version'] == 3
     assert report['storage_write_bytes'] > 0
     assert report['quality_assessment'] == 'unassessed'
     assert len(report['source_hashes']) > 10 and len(report['benchmark_sha256']) == 64

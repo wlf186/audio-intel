@@ -223,7 +223,7 @@ def model_residency():
     return {**result, 'state': 'resident' if loaded else 'unloaded', 'digest': loaded.get('digest') if loaded else None}
 
 def verify_export(client, job_id, run_id, draft, topic_layout):
-    body = {'format': 'html', 'text_version': 'comparison' if args.chapters else 'optimized', 'optimization_id': run_id, 'redact': False}
+    body = {'format': 'html', 'text_version': 'comparison' if draft.get('reading_plan_version') == 3 else 'optimized', 'optimization_id': run_id, 'redact': False}
     if topic_layout:
         body.update(organization='topic', merge_repeated_topics=False)
     response = client.post(f'/api/v1/jobs/{job_id}/transcript-export', json=body)
@@ -436,7 +436,7 @@ try:
                 result.update(status='succeeded', result=draft.json(), insights=items.json())
                 if result['result'].get('run_id') != run_id or not result['result'].get('complete') or result['insights'].get('run_id') != run_id:
                     raise RuntimeError('Published draft or summaries did not match the requested run')
-                if args.chapters:
+                if args.chapters or result['result'].get('reading_plan_version') == 3:
                     if result['result'].get('reading_plan_version') != 3 or not result['result'].get('chapters'):
                         raise RuntimeError('Expected a published chapter manuscript')
                     result['topics'] = result['result']['topics']
@@ -452,7 +452,7 @@ try:
                         result['export_ready_seconds'] = time.monotonic() - started
                     elif result.get('submitted_at_unix_ns'):
                         result['export_ready_seconds'] = (time.time_ns() - result['submitted_at_unix_ns']) / 1e9
-                    if args.chapters:
+                    if result['result'].get('reading_plan_version') == 3:
                         import io
                         from docx import Document
                         word = client.post(f"/api/v1/jobs/{job['id']}/transcript-export", json={
