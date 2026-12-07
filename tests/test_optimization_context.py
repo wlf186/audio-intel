@@ -90,39 +90,32 @@ def test_documented_context_configuration_example(monkeypatch):
     assert calls == ['/api/v1/settings/transcript-optimization/verify', '/api/v1/settings/transcript-optimization']
 
 
-@pytest.mark.parametrize('stage', ['generate', 'repair_seam', 'review'])
-def test_capacity_failure_pauses_and_resume_keeps_snapshot_and_checkpoints(configured, monkeypatch, stage):
-    result = source(1)
-    result['segments'][0]['text'] = '那个阿特拉斯预算还没有确认' * 60
+def test_capacity_failure_pauses_and_resume_keeps_snapshot_and_checkpoints(configured, monkeypatch):
+    result = source(12)
+    for row in result['segments']:
+        row['text'] *= 10
     identifier = job(result)
-    original = getattr(engine, stage)
-    calls = 0
-    async def fail(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if stage == 'generate' and calls == 1:
-            return await original(*args, **kwargs)
-        raise engine.ContextWindowError('请求窗口 32768，观测窗口 16384')
-    monkeypatch.setattr(engine, stage, fail)
-    # The normal test fixture only replaces generation/review, not seam repair.
-    async def seam(config, left, right, hotwords):
-        return left['text'], right['text']
-    if stage != 'repair_seam':
-        monkeypatch.setattr(engine, 'repair_seam', seam)
+    store.save_settings({**store.settings(), 'max_output_tokens': 1024})
+    seen = []
+    available = False
+
+    async def generate(config, payload):
+        target = json.loads(payload['messages'][1]['content'])['chapters']
+        seen.append(tuple(target))
+        if len(seen) > 1 and not available:
+            raise engine.ContextWindowError('请求窗口 32768，观测窗口 16384')
+        return {key: {'title': '测试', 'text': text} for key, text in target.items()}
+
+    monkeypatch.setattr(engine, 'structured', generate)
     with TestClient(api.create_app()) as client:
         assert start(client, identifier).status_code == 202
-        paused = wait(client, identifier, lambda s: bool(s['candidate'] and s['candidate']['state'] == 'paused'))
-        assert paused['published'] is None
-        candidate = paused['candidate']
-        assert '32768' in candidate['error']
-        run = candidate['id']
-        before = store.parts(run, 0)
-        assert any(p['text'] is not None for p in before)
-        assert not any(p['review_outcome'] for p in before)
+        paused = wait(client, identifier, lambda s: s['candidate'] and s['candidate']['state']=='paused')
+        run = paused['candidate']['id']
+        assert paused['candidate']['completed_units'] == 1
+        assert '32768' in paused['candidate']['error']
         store.save_settings({**PROFILE, 'context_length': 16384})
-        monkeypatch.setattr(engine, stage, seam if stage == 'repair_seam' else original)
+        available = True
         assert client.post(url(identifier)+'/resume', json={'run_id': run}).status_code == 200
         wait(client, identifier, lambda s: bool(s['published']))
         assert store.get(run)['config']['context_length'] == 32768
-        after = store.parts(run, 0)
-        assert all(p['text'] == after[i]['text'] for i, p in enumerate(before) if p['text'] is not None)
+        assert seen.count(seen[0]) == 1

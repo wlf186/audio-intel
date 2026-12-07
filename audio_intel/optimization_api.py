@@ -483,6 +483,20 @@ class Manager:
             topics.pause(run_id)
             store.transition(run_id, 'failed', ('running',), error_message(exc))
 
+    def recover(self):
+        with db.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            calls.recover_processing(connection)
+            connection.execute("UPDATE transcript_optimizations SET summary_state='paused',summary_revision=summary_revision+1,revision=revision+1,updated_at=? WHERE summary_state IN ('queued','running')", (db.utcnow(),))
+            connection.execute("UPDATE transcript_optimizations SET state='paused',error='服务中断 / Service interrupted',revision=revision+1,updated_at=? WHERE state IN ('running','pausing')", (db.utcnow(),))
+            connection.execute("UPDATE transcript_optimizations SET topic_state='paused',topic_revision=topic_revision+1 WHERE topic_state IN ('queued','running')")
+            interrupted_deletions = [row[0] for row in connection.execute("SELECT DISTINCT job_id FROM transcript_optimizations WHERE state='deleting'")]
+            connection.commit()
+            from .optimization_rollout import reconcile
+            reconcile(connection)
+        for job_id in interrupted_deletions:
+            store.delete(job_id)
+
     async def run(self):
         self.loop = asyncio.get_running_loop()
         try:
