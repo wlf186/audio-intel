@@ -237,3 +237,9 @@
 }
 
 .chapter-reader .video-frame img { max-height:min(34vh,300px); object-fit:contain; }
+
+.optimization-settings > label { display:grid; gap:.35rem; }
+.optimization-settings > label input,
+.optimization-settings > label select,
+.optimization-connection-info select,
+.upload-options select { min-height:44px; max-width:100%; }
