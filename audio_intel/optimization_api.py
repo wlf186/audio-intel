@@ -71,7 +71,7 @@ class OptimizationModelsResponse(BaseModel):
 
 
 class ConfigurationResponse(BaseModel):
-    profile_id: str | None = None
+    profile_id: str | None = Field(None, description='已保存连接的标识 / Identifier of the saved provider profile')
     token_usage_mode: Literal['automatic', 'include_usage', 'unavailable'] | None = Field(None, description='合成验证观察到的 Token 回传方式 / Token reporting observed during synthetic verification, null for older profiles.')
     max_llm_calls: int = Field(calls.LEGACY_SETTINGS_LIMIT, deprecated=True, description='为旧客户端回显的配置值。请使用任务预估读取本次上限。 / Legacy settings value. Read the run estimate for the effective cap.')
     max_output_tokens: int = Field(4096, description='单次最大输出tokens，受总上下文限制 / Per-call output ceiling in tokens, constrained by total context')
@@ -672,12 +672,14 @@ def register(app, api):
             return {'max_llm_calls': calls.LEGACY_SETTINGS_LIMIT, 'enabled': False}
         return store.selected_profile(profile_id)
 
-    @app.get(root + '/profiles', tags=[TAG])
+    @app.get(root + '/profiles', tags=[TAG], operation_id='listOptimizationProfiles',
+             description=api.bilingual('列出已保存的外接模型及默认选择。', 'List saved provider profiles and the default selection.'))
     def model_profiles(_: None = auth):
         return {'default_id': store.settings().get('profile_id'),
                 'profiles': [{**public_configuration(item), 'name': item['name']} for item in store.profiles()]}
 
-    @app.put(root + '/profiles/{profile_id}/default', tags=[TAG])
+    @app.put(root + '/profiles/{profile_id}/default', tags=[TAG], operation_id='setDefaultOptimizationProfile', response_model=ConfigurationResponse,
+             description=api.bilingual('将已验证的连接设为默认模型。', 'Select a verified profile for future submissions.'))
     async def default_profile(profile_id: str, _: None = auth):
         async with manager.gate:
             profile = store.selected_profile(profile_id)
@@ -686,7 +688,8 @@ def register(app, api):
             store.save_settings(profile, profile_id=profile_id, make_default=True)
             return public_configuration(store.settings())
 
-    @app.delete(root + '/profiles/{profile_id}', tags=[TAG])
+    @app.delete(root + '/profiles/{profile_id}', tags=[TAG], operation_id='archiveOptimizationProfile',
+                description=api.bilingual('归档非默认连接，保留历史稿件。', 'Archive a non-default profile while preserving historical drafts.'))
     async def archive_profile(profile_id: str, _: None = auth):
         async with manager.gate:
             if store.settings().get('profile_id') == profile_id:

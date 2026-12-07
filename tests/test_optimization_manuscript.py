@@ -137,3 +137,34 @@ def test_slow_provider_overlaps_two_batches_and_preserves_source_order(configure
         assert peak == 2 and run['calls_used'] <= run['calls_limit']
         result = client.get(url(identifier)+'/result',params={'run_id':run['id']}).json()
         assert [r['segment_id'] for p in result['paragraphs'] for r in p['sources']] == list(range(60))
+
+
+def test_single_unavailable_middle_batch_keeps_paid_edits(configured, monkeypatch):
+    import httpx
+    import json
+    from fastapi.testclient import TestClient
+    from audio_intel import api, optimization_engine as engine, optimization_budget as budget, optimization_store as store
+    from test_optimization import job, source, url, wait
+    raw = source(18)
+    for row in raw['segments']:
+        row['text'] *= 12
+    store.save_settings({**store.settings(), 'max_output_tokens': 1600})
+    receipts = []
+    async def respond(config, payload):
+        call = budget.reserve()
+        receipts.append(call)
+        if len(receipts) == 2:
+            error = httpx.ReadTimeout('one slow batch')
+            budget.finish(call,error)
+            raise error
+        budget.finish(call,None)
+        targets = json.loads(payload['messages'][1]['content'])['chapters']
+        return {key:dict(title='预算',text=text) for key,text in targets.items()}
+    monkeypatch.setattr(engine,'structured',respond)
+    identifier = job(raw)
+    with TestClient(api.create_app()) as client:
+        assert client.post(url(identifier),json={'max_llm_calls':3},headers={'Idempotency-Key':'single-outage-key'}).status_code==202
+        run=wait(client,identifier,lambda s:s['published'])['published']
+        result=client.get(url(identifier)+'/result',params={'run_id':run['id']}).json()
+        assert run['calls_used']==len(receipts)==3
+        assert [p['generation_method'] for p in result['paragraphs']][:3]==['model','basic_cleanup','model']

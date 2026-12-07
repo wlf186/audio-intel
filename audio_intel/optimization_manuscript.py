@@ -203,6 +203,7 @@ async def execute(run, result):
         save(index, raw)
 
     width, offset = 1, 0
+    last_batch_unavailable = False
     while offset < available:
         batch = selected[offset:offset + width]
         started = time.monotonic()
@@ -212,6 +213,7 @@ async def execute(run, result):
             width = parallel_width(available, time.monotonic() - started)
         for index, error in zip(batch, outcomes):
             if error is None:
+                last_batch_unavailable = False
                 continue
             if not isinstance(error, (httpx.HTTPError, TimeoutError)) or not provider.retryable_failure(error):
                 raise error
@@ -225,10 +227,11 @@ async def execute(run, result):
                 # to resume if the provider is still down after automatic recovery.
                 reserve = available - offset + int(available == 1 and not completed)
                 if max(local_retries, retries) >= 2 - int(available == 1 and not completed) or remaining <= reserve:
+                    if completed and (not last_batch_unavailable or remaining == 0):
+                        save(index, {})
+                        last_batch_unavailable = True
+                        break
                     if remaining == 0:
-                        if completed:
-                            save(index, {})
-                            break
                         store.transition(run_id, 'failed', ('running',), '模型服务未恢复且已达调用上限，请重新生成 / Service unavailable at call limit; regenerate')
                         return
                     raise error
@@ -236,6 +239,7 @@ async def execute(run, result):
                 local_retries += 1
                 try:
                     await generate(index, retry=True)
+                    last_batch_unavailable = False
                     break
                 except (httpx.HTTPError, TimeoutError) as exc:
                     if not provider.retryable_failure(exc):
