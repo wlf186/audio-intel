@@ -1552,11 +1552,11 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
     ) -> dict[str, Any]:
         ensure_service("asr")
         idempotency_key = validate_idempotency_key(idempotency_key)
-        from .optimization_followup import GuideOptions, OptimizationOptions
+        from .optimization_followup import AutoGuideOptions, OptimizationOptions
         try:
             if guide_after_transcription is not None and optimization_after_transcription is not None:
                 raise HTTPException(422, "Choose one transcript follow-up")
-            guide = GuideOptions.model_validate_json(guide_after_transcription) if guide_after_transcription is not None else None
+            guide = AutoGuideOptions.model_validate_json(guide_after_transcription) if guide_after_transcription is not None else None
             followup = OptimizationOptions.model_validate_json(optimization_after_transcription) if optimization_after_transcription is not None else None
         except ValueError as exc:
             raise HTTPException(422, "Invalid guide_after_transcription" if guide_after_transcription is not None else "Invalid optimization_after_transcription") from exc

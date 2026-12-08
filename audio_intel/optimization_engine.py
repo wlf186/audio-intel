@@ -319,7 +319,9 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
             raise InvalidOutput('Model request budget exhausted')
         budget.remaining -= 1
     from . import optimization_budget as calls
-    call_id = calls.reserve()
+    from . import guide_usage
+    guide_job = config.get('_guide_job')
+    call_id = guide_usage.begin(guide_job, config.get('_guide_repair', False)) if guide_job else calls.reserve()
     failure = None
     capture = {}
     usage_token = provider.usage_capture.set(capture)
@@ -346,7 +348,10 @@ async def streamed_text(config: dict, payload: dict, activity=None) -> str:
     finally:
         provider.report_service_errors.reset(service_errors_token)
         provider.usage_capture.reset(usage_token)
-        calls.finish(call_id, failure, capture)
+        if guide_job:
+            guide_usage.finish(call_id, failure is not None, capture)
+        else:
+            calls.finish(call_id, failure, capture)
 
 
 async def structured(config: dict, payload: dict, activity=None) -> dict:

@@ -19,6 +19,8 @@ export async function uxFixture(page:Page){
  const state={people,groups,job,exports:[] as unknown[],created:[] as Record<string,unknown>[],patches:[] as Record<string,unknown>[],imports:[] as Record<string,unknown>[],groupError:false,sceneHold:undefined as (()=>Promise<void>)|undefined,auth:{required:true,authenticated:true}}
  const caps=await capabilitiesFor(page,{transcriptOptimization:true});caps.events.sse=false
  await page.route('**/settings/external-models/profiles/*/modalities',route=>route.fulfill({json:{}}))
+ await page.route('**/transcript-guide/estimate',r=>r.fulfill({json:{estimated:1,recommended:2}}))
+ await page.route('**/transcript-guide/activity',r=>r.fulfill({json:{state:'ready'}}))
  await page.route('**/api/v1/jobs/*/transcript-guide',route=>route.fulfill({json:{enabled:true,state:'idle',guide:null,error:null}}))
  await page.route('**/api/v1/jobs/*/transcript-optimization',route=>route.fulfill({json:{enabled:false,published:null,candidate:null}}))
  await page.route('**/transcript-optimization/estimate',route=>route.fulfill({json:{estimated_calls:20,used_calls:0,minimum_limit:20,recommended_limit:30,max_llm_calls:route.request().postDataJSON().run_id?100:30,sufficient:true,can_start:true,fingerprint:'fixture',breakdown:{generation:10,review:10}}}))

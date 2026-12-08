@@ -20,6 +20,10 @@ class GuideOptions(BaseModel):
     expected_service: ExpectedService | None = None
 
 
+class AutoGuideOptions(GuideOptions):
+    max_llm_calls: int | None = Field(None, ge=1, le=2147483647)
+
+
 class OptimizationOptions(GuideOptions):
     model_config = ConfigDict(extra="forbid", strict=True)
     rewrite_mode: Literal["polish", "rewrite", "editorial"] = "rewrite"
@@ -56,7 +60,7 @@ def schedule(connection, job_id, request):
     matched = settings.get("enabled") and (expected is None or all(settings.get(k) == v for k, v in expected.items()))
     if guide is not None:
         if matched:
-            connection.execute("INSERT INTO transcript_guides(job_id,state,config) VALUES(?,'waiting',?)", (job_id, json.dumps(settings)))
+            connection.execute("INSERT INTO transcript_guides(job_id,state,config,call_limit) VALUES(?,'waiting',?,?)", (job_id, json.dumps(settings),options.get('max_llm_calls')))
         else:
             connection.execute("INSERT INTO transcript_guides(job_id,state,config,error) VALUES(?,'failed','{}',?)", (job_id, SERVICE_CHANGED))
         return

@@ -676,3 +676,8 @@ dialog img {
 
 .transcript-guide.brief article > :not(.topic-row) { display: none }
 .transcript-guide .topic-row .margin-note { display: block }
+.guide-subtoggle{display:none}
+@media screen{
+ .enhanced:is(.brief,.guide-overview) .guide-subtoggle{display:inline-block}
+ .enhanced:is(.brief,.guide-overview) article>.guide-leaf:not(.guide-open){display:none}
+}

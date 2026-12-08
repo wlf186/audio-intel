@@ -490,6 +490,7 @@ class Manager:
     def recover(self):
         with db.connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
+            connection.execute("UPDATE guide_calls SET failed=1 WHERE finished IS NULL AND failed IS NULL")
             connection.execute("UPDATE transcript_guides SET state='queued' WHERE state='running'")
             calls.recover_processing(connection)
             connection.execute("UPDATE transcript_optimizations SET summary_state='paused',summary_revision=summary_revision+1,revision=revision+1,updated_at=? WHERE summary_state IN ('queued','running')", (db.utcnow(),))

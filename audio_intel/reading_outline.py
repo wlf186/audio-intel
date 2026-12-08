@@ -78,10 +78,13 @@ def _build(result: dict, catalogue: dict, titles: dict | None = None) -> dict:
 
 def guide_sections(result):
     from .transcript import paragraphs
-    titles = {item['anchor']: {'id': 'guide:' + item['anchor'], 'topic_heading': item['title'],
-              'topic_summary': item['summary'], 'related_item_ids': []} for item in result['guide_sections']}
+    titles = defaultdict(list)
+    for item in result['guide_sections']:
+        level = item.get('level',1)
+        titles[item['anchor']].append({'id': f"guide:{level}:{item['anchor']}", 'topic_heading':item['title'],
+                                      'guide_level':level,'source_excerpt':item.get('method')=='source_excerpt','topic_summary':item['summary'],'related_item_ids':[]})
     if result['guide_view'] == 'overview':
-        return list(titles.values())
+        return [item for group in titles.values() for item in group]
     output = []
     if result.get('video'):
         source = reading_sections(result)
@@ -89,7 +92,7 @@ def guide_sections(result):
         for scene in source:
             key = scene['id']
             if key in titles:
-                output.append(titles[key])
+                output.extend(titles[key])
             if key in visible:
                 output.append(visible[key])
     else:
@@ -100,7 +103,7 @@ def guide_sections(result):
                 if group:
                     output.append({'id': 'audio:' + str(group[0]['id']), 'paragraphs': paragraphs(group, include_sources=True)})
                     group = []
-                output.append(titles[key])
+                output.extend(titles[key])
             group.append(segment)
         if group:
             output.append({'id': 'audio:' + str(group[0]['id']), 'paragraphs': paragraphs(group, include_sources=True)})

@@ -25,7 +25,7 @@ from .asr_speakers import speaker_update_lock
 from .document_download import reader_lease
 from .transcript import scene_transcripts
 from .transcript_filename import transcript_basename, transcript_filename
-from .optimization_followup import GuideOptions, OptimizationOptions
+from .optimization_followup import AutoGuideOptions, OptimizationOptions
 from .video_detection import SceneDetectionSettings
 
 
@@ -104,7 +104,7 @@ class VideoJobRequest(StrictModel):
     background_denoise: bool | None = Field(None, description='兼容独立降噪参数；默认开启，不能与总开关混用 / Compatible independent denoising control; defaults to true, cannot mix with the combined control', json_schema_extra={'default': True})
     speech_enhancement_strength: float | None = Field(None, ge=0, le=2, allow_inf_nan=False, description="自动人声增益力度，默认 1；0 跳过 / Automatic gain strength, default 1; zero skips")
     background_denoise_strength: float | None = Field(None, ge=0, le=1, allow_inf_nan=False, description="降噪混合比例，GTCRN 默认 0.5；0 跳过 / Denoising mix, GTCRN default 0.5; zero skips")
-    guide_after_transcription: GuideOptions | None = None
+    guide_after_transcription: AutoGuideOptions | None = None
     optimization_after_transcription: OptimizationOptions | None = Field(None, description="原文完成后自动优化 / Automatically optimize the completed transcript")
     video_roi: VideoRegion | None = None
     video_scene_detail: Literal['concise', 'balanced', 'detailed'] | None = None
@@ -448,7 +448,11 @@ def register(app: Any, api: Any) -> None:
                             guide = status(job_id, source)['guide']
                             if not guide or guide['id'] != body.guide_id:
                                 raise HTTPException(409, '导读已更新，请刷新')
-                            source = {**source, 'guide_sections': guide['sections'], 'guide_view': body.guide_view}
+                            nodes = []
+                            for chapter in guide['sections']:
+                                nodes.append({**chapter, 'level': 1})
+                                nodes.extend({**child, 'level': 2} for child in chapter.get('children', []))
+                            source = {**source, 'guide_sections': nodes, 'guide_view': body.guide_view}
                         result = export_result(source, body)
                 else:
                     from .transcript_export import optimized_export_result

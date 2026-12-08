@@ -128,3 +128,14 @@
 @media(min-width:1024px) and (max-height:850px){
  .asr-workspace.view-results .guide-toolbar .button{padding-inline:6px}
 }
+.guide-form{display:grid;gap:12px;min-width:0}.guide-form label{display:grid;gap:6px}.guide-form select{width:100%;min-height:44px}.guide-form p{margin:0}.guide-form small{overflow-wrap:anywhere;color:var(--text-subtle)}.guide-form footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.guide-form footer button,.guide-actions>.button{min-height:44px}.guide-issue{padding:10px 12px;border-left:3px solid var(--border-warning);background:var(--surface-warning)}.guide-issue p{margin-top:6px}.guide-failed{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+@media(max-width:700px){
+ .asr-workspace.view-results .result-panel:has(.reading-workspace)>.result-head:has(.guide-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding-block:4px}
+ .asr-workspace .result-head:has(.guide-actions)>.result-identity{grid-column:1/-1;grid-row:auto}
+ .asr-workspace .result-head>.guide-actions{grid-column:1;grid-row:auto;order:0}
+ .asr-workspace .result-head:has(.guide-actions)>.transcript-export{grid-column:2;grid-row:auto;width:auto}
+}
+
+.reading-directory{grid-row:2;grid-column:1}.reading-workspace[data-sidebar=true]>.reading-content{grid-column:2}
+.guide-nav-chapter{display:flex;align-items:center}.guide-nav-chapter button:first-child{flex:1;text-align:left;font-weight:600}.guide-nav-chapter button:last-child:not(:first-child){width:44px;flex:none}
+.reading-directory-modal nav button,.guide-nav-child{display:block;min-height:44px;background:none;color:inherit;border:0;text-align:left}.guide-nav-child{padding-inline-start:20px!important}.guide-nav-child small{display:block;color:var(--muted)}.guide-overview details>summary,.guide-usage summary{cursor:pointer;min-height:44px;align-content:center}

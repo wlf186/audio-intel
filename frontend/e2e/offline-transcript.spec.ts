@@ -194,3 +194,29 @@ p.write_bytes(render('Meeting',result,p.parent,'en-US'))
  }
  expect(errors).toEqual([])
 })
+
+test('offline guide expands subsections on screen and prints every summary',async({page,context},info)=>{
+ const file=info.outputPath('guide.html')
+ const guideFixture=`
+from pathlib import Path
+import sys
+from audio_intel.transcript_html import render
+p=Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+nodes=[dict(anchor=str(i),start=i*496,title=t,summary=s,level=i+1) for i,(t,s) in enumerate([('预算安排','预算已确认。'),('测试安排','周五进行设备测试。')])]
+p.write_bytes(render('会议',dict(segments=[],guide_view='overview',guide_sections=nodes),p.parent))
+`
+ execFileSync(python,['-c',guideFixture,file],{cwd:root})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ await context.setOffline(true)
+ await page.goto(pathToFileURL(file).href)
+ const summary=page.getByText('周五进行设备测试。')
+ await expect(summary).toBeHidden()
+ await page.getByRole('button',{name:'展开小节'}).click()
+ await expect(summary).toBeVisible()
+ await page.locator('.guide-subtoggle').click()
+ await page.emulateMedia({media:'print'})
+ await expect(summary).toBeVisible()
+ expect(errors).toEqual([])
+})

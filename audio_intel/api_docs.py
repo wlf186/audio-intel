@@ -1962,7 +1962,7 @@ API_DESCRIPTION += """
 
 表达优化启用后，新建、重新优化和上传后预约均按时间章节生成正文。三档共用章界，章标题与可选议题随正文生成。推理结果存疑时，相关时间范围保留原话。已发布旧稿可照常阅读和导出，过时的未完成候选需要重新优化。
 
-The reading workspace uses `GET/POST .../transcript-guide` for chronological titles and summaries. For HTML/Word exports pass the published `guide_id` and `guide_view=full|overview`. Model connections and synthetic modality checks live under `/api/v1/settings/external-models`.
+The reading workspace uses `GET/POST .../transcript-guide` for chronological titles and summaries. POST accepts profile_id, expected_service (base_url, model) and max_llm_calls. POST .../estimate previews the recommended limit locally. GET .../activity returns stage and metered calls. When paused, POST .../resume with run_id, a higher max_llm_calls and an Idempotency-Key. To retry a published source excerpt, include section (guide_id, anchor, level) with the run_id and confirmed total limit on resume. A failed local replacement keeps the prior guide. GET reports the attempted model, profile_id, error_code, and available guide quality statistics. For HTML/Word exports pass the published `guide_id` and `guide_view=full|overview`. Model connections and synthetic modality checks live under `/api/v1/settings/external-models`.
 
 Legacy API clients creating optimization runs use chronological chapters. Published results include `reading_plan_version=3` and `chapters[]`, with paragraph and scene IDs referring to the same result. Optional `topics[].chapters` holds chapter start anchors. The same chapters appear in HTML and Word comparisons. Published legacy drafts retain their saved formats.
 

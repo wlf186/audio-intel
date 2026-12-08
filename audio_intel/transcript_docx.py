@@ -105,7 +105,7 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
         element.append(run._r)
         paragraph._p.append(element)
 
-    if titles and (not result.get('guide_sections') or (len(titles)>1 and result['guide_view']=='full')):
+    if titles and (len(titles)>1 or not result.get('guide_sections')):
         from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
         document.add_paragraph('目录 / Contents', style='TOC Heading')
         for level in (1, 2):
@@ -121,7 +121,7 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
             identity = item['id']
             if identity not in titles:
                 continue
-            paragraph = document.add_paragraph(style='TOC 1' if 'topic_heading' in item else 'TOC 2')
+            paragraph = document.add_paragraph(style='TOC 1' if 'topic_heading' in item and item.get('guide_level',1)==1 else 'TOC 2')
             if first:
                 field_marker(paragraph, 'begin')
                 instruction(paragraph, r' TOC \o "1-2" \h ')
@@ -147,15 +147,15 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
     frame_root = (output_dir / 'frames').resolve()
     for index, item in enumerate(sections):
         if 'topic_heading' in item:
-            paragraph = document.add_heading(titles[item['id']], 1)
+            paragraph = document.add_heading(titles[item['id']], item.get('guide_level',1))
             bookmark(paragraph, item['id'], index+1)
-            document.add_paragraph(item['topic_summary'], style=summary_style)
+            document.add_paragraph(('原文摘录 / Source excerpt · ' if item.get('source_excerpt') else '') + item['topic_summary'], style=summary_style)
             for related in item['related_item_ids']:
                 add_link(document.add_paragraph(), '相关内容 / Related: ' + titles[related], related)
             continue
         if item.get('chapter'):
             gallery = None
-            paragraph = document.add_heading(titles[item['id']], 1)
+            paragraph = document.add_heading(titles[item['id']], item.get('guide_level',1))
             bookmark(paragraph, item['id'], index+1)
             document.add_paragraph(f"{timecode(item['start'])} – {timecode(item['end'])}")
             fields = [('text', '阅读稿 / Edited transcript' if result.get('_optimized') else '原稿 / Original')]

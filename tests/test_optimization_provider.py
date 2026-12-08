@@ -150,7 +150,7 @@ def test_v21_upgrade_retains_historical_snapshots(local):
     assert db.get_job(job['id'])['state']=='succeeded'
     assert store.get(run)['config'] == snapshot and store.parts(run, 0) == before
     assert store.get(run)['state'] == 'paused'
-    with db.connect() as c:assert c.execute('SELECT version FROM schema_meta').fetchone()[0]== 30
+    with db.connect() as c:assert c.execute('SELECT version FROM schema_meta').fetchone()[0]== 31
 
 
 def test_stream_cancellation_closes_response():

@@ -61,14 +61,14 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
 
     def heading(label: str, anchor: str, level: int) -> None:
         safe = escape(label)
-        if level == 2 or not result.get('guide_sections'):
+        if level == 2 or not result.get('guide_sections') or anchor.startswith('guide-'):
             nav.append(f'<a class="level-{level}" href="#{anchor}">{safe}</a>')
         add(f'<h{level} id="{anchor}">{safe}</h{level}>')
 
-    def topic_heading(label: str, anchor: str, summary: str) -> None:
+    def topic_heading(label: str, anchor: str, summary: str, level: int = 2) -> None:
         nonlocal has_summary
         add('<div class="topic-row">')
-        heading(label, anchor, 2)
+        heading(label, anchor, level)
         if summary:
             has_summary = True
             add(f'<aside class="margin-note"><small>{tr("议题概述","Topic overview")}</small><p>{escape(summary)}</p></aside>')
@@ -84,7 +84,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     for i, section in enumerate(blocks):
         anchor = f'section-{i}'
         if 'topic_heading' in section:
-            topic_heading(headings[section['id']], anchor, section.get('topic_summary', ''))
+            topic_heading(headings[section['id']], 'guide-'+anchor if section.get('guide_level') else anchor, (tr('原文摘录 · ', 'Source excerpt · ') if section.get('source_excerpt') else '') + section.get('topic_summary', ''), section.get('guide_level',1)+1)
             for link in section['related_item_ids']:
                 if link in anchors:
                     add(f'<a href="#{anchors[link]}">{escape(headings[link])}</a>')
@@ -141,7 +141,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
             continue
         previous_speaker = None
         for j, p in enumerate(section['paragraphs']):
-            if not label and not result.get('video') and p['start'] >= next_time:
+            if not result.get('guide_sections') and not label and not result.get('video') and p['start'] >= next_time:
                 target = f'p-{i}-{j}'
                 nav.append(f'<a class="level-3" href="#{target}">{short_time(p["start"])}</a>')
                 add(f'<span class="anchor" id="{target}"></span>')
@@ -172,7 +172,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
                 # Insert anchors at genuine source boundaries inside a long merged speech.
                 fragments = []
                 for k, source in enumerate(p['sources']):
-                    if source['start'] >= next_time:
+                    if not result.get('guide_sections') and source['start'] >= next_time:
                         target = f'time-{i}-{j}-{k}'
                         stamp = short_time(source['start'])
                         nav.append(f'<a class="level-3" href="#{target}">{stamp}</a>')
@@ -259,7 +259,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{script_hash}'; base-uri 'none'; form-action 'none'">
 <title>{title}</title><style>{css}.chapter-columns{{display:flex;gap:1.5rem}}.chapter-columns p{{white-space:pre-wrap}}.chapter-columns>*{{flex:1;min-width:0}}@media(max-width:959px){{.chapter-columns{{flex-direction:column-reverse}}}}</style></head><body class="{comparison_class}">
-<nav id="directory" data-hierarchical="{int(bool(result.get('reading_outline')))}"><b>{tr("目录","Contents")}</b><button id="closemenu" hidden>{tr("关闭","Close")}</button>{''.join(nav)}</nav>
+<nav id="directory" data-hierarchical="{int(bool(result.get('reading_outline') or result.get('guide_sections')))}"><b>{tr("目录","Contents")}</b><button id="closemenu" hidden>{tr("关闭","Close")}</button>{''.join(nav)}</nav>
 <main>
 <div class="tools" hidden>
 <button id="menu" aria-controls="directory" aria-expanded="false">{menu_icon}{tr("目录","Contents")}</button>

@@ -131,9 +131,16 @@ key = os.environ.get("AUDIO_INTEL_API_KEY")
 headers = {"Authorization": f"Bearer {key}"} if key else {}
 with httpx.Client(base_url=os.environ["BASE_URL"], headers=headers, timeout=120) as client:
     path = f"/api/v1/jobs/{job}/transcript-guide"
-    client.post(path, json={}, headers={"Idempotency-Key": uuid.uuid4().hex}).raise_for_status()
+    catalog = client.get("/api/v1/settings/external-models/profiles").raise_for_status().json()
+    selected = next(p for p in catalog["profiles"] if p["profile_id"] == os.environ.get("PROFILE_ID", catalog["default_id"]))
+    options = {"profile_id": selected["profile_id"], "expected_service": {k: selected[k] for k in ("base_url", "model")}}
+    plan = client.post(path + "/estimate", json=options).raise_for_status().json()
+    options["max_llm_calls"] = plan["recommended"]
+    client.post(path, json=options, headers={"Idempotency-Key": uuid.uuid4().hex}).raise_for_status()
     while True:
         status = client.get(path).raise_for_status().json()
+        if status["state"] == "paused":
+            raise RuntimeError(f"Call limit reached: {status['activity']}")
         if status["state"] in ("ready", "failed"):
             break
         time.sleep(2)
@@ -143,6 +150,14 @@ with httpx.Client(base_url=os.environ["BASE_URL"], headers=headers, timeout=120)
         "format": "docx", "guide_id": status["guide"]["id"], "guide_view": "overview"})
     Path("guide.docx").write_bytes(response.raise_for_status().content)
 ```
+
+导读按时间分为章和小节。每个标题、小结都锚定有内容的原稿位置。生成前可用 `POST .../estimate` 获取本地预计次数与建议上限。手动生成和上传后自动提炼均支持 `max_llm_calls`。生成时通过 `GET .../activity` 查询阶段、完成批次、调用数和服务报告的 Token。达到预算后进入 `paused`；确认追加后，向 `POST .../resume` 提交 `{"run_id": "...", "max_llm_calls": 16}`（新的总上限）及新的幂等键，从检查点继续。同一请求重试时复用原键。
+
+For a failed guide with `error_code=contextWindow` and remaining calls, POST the existing `run_id` and unchanged `max_llm_calls` to `.../resume` with an Idempotency-Key. Completed batches and usage are retained. A changed source or connection requires a new run. `outputLimit` indicates a truncated response. A paused budget still requires a higher total limit.
+
+A chapter or subsection with `method=source_excerpt` contains literal source text. A ready guide may mix excerpts and model summaries. Retry only an excerpt by POSTing the current `run_id`, confirmed total `max_llm_calls` and `section: {"guide_id": "...", "anchor": "...", "level": 1}` (2 for a subsection) to `.../resume` with an Idempotency-Key. An obsolete guide returns 409. A successful replacement changes the guide ID. Failed replacements retain the published version. Output validation, timeout and transient provider failures can also resume with checkpoints. Optional published quality counters record invalid nodes, repaired ranges and the latest validation issue.
+
+Older published guides can return `guide.usage.elapsed: null` when processing time was not recorded. Guide status includes the attempted `profile_id`, `model` and a nullable `error_code`. An empty submission object still selects the default connection. A changed expected service returns 409 before generation.
 
 Use `guide_view=full` to include the original transcript and chronological pictures alongside the guide. The same options apply to HTML. External model settings use `/api/v1/settings/external-models` with the existing profile, discovery and verification operations. Read stored modality evidence with `GET .../profiles/{profile_id}/modalities`. Run a synthetic check with `POST .../profiles/{profile_id}/modalities/{image|images|video}`. A rejected native video request can coexist with working image input.
 

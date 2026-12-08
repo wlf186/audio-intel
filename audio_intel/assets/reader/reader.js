@@ -46,7 +46,7 @@
   manual.onclose=()=>{field.value='';get('copy').focus()}
   function transcriptText(version){
     if(document.body.classList.contains('guide-overview') || (document.body.classList.contains('transcript-guide') && document.body.classList.contains('brief')))
-      return [...article.querySelectorAll('.topic-row')].map(row=>[row.querySelector('h2')?.textContent,row.querySelector('aside p')?.textContent].filter(Boolean).join('\n')).join('\n\n')
+      return [...article.querySelectorAll('.topic-row')].map(row=>[row.querySelector('h2,h3')?.textContent,row.querySelector('aside p')?.textContent].filter(Boolean).join('\n')).join('\n\n')
     const selector=version==='original'?'[data-copy="original"]':'[data-copy="primary"],[data-copy="draft"]'
     const lines=[]
     for(const paragraph of article.querySelectorAll(selector)){
@@ -129,6 +129,33 @@
     else if(!options.hidden){showOptions(false);get('more').focus()}
     else if(get('searchbox').classList.contains('open'))get('find').click()
   })
+  const leafOwners=new Map()
+  if(document.body.classList.contains('transcript-guide')){
+    let parent,children
+    for(const row of article.querySelectorAll('.topic-row')){
+      if(row.querySelector('h2')){parent=row;children=[];continue}
+      if(!parent)continue
+      if(!children.length){
+        const group=children
+        const toggle=document.createElement('button')
+        toggle.className='guide-subtoggle'
+        toggle.textContent=document.documentElement.lang==='en-US'?'Subsections':'展开小节'
+        toggle.setAttribute('aria-expanded','false')
+        toggle.onclick=()=>{
+          const open=toggle.getAttribute('aria-expanded')!=='true'
+          toggle.setAttribute('aria-expanded',String(open))
+          group.forEach(el=>el.classList.toggle('guide-open',open))
+        }
+        parent.append(toggle)
+      }
+      row.classList.add('guide-leaf');children.push(row)
+      leafOwners.set(row,parent.querySelector('.guide-subtoggle'))
+    }
+  }
+  function revealLeaf(target){
+    const row=target.closest('.guide-leaf'),toggle=leafOwners.get(row)
+    if(toggle && toggle.getAttribute('aria-expanded')==='false')toggle.click()
+  }
   let directoryJumpY
   nav.onclick = e => {
     const link = e.target.closest('a')
@@ -136,6 +163,7 @@
     if (nav.classList.contains('open')) drawer(false)
     const target=get(link.hash.slice(1))
     if(target){
+      revealLeaf(target)
       target.tabIndex=-1
       target.focus({preventScroll:true})
       target.scrollIntoView()
@@ -222,6 +250,7 @@
   const restore = new Map()
   const highlights = window.CSS?.highlights
   function reveal(node) {
+    revealLeaf(node)
     for(let p=node;p && p!==article;p=p.parentElement){
       if(p.matches('.margin-note,figure') && !p.getClientRects().length){
         restore.set(p,()=>p.classList.remove('found'));p.classList.add('found')

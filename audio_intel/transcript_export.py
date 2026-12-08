@@ -227,7 +227,7 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
                     chapter_names.setdefault(name, labels[speaker['id']])
         replacer = LiteralReplacer(policy.replacements, chapter_names)
         if result.get('guide_sections'):
-            exported['guide_sections'] = [{**g, 'title': replacer.text(g['title']), 'summary': replacer.text(g['summary'])} for g in result['guide_sections']]
+            exported['guide_sections'] = [{'anchor': g['anchor'], 'method': g.get('method'), 'start': g['start'], 'level': g.get('level', 1), 'title': replacer.text(g['title']), 'summary': replacer.text(g['summary'])} for g in result['guide_sections']]
             exported['guide_view'] = result['guide_view']
     if result.get('chapter_directory'):
         exported['chapter_topics'] = [{**t, 'title': replacer.text(t['title'])} for t in result.get('chapter_topics', [])]

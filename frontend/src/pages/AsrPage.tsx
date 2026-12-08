@@ -1,3 +1,4 @@
+import {GuideActions} from '../components/GuideActions'
 import {useTranscriptGuide,type GuideSection} from '../hooks/useTranscriptGuide'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
 import {MediaTimeline} from '../components/MediaTimeline'
@@ -199,6 +200,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [videoEnrollment,setVideoEnrollment]=useState<{jobId:string;speakerId:string;segmentIds:number[]}>()
   useEffect(()=>setVideoEnrollment(undefined),[selectedJobId])
   const isVideoTab=view==='video'
+  const [autoGuideLimit,setAutoGuideLimit]=useState('')
   const [autoGuide,setAutoGuide]=useState(()=>{try{return localStorage.getItem('audio-intel:auto-guide')==='true'}catch{return false}})
   const [sceneDraft,setSceneDraft]=useState<SceneDetectionSettings>()
   const [connection,setConnection]=useState<OptimizationConfiguration>()
@@ -214,8 +216,8 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const invalidScene=sceneMode==='custom'&&Boolean(isVideoTab&&sceneSettings&&sceneCapability&&!validDetection(sceneSettings,sceneCapability))
   const savedOptions=locked?.params.guide_after_transcription as GuideOptions|undefined
   const wantsGuide=locked?Boolean(savedOptions):autoGuide
-  const options:typeof savedOptions=followupSupported&&wantsGuide?(savedOptions??{...(connection?.enabled?{profile_id:connection.profile_id,expected_service:{base_url:connection.base_url,model:connection.model}}:{})}):undefined
-  const waitingForConfiguration=Boolean(options&&!locked&&!connection?.enabled)
+  const options:typeof savedOptions=followupSupported&&wantsGuide?(savedOptions??{...(autoGuideLimit?{max_llm_calls:Number(autoGuideLimit)}:{}),...(connection?.enabled?{profile_id:connection.profile_id,expected_service:{base_url:connection.base_url,model:connection.model}}:{})}):undefined
+  const waitingForConfiguration=Boolean(options&&!locked&&(!connection?.enabled||(autoGuideLimit&&(!Number.isSafeInteger(Number(autoGuideLimit))||Number(autoGuideLimit)<1||Number(autoGuideLimit)>2147483647))))
   useEffect(()=>{
     if(view==='results'){setSceneDraft(undefined);return}
     setPreferredMode(loadSceneMode());setPreferredDetail(loadSceneDetail())
@@ -307,10 +309,16 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const published=guide.status?.guide
   const [overviewId,setOverviewId]=useState('')
   const overview=Boolean(published&&overviewId===published.id)
-  const byAnchor=useMemo(()=>new Map(published?.sections.map(s=>[s.anchor,s])),[published])
+  const byAnchor=useMemo(()=>{
+    const groups=new Map<string,GuideSection[]>()
+    for(const chapter of published?.sections??[])for(const node of [chapter,...chapter.children??[]]){
+      groups.set(node.anchor,[...groups.get(node.anchor)??[],node])
+    }
+    return groups
+  },[published])
   function guideHeading(anchor:string){
-    const section=byAnchor.get(anchor)
-    return section?<header key={anchor} className="reading-topic-heading"><h2>{section.title}</h2><p>{section.summary}</p></header>:null
+    return byAnchor.get(anchor)?.map((section,i)=><header key={anchor+':'+i} className="reading-topic-heading">
+      {published?.sections.includes(section)?<h2>{section.title}</h2>:<h3>{section.title}</h3>}<p>{section.method==='source_excerpt'&&<strong>{t('guide.excerpt')} · </strong>}{section.summary}</p></header>)
   }
   const changeVideoReading=(next:boolean)=>{
     checkpointWorkspace()
@@ -321,9 +329,10 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const result = selected?.result
   const textHeadings=useMemo(()=>{
     const headings=new Map<string,GuideSection[]>()
-    const items=result?.segments??[]
+    const items=result?.segments?.filter(segment=>segment.text.trim())??[]
     let index=0
-    for(const section of published?.sections??[]){
+    for(const entries of byAnchor.values()){
+      const section=entries[0]
       if(!items.length)break
       while(index+1<items.length&&items[index].end<=section.start)index++
       const anchor=result?.video?String(items[index].id):section.anchor
@@ -332,7 +341,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       headings.set(anchor,group)
     }
     return headings
-  },[published,result])
+  },[byAnchor,result])
   const videoScenes=useVideoScenes(selected?.id,result)
   const enhancedAudio=result?.audio_enhancement?.playback_url
   const originalDownloadUrl=result?.playback_url?`${result.playback_url}${result.playback_url.includes('?')?'&':'?'}download=true`:undefined
@@ -344,7 +353,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase()
   const segments = useMemo(() => {
     const values = result?.segments || []
-    return values.filter((segment) => (!normalizedQuery || segment.text.toLocaleLowerCase().includes(normalizedQuery)) && (speakerFilter === 'all' || segment.speaker === speakerFilter))
+    return values.filter((segment) => segment.text.trim() && (!normalizedQuery || segment.text.toLocaleLowerCase().includes(normalizedQuery)) && (speakerFilter === 'all' || segment.speaker === speakerFilter))
   }, [result?.segments, normalizedQuery, speakerFilter])
   const searchEntries = useMemo(()=>segments.map(s=>({id:String(s.id),texts:[s.text]})),[segments])
   const visibleSegments = useMemo(() => segments.slice(0, visibleSegmentCount), [segments, visibleSegmentCount])
@@ -790,6 +799,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           <legend>{t('guide.title')}</legend>
           <SettingToggleRow id="asr-auto-guide" label={t('guide.auto')} description={t('uploadOptions.remember')} checked={wantsGuide} onChange={value=>{setAutoGuide(value);try{localStorage.setItem('audio-intel:auto-guide',String(value))}catch{}}}/>
           {options?<>
+            {!locked&&<label>{t('guide.limit')}<input type="number" min="1" placeholder={t('guide.autoLimit')} value={autoGuideLimit} onChange={e=>setAutoGuideLimit(e.target.value)}/></label>}
             {!locked?(connectionError?<p role="alert">{connectionError} <button className="button" onClick={()=>setReloadConnection(n=>n+1)}>{t('common.actions.retry')}</button></p>:!connection?<p role="status">{t('common.states.loading')}</p>:connection.enabled?<div><ProfileChoice value={connection} onChange={setConnection}/>{needsServiceNotice(connection.base_url)?<> · {connection.base_url}<br/>{t('optimization.serviceNotice')}</>:null}</div>:<p>{t('uploadOptions.unavailable')} <a href="#system">{t('optimization.configure')}</a></p>):null}
           </>:null}
         </fieldset>:null}
@@ -954,8 +964,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
               {mediaLoading&&!mediaError?<span className="media-loading" role="status">{t('asr.results.loadingAudio')}</span>:null}
               {mediaError?<div className="playback-feedback" role="alert"><span>{t('asr.results.playbackFailed')}</span><button className="button" onClick={()=>{audio.current?.load();stopAt.current=undefined;setCurrentTime(0);setPlaying(false);setMediaError('');setMediaLoading(true)}}>{t('asr.results.retryPlayback')}</button><a href={sourceUrl(selected.id,true)}>{t('asr.results.downloadSource')}</a></div>:null}
               </div>
-              <div className="result-actions guide-actions">{guide.status?.enabled?<button className="button" disabled={guide.busy} onClick={()=>void guide.generate()}>{t(guide.busy?'guide.generating':published?'guide.regenerate':'guide.generate')}</button>:guide.status?<a href="#system">{t('optimization.configure')}</a>:null}
-              {guide.error?<details><summary>{t('guide.error')}</summary><p role="alert">{guide.error}</p><button className="button" onClick={guide.reload}>{t('common.actions.retry')}</button></details>:guideSupported&&!guide.status?<span role="status">{t('common.states.loading')}</span>:null}</div>
+              {guideSupported&&<GuideActions key={`guide-actions:${selected.id}`} guide={guide}/>}
               <TranscriptExport key={selected.id} job={selected} formats={transcriptExportFormats} guideId={published?.id} overview={overview}/>
             </div>
             <audio
@@ -1010,13 +1019,13 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
 
 
             {sceneDetectionOpen&&result.video&&videoCapability?.scene_detection?<SceneDetection position={currentTime} jobId={selected.id} result={result} capability={videoCapability.scene_detection} onClose={()=>setSceneDetectionOpen(false)} onUpdated={updateVideoResult}/>:null}
-            <div className="optimization-toolbar guide-toolbar">{published?<button className="button" aria-pressed={overview} onClick={()=>setOverviewId(overview?'':published.id)}>{t(overview?'guide.full':'guide.overview')}</button>:null}
+            <div className="optimization-toolbar guide-toolbar">{published?<div role="group" aria-label={t('guide.title')} className="optimization-modes">{[false,true].map(brief=><button className="button" key={String(brief)} aria-pressed={overview===brief} onClick={()=>setOverviewId(brief?published.id:'')}>{t(brief?'guide.overview':'guide.full')}</button>)}</div>:null}
               {result.video&&!overview?<div role="group" className="optimization-modes">{[true,false].map(pictures=><button className="button" key={String(pictures)} aria-pressed={videoReading===pictures} onClick={()=>changeVideoReading(pictures)}>{t(pictures?'guide.pictures':'guide.text')}</button>)}</div>:null}
               {result.video&&videoCapability?.scene_detection?.preview?<button className="button" disabled={!videoScenes.data||videoScenes.loading||Boolean(videoScenes.error)} onClick={()=>setSceneDetectionOpen(true)}>{t('sceneDetection.title')}</button>:null}</div>
             <ReadingWorkspace key={`reader:${selected.id}`} sections={overview?undefined:published?.sections} onSeek={navigateReading} filterTools={!overview&&segmentTools} notices={alignmentDowngraded?<p className="notice alignment-notice" role="note">{t('asr.results.alignmentDowngraded',{language:result.language})}</p>:null}>
 
 
-            {overview?<div className="segments guide-overview">{published?.sections.map(section=><section key={section.anchor}><h2><button className="button" onClick={()=>{setOverviewId('');navigateReading(section.start)}}>{formatTime(section.start,false)} · {section.title}</button></h2><p>{section.summary}</p></section>)}</div>:result.video&&videoReading?<VideoTranscript guideHeading={guideHeading} query={query} speakerFilter={speakerFilter} key={`video-transcript:${selected.id}`} job={selected} resource={videoScenes} reveal={sceneReveal} currentTime={currentTime} onUpdated={(id,next)=>{updateVideoResult(id,next);if(next.video?.applied_preview_id&&next.video.applied_preview_id!==result.video?.applied_preview_id)setSceneReveal({time:currentTime,token:++navigationSequence.current})}} onSeek={seekVideo} onEnroll={enrollVideo} onRename={renameVideo}/>:<>
+            {overview?<div className="segments guide-overview">{published?.sections.map(section=><section key={section.anchor}><h2><button className="button" onClick={()=>{setOverviewId('');navigateReading(section.start)}}>{formatTime(section.start,false)} · {section.title}</button></h2><p>{section.method==='source_excerpt'&&<strong>{t('guide.excerpt')} · </strong>}{section.summary}</p>{section.children?.length?<details><summary>{t('guide.subsections',{count:section.children.length})}</summary>{section.children.map(child=><div key={child.anchor}><button className="button" onClick={()=>{setOverviewId('');navigateReading(child.start)}}>{child.title}</button><p>{child.method==='source_excerpt'&&<strong>{t('guide.excerpt')} · </strong>}{child.summary}</p></div>)}</details>:null}</section>)}</div>:result.video&&videoReading?<VideoTranscript guideHeading={guideHeading} query={query} speakerFilter={speakerFilter} key={`video-transcript:${selected.id}`} job={selected} resource={videoScenes} reveal={sceneReveal} currentTime={currentTime} onUpdated={(id,next)=>{updateVideoResult(id,next);if(next.video?.applied_preview_id&&next.video.applied_preview_id!==result.video?.applied_preview_id)setSceneReveal({time:currentTime,token:++navigationSequence.current})}} onSeek={seekVideo} onEnroll={enrollVideo} onRename={renameVideo}/>:<>
             <TranscriptSearchNavigation query={deferredQuery} entries={searchEntries} visibleRevision={visibleSegmentCount} root={segmentList} onReveal={id=>setVisibleSegmentCount(n=>Math.max(n,segments.findIndex(s=>String(s.id)===id)+1))}/>
             <div ref={segmentList} className="segments" aria-busy={query!==deferredQuery}>
               {segments.length ? (
