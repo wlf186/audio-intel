@@ -115,7 +115,21 @@ English: The existing POST export accepts `format="docx"`; HTML is the default. 
 
 ## 转写导读 / Transcript guide
 
-音视频上传时可选 `guide_after_transcription`，音频表单传 JSON 字符串，视频传 JSON 对象。空对象选择默认服务，也可传 `profile_id` 和 `expected_service`。导读按来源时间顺序提供标题和小结。
+`GET /api/v1/capabilities` 的 `asr.transcript_guide` 声明导读能力。在「系统 → 外接模型」启用已验证的 Chat Completions 连接后，可以为完成的音视频转写提炼按时间排列的章节和小节。只向所选模型连接发送原稿文字与定位标记。
+
+`guide_after_transcription` 可在提交时选择。音频 `POST /api/v1/asr/jobs` 的 multipart 字段传 JSON 字符串，视频 `POST /api/v1/asr/video-jobs` 的 JSON 字段传对象。省略时仅转写，`{}` 使用默认连接；可指定 `profile_id`、`expected_service`（`base_url` 和 `model`）和总调用上限 `max_llm_calls`。同传兼容字段 `optimization_after_transcription` 返回 422。
+
+Enable a verified connection in System → External models. On native submissions, use the optional `guide_after_transcription` field as a JSON string for audio multipart or an object for video JSON. Omit it to run transcription only. An empty object selects the default connection. Sending both follow-up fields returns 422.
+
+| Method and suffix under `/api/v1/jobs/{job_id}/transcript-guide` | Response |
+| --- | --- |
+| `GET` | Current guide, attempted model and run state (`idle`, `queued`, `running`, `paused`, `ready`, `failed`) |
+| `POST /estimate` | Local `estimated` and `recommended` call counts for the selected model and current source |
+| `POST` | Start generation with `Idempotency-Key` and optional profile and call limit |
+| `GET /activity` | Run ID, phase, completed and total units, charged calls, repairs, failures and reported usage. Returns `null` before a run exists |
+| `POST /resume` | Continue a checkpointed run or retry a published excerpt, with `Idempotency-Key` |
+
+Generation and resumption return 202 on acceptance and 200 for the same request replay. Reusing a key with different options or submitting against a stale run returns 409. Manual generation and resumption may return 429 with `Retry-After` for capacity or low free space. The limit counts attempted calls, including repairs and provider failures. Token totals are nullable when the provider reports no usage. The local estimate can be zero when there is no substantive text.
 
 对已有转写，以下示例创建导读并下载 Word 速览。设置 `JOB_ID` 和 `BASE_URL`，启用鉴权时再设置 `AUDIO_INTEL_API_KEY`。
 
@@ -135,8 +149,11 @@ with httpx.Client(base_url=os.environ["BASE_URL"], headers=headers, timeout=120)
     selected = next(p for p in catalog["profiles"] if p["profile_id"] == os.environ.get("PROFILE_ID", catalog["default_id"]))
     options = {"profile_id": selected["profile_id"], "expected_service": {k: selected[k] for k in ("base_url", "model")}}
     plan = client.post(path + "/estimate", json=options).raise_for_status().json()
+    if plan["recommended"] == 0:
+        raise RuntimeError("The transcript has no substantive text")
     options["max_llm_calls"] = plan["recommended"]
-    client.post(path, json=options, headers={"Idempotency-Key": uuid.uuid4().hex}).raise_for_status()
+    submission_key = uuid.uuid4().hex  # Retain and reuse this key if retrying the same POST.
+    client.post(path, json=options, headers={"Idempotency-Key": submission_key}).raise_for_status()
     while True:
         status = client.get(path).raise_for_status().json()
         if status["state"] == "paused":
@@ -159,16 +176,18 @@ A chapter or subsection with `method=source_excerpt` contains literal source tex
 
 Older published guides can return `guide.usage.elapsed: null` when processing time was not recorded. Guide status includes the attempted `profile_id`, `model` and a nullable `error_code`. An empty submission object still selects the default connection. A changed expected service returns 409 before generation.
 
-Use `guide_view=full` to include the original transcript and chronological pictures alongside the guide. The same options apply to HTML. External model settings use `/api/v1/settings/external-models` with the existing profile, discovery and verification operations. Read stored modality evidence with `GET .../profiles/{profile_id}/modalities`. Run a synthetic check with `POST .../profiles/{profile_id}/modalities/{image|images|video}`. A rejected native video request can coexist with working image input.
+For chronological HTML and DOCX, send the current `guide_id` together with `guide_view=full` or `guide_view=overview`. Full includes the original transcript and export-visible pictures. Overview contains titles and summaries. Both apply the same redaction and replacement rules. A stale guide ID returns 409. An incomplete pair or unsupported format returns 422.
+
+External model settings use `/api/v1/settings/external-models` and share profiles, discovery, verification and default-selection operations with the legacy settings path. Read stored modality evidence with `GET .../profiles/{profile_id}/modalities`. Run a synthetic check with `POST .../profiles/{profile_id}/modalities/{image|images|video}` for a verified profile. Each check returns `modality`, `state` (`verified`, `mismatch`, `rejected`, or `error`) and `checked_at`. Results are scoped to the connection. The checks send generated test media, and guide generation uses text.
 
 ## 兼容接口 / Legacy expression optimization
 
-Configure an explicitly selected Chat Completions service in System → Expression optimization; the feature is disabled by default and has no cloud fallback. Discovery and verification use synthetic text, never historical transcripts. See the [complete setup, limits and lifecycle](EXPRESSION_OPTIMIZATION.md).
+The legacy API shares the Chat Completions connection configured in System → External models. Discovery and verification use synthetic content. See the [legacy workflow and limits](EXPRESSION_OPTIMIZATION.md) and the [upgrade guide](UPGRADE.md#转写导读二级目录sqlite-v31) for historical drafts.
 
 - Protected configuration: `GET/PUT /api/v1/settings/transcript-optimization`, `POST .../discover` and `POST .../verify`. Enabling requires a matching, unexpired verification token or the unchanged saved verified profile. Changing connection or generation parameters invalidates verification. The settings field `max_llm_calls` is deprecated and retained for legacy clients. Probe tokens expire after ten minutes and API restart; unchanged saved verified profiles may omit them. Read-only response fields must not be submitted wholesale to PUT.
 - Verification/save accept integer `context_length` (minimum 16384) as a client input-plus-output budget, not a server allocation. Configure `base_url`, optional write-only `api_key`, model ID and `extra_body`. Omitted keys retain same-endpoint credentials; empty keys clear them. Discovery is optional. Verification negotiates JSON Schema/JSON Object/prompt JSON using synthetic data. Responses expose `has_api_key` and `structured_output_mode`; unavailable allocation/digest fields are null. Changed connection/generation settings invalidate verification. Saved runs retain request settings and credential references; same-connection key rotation supports continuation.
 - Completed ordinary audio/video ASR: `GET/POST /api/v1/jobs/{job_id}/transcript-optimization`, `POST .../pause`, `POST .../resume`, `GET .../result?run_id=...`, and `DELETE ...?purge=true`. Creation requires `Idempotency-Key`, with 202/200/409/429 semantics and `Retry-After` on capacity failures. Create bodies accept `rewrite_mode` (`polish`, `rewrite`, `editorial`; default `rewrite`) and `regenerate`. Mode is included in the idempotency fingerprint, summary/result, and immutable run configuration. A different mode with the same key returns 409; old requests omitting mode can replay legacy keys. Pause/resume bodies contain `run_id` and optional `phase` (default `workflow`; legacy `generation` and `review` values remain accepted), preserving the saved mode and resuming the whole candidate. Status supports ETag/304 and includes phase plus reviewed_parts/total_parts. `complete=true` means the draft is published. Unpublished result requests return 409. After restart, compatible interrupted work can resume from saved checkpoints.
-- New and regenerated runs, including scheduled follow-ups, use the [chronological chapter manuscript](#章节对照稿--chapter-manuscripts). All three rewrite modes share chapter boundaries. Each model request can cover multiple chapters or part of a long chapter. Local checks can retain source wording in affected ranges. Published legacy results keep their own format and export support.
+- New and regenerated runs on the legacy API, including its scheduled follow-ups, use the [chronological chapter manuscript](#章节对照稿--chapter-manuscripts). All three rewrite modes share chapter boundaries. Each model request can cover multiple chapters or part of a long chapter. Local checks can retain source wording in affected ranges. Legacy runs published after migration can use the legacy export options.
 - For compatible historical drafts, insight endpoints are `GET .../summaries?run_id=...` (ETag), `POST .../summaries/retry` (`{run_id}` and `Idempotency-Key`), and `POST .../summaries/pause` (`{run_id}`). Supported retries preserve the published prose, successful items and source/model snapshots. Legacy result fields include `summary_status`, paragraph `group_summary` and scene `title_summary`. See [legacy insight delivery](EXPRESSION_OPTIMIZATION.md#分组小结与画面标题).
 - Capability discovery adds `asr.transcript_optimization`, including `rewrite_modes`, `default_rewrite_mode`, packet eligibility in `batching`, and the call budget policy in `call_budget`. Browsers request optimizer resources only after authentication and an explicit `supported=true`; missing/unsupported capability snapshots retain original reading without optimizer requests. Job lists and SSE carry optimization summaries only, without draft/source text. Original ASR results, timed subtitles and voiceprint references are unchanged.
 - `POST /api/v1/jobs/{job_id}/transcript-export` accepts `text_version="original"` (default), `"optimized"`, or `"comparison"`. Non-original requests require the published `optimization_id`; optimized exports allow HTML/DOCX/TXT and comparisons HTML/DOCX. Offline HTML copies each passage as plain text with its start time and exported speaker label. Comparison exports offer separate draft and original copy actions. HTML comparisons use responsive columns, with per-paragraph source disclosure on narrow screens. DOCX comparisons use landscape A4, timed original sources on the left and readable prose on the right, with equal-sized text and repeating column headers across page breaks. Legacy drafts retain change highlighting. Pending workflow checks prevent publication and download of the new candidate (409). Once checks finish, unavailable checks are disclosed without preventing download of the published draft. Unsupported combinations return 422, unfinished or stale drafts 409. Redaction and replacements apply to both sides and review explanations. Filenames append `-优化稿` or `-对照版` to the task basename.
@@ -609,6 +628,8 @@ For a successful document job, send an authenticated GET to `/api/v1/jobs/{job_i
 整本文档下载支持 `quality=original`（默认）和 `quality=compact`。轻量版仅用于 `mode=complete` 和 `mode=html_complete`，下载时从已有章节流式编码为 32 kbps 单声道 MP3。每次下载独立转码，服务器无需存储副本。历史任务也可使用。
 
 Completed document jobs can be downloaded again for the current HTML reader, including font size and playback speed controls. For a compact whole-book MP3 or offline HTML, add `quality=compact` to the download URL.
+
+The online reader and HTML downloads embed retained EPUB and PDF illustrations at their saved text positions. Individual chapters include their own illustrations. The audio response modes keep the existing narration and file formats. Historical jobs can acquire illustrations through the [optional stopped-service backfill](DOCUMENT_TTS.md#有声书-html) when their saved source matches the historical text.
 
 Set `BASE_URL`, `JOB_ID` and `SECTION_ID` to the server, completed job and chapter.
 

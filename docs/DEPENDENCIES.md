@@ -4,7 +4,7 @@
 
 | 环境 | 关键版本 | 用途 |
 |---|---|---|
-| api | Python 3.12、FastAPI 0.141.1、Uvicorn 0.52.4、pypdf 6.21.4 | API、队列管理、文档解析、测试与前端托管 |
+| api | Python 3.12、FastAPI 0.141.1、Uvicorn 0.52.4、pypdf 6.21.4、pypdfium2 5.15.2 | API、队列管理、文档解析、测试与前端托管 |
 | asr | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-asr 0.0.6、Transformers 4.57.6 | ASR、ForcedAligner、VAD、CPU 人声增强、说话人分离 |
 | tts | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-tts 0.1.1、Transformers 4.57.3 | 0.6B/1.7B Base、CustomVoice 与 VoiceDesign 推理 |
 | aligner | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-asr 0.0.6、Transformers 4.57.6 | TTS 默认参考截取及手动声纹区间的按需对齐 |
@@ -70,6 +70,12 @@ API 锁和前端锁要求审计无已知漏洞。Qwen/Torch 当前精确约束�
 
 API 环境固定使用 pypinyin 0.55.0 离线生成声纹人员的拼音排序与索引。姓氏读音覆盖只在排序时应用，不改写姓名、系统热词或历史快照；ASR/TTS/aligner 不安装该依赖。
 
+
+## 文档 PDF 插图 / Document PDF illustrations
+
+`pypdfium2 5.15.2` 由 Linux 和 Windows 的 API 锁安装。PDFium 在离线文档解析子进程中定位并栅格化插图区域，`pypdf` 继续负责原有 PDF 解析。已有部署停服后运行 `setup api` 同步依赖。许可证随依赖包提供，见 [第三方声明](../THIRD_PARTY_NOTICES.md)。
+
+The Linux and Windows API locks pin `pypdfium2 5.15.2` for offline PDF illustration extraction. Run `setup api` to synchronize existing deployments. ASR, TTS and aligner use their existing locks.
 
 ## v0.1.38 PDF 解析依赖更新 / PDF parser update
 

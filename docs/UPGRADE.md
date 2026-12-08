@@ -2,7 +2,15 @@
 
 ## 转写导读二级目录（SQLite v31）
 
-首次启动前按数据库升级流程备份 SQLite。此次迁移清理旧版平级导读及其生成检查点，保留原始转写、音视频、任务和外接模型配置。用户可在结果页选择模型重新提炼。已有导出的 HTML、Word 文件保留原内容。
+首次迁移前停服并按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性快照。从没有导读表的版本升级会一次性清理旧表达优化稿、相关检查点和待办；从早期平级导读升级会清理该版导读及检查点。原始转写、音视频、任务和外接模型配置保留。可在结果页重新提炼，已有 HTML 和 Word 文件仍可打开。升级后验证历史任务、已保存连接和导读导出，再清理这次临时备份。
+
+Before migrating, stop the service and take a consistent SQLite snapshot. The migration clears legacy expression-optimization drafts and pending requests when it first creates guide storage. Upgrading from early flat guides clears those guides and their checkpoints. Original transcripts, media, jobs and external-model profiles are preserved. Generate new guides in the results workspace and verify history and export before removing the temporary snapshot.
+
+## 文档阅读顺序与插图 / Document reading order and illustrations
+
+停服后使用 `./service.sh setup api`（原生 Windows 为 `service.cmd setup api`）同步 PDFium 依赖并重建前端。此项不改写现有导入和已生成音频。旧导入如需修正阅读顺序，重新分析原件并创建新的文档合成任务。选择为历史任务补图时，先备份已有的图片包（如存在），再按[有声书指南](DOCUMENT_TTS.md#有声书-html)执行离线工具。此项本身无需 SQLite 迁移；跨版本时仍需完成上面的导读迁移备份。
+
+With the service stopped, run `setup api` to synchronize the PDFium dependency and rebuild the frontend. To apply reading-order corrections to old audio, reanalyze the source and submit a new document job. The optional image backfill works on selected saved job snapshots. Back up any existing image bundles for those jobs first. The document change itself requires no SQLite migration.
 
 
 ## v0.1.49 之后的开发版 / Development after v0.1.49

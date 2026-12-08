@@ -139,6 +139,8 @@ English: Picture detection immediately shows current pictures, loads more on scr
 
 全文按原始时间顺序阅读，章节标题和小结出现在相应的发言或画面前。点击「只看标题与小结」浏览全片，点击标题可回到对应原稿。导出 HTML 或 Word 时默认采用当前视图，可在导出对话框切换。速览文件只包含标题和小结。浏览器长期记住格式、脱敏设置和独立的自动导读开关 `audio-intel:auto-guide`；新任务默认关闭自动生成。
 
+Open **Guide only** to browse the titles and summaries. Select a heading to return to its place in the full transcript. HTML and Word exports default to the active view and let you change it in the dialog. The browser remembers export formats, redaction settings and the separate `audio-intel:auto-guide` preference across sessions. Automatic generation is off by default.
+
 ## 任务结果阅读 / Result reading
 
 播放与音频选项、阅读模式、搜索和说话人筛选分别分组，较窄窗口允许换行。窗口高度 ≤850 CSS px 或宽度 ≤700 CSS px 时，通过“展开时间轴”打开面板；关闭并重开保留当前任务的时间轴缩放，切换任务重置。较大窗口直接显示时间轴。选中原文片段后，时间轴区域暂时显示选择计数、加入声纹库及清除选择，搜索和筛选仍可操作；同一来源片段跨阅读块出现时不会重复入库。

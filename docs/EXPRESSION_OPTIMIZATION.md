@@ -2,6 +2,8 @@
 
 当前工作台使用[转写导读](API.md#转写导读--transcript-guide)。本页记录旧版表达优化接口及历史行为。
 
+The current workspace uses the [transcript guide](API.md#转写导读--transcript-guide). This page covers the legacy expression optimization API and historical behavior.
+
 ## 新建章节整理稿
 
 表达优化启用后，新建、重新优化和转写后自动提交均使用按时间排列的章节。在系统设置保存并验证一个或多个外接模型后，可使用默认模型，也可在上传或重新优化时单次选择。三档使用相同的章节边界。自然润色侧重表达清理，流畅重写合并绕述，深度成稿在章内重组论述。前往对照页可按章节跳转、回听，查看完整原稿、整理后的正文及时间对应的画面。HTML 和 Word 使用相同章节。

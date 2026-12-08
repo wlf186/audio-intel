@@ -258,7 +258,15 @@ ASR 工作台使用固定的“新建音频转写 / 新建视频转写 / 任务�
 - 命令行使用同一源文件、同一 `--state` 和 `--html` 重跑，会恢复原任务与下载。不要为了网络重试删除状态文件或生成新幂等键。任务失败/取消时会显示原任务 ID，确需重新转写才使用新状态文件。
 - 浏览器不能预览某些容器内的编码，并不等于服务端不能解码；无法框选时可使用全画面。开发者 CI 排障见 [贡献指南](../CONTRIBUTING.md#transcription-ci-lessons)，完整格式、到期和存储说明见 [音视频指南](VIDEO_TRANSCRIPTION.md)。
 
-## 表达优化连接、检查与结果
+## 转写导读与外接模型 / Transcript guides and external models
+
+- 在「系统 → 外接模型」验证并启用连接。模型列表不可用时可手动输入模型 ID。实际上下文窗口在服务端配置，`context_length` 用于本地预算。图像和视频探测各自显示验证结果，导读只使用文字。
+- 导读因预算暂停时，在结果页确认新的总调用上限后继续。上下文或临时连接失败时，可在满足条件时沿用原运行和检查点。服务连接或原稿有变化时重新提炼。
+- 「原文摘录」提示当前标题下使用了原稿文字。可单独重试该段；原版本会保留至替换成功。升级后旧稿或旧版导读不再显示时，先查看[迁移说明](UPGRADE.md#转写导读二级目录sqlite-v31)，再为原稿重新提炼。
+
+Verify and enable the connection in System → External models. A budget pause requires a higher total cap. Eligible context-window or temporary connection failures can resume from checkpoints. Generate a new guide after the transcript or model connection changes. A source excerpt can be retried separately. See [guide status and recovery](API.md#转写导读--transcript-guide).
+
+## 旧表达优化接口的连接、检查与结果
 
 - 模型列表是可选接口，不能获取时仍可手动输入模型 ID 验证。`context_length` 是输入加输出的客户端预算，不覆盖 Ollama 默认值、不证明服务端窗口；分配与模型摘要字段为空是正常状态。Ollama Base URL 通常以 `/v1` 结尾，实际窗口须在服务端配置。401/403 检查模型服务密钥，400 检查模型及高级参数，容量错误调整预算或服务端窗口后重试。
 - 正文生成、自动检查、小结／标题及必要的兜底结束后统一发布。正文阶段的持续连接、窗口或容量故障保存进度并暂停；复核连接故障可记录为不可用，证据引用无法定位时保留不确定及诊断，不当作通过。检查提示不会撤销已生成正文。

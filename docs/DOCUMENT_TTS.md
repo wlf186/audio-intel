@@ -199,13 +199,13 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的内嵌插图、独立矢量图和公式，在在线和离线 HTML 中随正文显示。PDF 整页扫描底图省略。朗读使用正文和普通图题，图片本身无需朗读。选段 HTML 只包含对应分段的图片。浏览器离线时仍可显示图片。
 
-对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。可为保留原书的旧任务补图，校验以任务的历史正文为准。停服时针对所选任务运行以下命令，随后重新下载 HTML。
+对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。要为旧任务补图，停服并备份目标任务已有的 `reading/document-images.zip`（如存在），然后使用下列命令。传入配置数据目录下的实际任务路径。工具校验保留的 EPUB/PDF 是否能复现历史正文，匹配后才写入图片包。完成后重新下载 HTML。
 
 ```bash
 .runtime/api/bin/python -m scripts.backfill_document_images data/jobs/JOB_ID
 ```
 
-English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their original reading positions. Images are separate from narration. Reanalyze a retained import and submit a new job to apply reading-order corrections to audio. The optional backfill command adds images to compatible completed jobs from their saved source and text, preserving existing playback and highlighting.
+English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their reading positions. Images are separate from narration. Reanalyze a retained import and submit a new job to apply reading-order corrections to audio. For image backfill, stop the service, back up any existing image bundle for the selected job, and point the command at the job in your configured data directory. Use `.runtime\api\Scripts\python.exe` on Windows. Backfill requires the saved source to reproduce the historical text. Download the HTML again to see the illustrations.
 
 ### 英文句间空白 / English sentence spacing
 

@@ -1449,6 +1449,8 @@ REQUEST_EXAMPLES.update({
     ("/api/v1/jobs/{job_id}/transcript-export", "post"): {
         "offline_html": {"summary": "离线阅读 / Offline HTML", "value": {"format": "html", "redact": True}},
         "editable_docx": {"summary": "可编辑 Word / Editable Word", "value": {"format": "docx", "redact": True, "replacements": []}},
+        "guide_overview": {"summary": "使用已发布导读 ID 导出速览 / Export the overview with a published guide ID",
+                           "value": {"format": "docx", "guide_id": "0123456789abcdef0123456789abcdef", "guide_view": "overview"}},
     },
     ("/api/v1/jobs/{job_id}/video-scene-previews", "post"): {
         "default": {"summary": "整片自动均衡预览 / Automatic Balanced whole-video preview",
@@ -1497,6 +1499,25 @@ REQUEST_EXAMPLES[("/api/v1/asr/video-jobs", "post")]["optimize_after"] = {
     "summary": "精简截图并预约润色 / Concise pictures and scheduled polishing",
     "value": {"upload_id": VIDEO_UPLOAD_EXAMPLE["id"], "video_scene_detail": "concise",
               "optimization_after_transcription": {"rewrite_mode": "polish", "analyze_topics": True}},
+}
+REQUEST_EXAMPLES[("/api/v1/asr/jobs", "post")]["guide_after"] = {
+    "summary": "音频转写后自动提炼导读 / Generate a guide after audio transcription",
+    "value": {"file": "meeting.wav", "guide_after_transcription": '{"max_llm_calls":12}'},
+}
+REQUEST_EXAMPLES[("/api/v1/asr/video-jobs", "post")]["guide_after"] = {
+    "summary": "视频转写后自动提炼导读 / Generate a guide after video transcription",
+    "value": {"upload_id": VIDEO_UPLOAD_EXAMPLE["id"], "guide_after_transcription": {"max_llm_calls": 12}},
+}
+REQUEST_EXAMPLES[("/api/v1/jobs/{job_id}/transcript-guide", "post")] = {
+    "default_model": {"summary": "以默认模型生成 / Generate with the default model",
+                      "value": {"max_llm_calls": 12}},
+}
+REQUEST_EXAMPLES[("/api/v1/jobs/{job_id}/transcript-guide/estimate", "post")] = {
+    "default_model": {"summary": "按默认模型预估 / Estimate for the default model", "value": {}},
+}
+REQUEST_EXAMPLES[("/api/v1/jobs/{job_id}/transcript-guide/resume", "post")] = {
+    "raise_limit": {"summary": "以当前运行 ID 提高总上限 / Raise the total limit for the current run ID",
+                    "value": {"run_id": "0123456789abcdef0123456789abcdef", "max_llm_calls": 16}},
 }
 for _gain, _noise in ((False, False), (True, False), (False, True), (True, True)):
     REQUEST_EXAMPLES[("/api/v1/asr/video-jobs", "post")][f"audio_controls_{int(_gain)}_{int(_noise)}"] = {
@@ -1958,11 +1979,21 @@ Use actual original segment IDs belonging to one speaker. Missing enhanced audio
 
 API_DESCRIPTION += """
 
-## 章节对照稿 / Chapter manuscripts
+## 转写导读 / Transcript guide
 
-表达优化启用后，新建、重新优化和上传后预约均按时间章节生成正文。三档共用章界，章标题与可选议题随正文生成。推理结果存疑时，相关时间范围保留原话。已发布旧稿可照常阅读和导出，过时的未完成候选需要重新优化。
+在「系统 → 外接模型」启用已验证的连接后，使用 `/api/v1/jobs/{job_id}/transcript-guide` 为完成的转写提炼章节和小节。仅发送原稿文字及定位标记。`POST /estimate` 本地预估次数；`GET /activity` 返回阶段、用量及运行 ID。原生提交可指定 `guide_after_transcription`，音频使用 JSON 字符串，视频使用 JSON 对象。同传旧预约字段返回 422。
 
-The reading workspace uses `GET/POST .../transcript-guide` for chronological titles and summaries. POST accepts profile_id, expected_service (base_url, model) and max_llm_calls. POST .../estimate previews the recommended limit locally. GET .../activity returns stage and metered calls. When paused, POST .../resume with run_id, a higher max_llm_calls and an Idempotency-Key. To retry a published source excerpt, include section (guide_id, anchor, level) with the run_id and confirmed total limit on resume. A failed local replacement keeps the prior guide. GET reports the attempted model, profile_id, error_code, and available guide quality statistics. For HTML/Word exports pass the published `guide_id` and `guide_view=full|overview`. Model connections and synthetic modality checks live under `/api/v1/settings/external-models`.
+Enable a verified connection in System → External models. Generate a guide for a completed transcript with `POST /api/v1/jobs/{job_id}/transcript-guide`, or pass `guide_after_transcription` as a JSON string in audio multipart or an object in video JSON. Optional fields select `profile_id`, `expected_service` (`base_url` and `model`) and the total `max_llm_calls`.
+
+Use `POST /estimate` for local `estimated` and `recommended` counts and `GET /activity` for the run ID, phase, charged calls and nullable provider token totals. Generation and `POST /resume` require `Idempotency-Key` and return 202 on acceptance and 200 on replay. An exhausted run needs a higher total `max_llm_calls` on resume. An eligible failed run can resume with its existing limit and checkpoints. To retry a published source excerpt, also send `section` with `guide_id`, `anchor` and `level` (1 or 2). A failed replacement preserves the published guide.
+
+导出 HTML 或 Word 时同时传入当前 `guide_id` 和 `guide_view`。`full` 包含原稿与可导出画面，`overview` 仅含标题和小结。过时 ID 返回 409。
+
+For chronological HTML or Word exports, pass the current `guide_id` and `guide_view=full|overview` together. A stale ID returns 409. Model connections and synthetic image/video modality checks are under `/api/v1/settings/external-models`. Online and offline audiobook HTML for document TTS embed retained EPUB and PDF illustrations in reading order.
+
+## 兼容接口的章节对照稿 / Legacy chapter manuscript API
+
+旧表达优化 API 按时间章节生成对照稿，三档共用章界，章标题与可选议题随正文生成。结果存疑时，相关时间范围保留原话。
 
 Legacy API clients creating optimization runs use chronological chapters. Published results include `reading_plan_version=3` and `chapters[]`, with paragraph and scene IDs referring to the same result. Optional `topics[].chapters` holds chapter start anchors. The same chapters appear in HTML and Word comparisons. Published legacy drafts retain their saved formats.
 

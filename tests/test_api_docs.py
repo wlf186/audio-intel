@@ -131,6 +131,11 @@ def test_optimization_openapi_examples_validate_and_describe_v2(tmp_path, monkey
 
 
 def test_openapi_documents_current_manuscript_and_document_recovery(tmp_path, monkeypatch):
+    from audio_intel.optimization_followup import AutoGuideOptions
+    from audio_intel.transcript_export import TranscriptExportRequest
+    from audio_intel.transcript_guide import Generate, Resume
+    from audio_intel.video_api import VideoJobRequest
+
     local = docs_settings(tmp_path)
     monkeypatch.setattr(api_module, 'settings', local)
     monkeypatch.setattr(db_module, 'settings', local)
@@ -151,6 +156,28 @@ def test_openapi_documents_current_manuscript_and_document_recovery(tmp_path, mo
     assert {'chapters', 'topics'} <= models['OptimizedResult']['properties'].keys()
     section_audio = schema['paths'][jobs_path + '/document/sections/{section_id}/audio']['get']
     assert '206' in section_audio['responses']
+    assert '转写导读 / Transcript guide' in description and 'retained EPUB and PDF illustrations' in description
+    paths = schema['paths']
+    guide_path = jobs_path + '/transcript-guide'
+
+    def request_example(path, name, media='application/json'):
+        return paths[path]['post']['requestBody']['content'][media]['examples'][name]['value']
+
+    audio_options = request_example('/api/v1/asr/jobs', 'guide_after', 'multipart/form-data')
+    video_options = request_example('/api/v1/asr/video-jobs', 'guide_after')
+    assert AutoGuideOptions.model_validate_json(audio_options['guide_after_transcription']) == (
+        VideoJobRequest.model_validate(video_options).guide_after_transcription
+    )
+    assert Generate.model_validate(request_example(guide_path, 'default_model')).max_llm_calls == 12
+    assert Generate.model_validate(request_example(guide_path + '/estimate', 'default_model')).profile_id is None
+    assert Resume.model_validate(request_example(guide_path + '/resume', 'raise_limit')).max_llm_calls == 16
+    assert TranscriptExportRequest.model_validate(
+        request_example(jobs_path + '/transcript-export', 'guide_overview')
+    ).guide_view == 'overview'
+    for path in (guide_path, guide_path + '/resume'):
+        operation = paths[path]['post']
+        assert {'200', '202', '409', '429'} <= operation['responses'].keys()
+        assert any(p['name'].lower() == 'idempotency-key' and p['required'] for p in operation['parameters'])
 
 
 def test_swagger_is_fully_local_and_protected_by_csp(tmp_path, monkeypatch) -> None:
