@@ -126,7 +126,9 @@
 .guide-actions{display:flex;align-items:center;gap:6px}
 .reading-content{grid-row:2}
 @media(min-width:1024px) and (max-height:850px){
+ .asr-workspace.view-results .guide-toolbar{flex-wrap:nowrap}
  .asr-workspace.view-results .guide-toolbar .button{padding-inline:6px}
+ .asr-workspace.view-results .guide-toolbar>.button{min-width:var(--control-target);white-space:normal}
 }
 .guide-form{display:grid;gap:12px;min-width:0}.guide-form label{display:grid;gap:6px}.guide-form select{width:100%;min-height:44px}.guide-form p{margin:0}.guide-form small{overflow-wrap:anywhere;color:var(--text-subtle)}.guide-form footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.guide-form footer button,.guide-actions>.button{min-height:44px}.guide-issue{padding:10px 12px;border-left:3px solid var(--border-warning);background:var(--surface-warning)}.guide-issue p{margin-top:6px}.guide-failed{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 @media(max-width:700px){
