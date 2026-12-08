@@ -45,6 +45,8 @@
   manual.querySelector('button').onclick=()=>manual.close()
   manual.onclose=()=>{field.value='';get('copy').focus()}
   function transcriptText(version){
+    if(document.body.classList.contains('guide-overview') || (document.body.classList.contains('transcript-guide') && document.body.classList.contains('brief')))
+      return [...article.querySelectorAll('.topic-row')].map(row=>[row.querySelector('h2')?.textContent,row.querySelector('aside p')?.textContent].filter(Boolean).join('\n')).join('\n\n')
     const selector=version==='original'?'[data-copy="original"]':'[data-copy="primary"],[data-copy="draft"]'
     const lines=[]
     for(const paragraph of article.querySelectorAll(selector)){

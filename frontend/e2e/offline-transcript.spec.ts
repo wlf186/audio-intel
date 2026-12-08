@@ -157,3 +157,40 @@ test('copies each transcript version as plain text offline',async({page,context}
  await expect(page.locator('#copy-manual textarea')).toHaveValue(expected(false))
  await expect(page.locator('#copy-manual')).toBeVisible()
 })
+
+for(const width of [1440,390])test('offline transcript guide preserves full and overview views at '+width,async({page,context},info)=>{
+ const makeGuide=`
+from pathlib import Path
+import sys
+from audio_intel.transcript_html import render
+p=Path(sys.argv[1]);p.parent.mkdir(parents=True,exist_ok=True)
+result=dict(segments=[dict(id=0,speaker='A',speaker_label='A',start=0,end=3,text='Original passage 123.')],
+    guide_sections=[dict(anchor='0',start=0,title='Launch',summary='The launch is in May.')],guide_view=sys.argv[2])
+p.write_bytes(render('Meeting',result,p.parent,'en-US'))
+`
+ await context.setOffline(true)
+ await page.setViewportSize({width,height:900})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ for(const view of ['full','overview']){
+  const file=info.outputPath(view+'.html')
+  execFileSync(python,['-c',makeGuide,file,view],{cwd:root})
+  await page.goto(pathToFileURL(file).href)
+  await expect(page.locator('.topic-row')).toContainText('Launch')
+  await expect(page.locator('.topic-row p')).toBeVisible()
+  if(view==='full'){
+   await expect(page.locator('article')).toContainText('Original passage 123.')
+   await page.locator('#brief').click()
+   await expect(page.locator('.speech')).toBeHidden()
+   await expect(page.locator('.topic-row p')).toBeVisible()
+   await page.locator('#brief').click()
+   await expect(page.locator('.speech')).toBeVisible()
+  }else{
+   expect(await page.content()).not.toContain('Original passage 123.')
+   await page.emulateMedia({media:'print'})
+   await expect(page.locator('.topic-row p')).toBeVisible()
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+ }
+ expect(errors).toEqual([])
+})

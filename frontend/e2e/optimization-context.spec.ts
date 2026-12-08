@@ -1,7 +1,7 @@
 import {test,expect} from './fixtures'
 import {uxFixture} from './ux-fixtures'
 
-const settingsPath='/api/v1/settings/transcript-optimization'
+const settingsPath='/api/v1/settings/external-models'
 
 for(const width of [1440,390])test(`requested context verification and persistence ${width}`,async({page},info)=>{
  await page.setViewportSize({width,height:900})
@@ -26,7 +26,7 @@ for(const width of [1440,390])test(`requested context verification and persisten
  })
  await page.goto('/#system')
  await expect(page).toHaveTitle(/Sandevistan-Audio/)
- await page.getByText('表达优化服务设置',{exact:true}).click()
+ await page.getByText('外接模型服务设置',{exact:true}).click()
  const panel=page.locator('.optimization-settings'),field=panel.getByLabel('总上下文预算（K tokens）',{exact:true})
  await expect(field).toHaveValue('16')
  await field.fill('8')
@@ -39,18 +39,18 @@ for(const width of [1440,390])test(`requested context verification and persisten
  await panel.getByText('连接已验证 · 技术详情',{exact:true}).click()
  await expect(panel).toContainText('不证明服务端实际窗口')
  await expect(panel).toContainText('Ollama 实际窗口请在服务端设置')
- await panel.getByLabel('启用表达优化').check()
+ await panel.getByLabel('启用外接模型服务').check()
  await panel.getByRole('button',{name:'保存并启用',exact:true}).click()
  await expect(panel).toContainText('配置已保存')
  expect(config.context_length).toBe(65536)
  expect(verified).toEqual([65536])
  await page.reload()
- await page.getByText('表达优化服务设置',{exact:true}).click()
+ await page.getByText('外接模型服务设置',{exact:true}).click()
  await expect(field).toHaveValue('64')
  await field.fill('16')
  await expect(panel.getByRole('button',{name:'验证并保存',exact:true})).toBeEnabled()
  await expect(panel.getByText('连接已验证 · 技术详情',{exact:true})).toHaveCount(0)
- await panel.getByLabel('启用表达优化').uncheck()
+ await panel.getByLabel('启用外接模型服务').uncheck()
  await panel.getByRole('button',{name:'保存配置',exact:true}).click()
  await expect(panel).toContainText('配置已保存')
  expect(config.enabled).toBe(false)
@@ -68,14 +68,14 @@ test('legacy allocation is not fabricated and late verification cannot overwrite
  const gate=responseGate()
  const config={base_url:'http://iollama:11434',model:'qwen3.5:9b',use_proxy:false,enabled:true,context_length:32768,model_context_length:262144,verified_at:'2026-10-26'}
  let delivered=false
- await page.route('**/api/v1/settings/transcript-optimization/profiles',route=>route.fulfill({json:{default_id:null,profiles:[]}}))
- await page.route('**/api/v1/settings/transcript-optimization',route=>route.fulfill({json:config}))
- await page.route('**/settings/transcript-optimization/verify',async route=>{
+ await page.route('**/api/v1/settings/external-models/profiles',route=>route.fulfill({json:{default_id:null,profiles:[]}}))
+ await page.route('**/api/v1/settings/external-models',route=>route.fulfill({json:config}))
+ await page.route('**/settings/external-models/verify',async route=>{
   await gate.hold()
   try{await route.fulfill({json:{...config,observed_context_length:32768,verification_token:'old-window'}})}finally{delivered=true}
  })
  await page.goto('/#system')
- await page.getByText('表达优化服务设置',{exact:true}).click()
+ await page.getByText('外接模型服务设置',{exact:true}).click()
  const panel=page.locator('.optimization-settings'),field=panel.getByLabel('总上下文预算（K tokens）',{exact:true})
  await expect(field).toHaveValue('32')
  await panel.getByText('连接已验证 · 技术详情',{exact:true}).click()

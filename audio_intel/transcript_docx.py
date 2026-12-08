@@ -105,7 +105,7 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
         element.append(run._r)
         paragraph._p.append(element)
 
-    if titles:
+    if titles and (not result.get('guide_sections') or (len(titles)>1 and result['guide_view']=='full')):
         from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
         document.add_paragraph('目录 / Contents', style='TOC Heading')
         for level in (1, 2):
@@ -180,7 +180,7 @@ def render(title: str, result: dict[str, Any], output_dir: Path) -> bytes:
         if result.get('video'):
             title = (item.get('title_summary') or {}).get('title')
             if item.get('image') and not item.get('chapter_frame') and not result.get('reading_outline'):
-                frame = document.add_heading(level=1).add_run(f"画面 {item['frame_number']}" + (f" · {title}" if title else ''))
+                frame = (document.add_paragraph() if result.get('guide_sections') else document.add_heading(level=1)).add_run(f"画面 {item['frame_number']}" + (f" · {title}" if title else ''))
                 frame.font.color.rgb = muted
                 frame.bold = False
             elif title and not result.get('reading_outline'):

@@ -56,26 +56,3 @@ for(const width of [1440,390])test(`independent prose, directory, empty blocks a
  expect(errors).toEqual([])
  await page.screenshot({path:info.outputPath('independent-reading.png')})
 })
-
-for(const width of [1440,390])test(`optimized and comparison prose without pictures stays independent ${width}`,async({page})=>{
- await page.setViewportSize({width,height:900})
- const {state,errors}=await uxFixture(page)
- const scenes=state.job.result!.video!.scenes.slice(0,3)
- scenes[1].image=null;scenes[1].frame_time=null
- const run={id:'e'.repeat(32),state:'succeeded',phase:'complete',published:true,model:'fixture',rewrite_mode:'rewrite',total_units:2,completed_units:2,progress:1,revision:1,review_state:'completed'}
- const paragraphs=[0,1].map(index=>({id:`reading-${index}`,ordinal:index,speaker:'s0',speaker_label:'Alice',start:index*2,end:index*2+2,original_text:'原始独立内容',text:'优化独立内容',sources:[],segment_ids:[index],scene_ids:[`scene-${index}`],merged_source_count:1}))
- await page.route('**/api/v1/jobs/*/transcript-optimization',route=>route.fulfill({json:{enabled:true,published:run,candidate:null}}))
- await page.route('**/transcript-optimization/summaries?*',route=>route.fulfill({json:{run_id:run.id,summary_status:{version:null,state:'not_requested',revision:0,counts:{}},groups:{},scenes:{}}}))
- await page.route('**/transcript-optimization/result?*',route=>route.fulfill({json:{run_id:run.id,complete:true,model:run.model,paragraphs,scenes}}))
- await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
- for(const mode of ['优化稿','对照']){
-  await page.getByRole('button',{name:mode,exact:true}).click()
-  const text=page.locator('.optimization-scene[data-scene-id="scene-1"]')
-  await expect(text).toContainText('优化独立内容')
-  await expect(text.locator('.video-frame,.video-no-frame')).toHaveCount(0)
-  await expect(text.locator('.optimization-scene-meta')).toContainText('未配图内容')
-  await expect(page.locator('.optimization-scene[data-scene-id="scene-2"] .optimization-scene-meta')).toContainText('画面 2')
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
- }
- expect(errors).toEqual([])
-})

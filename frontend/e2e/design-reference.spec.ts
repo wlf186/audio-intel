@@ -13,7 +13,7 @@ for(const [width,height] of [[390,844],[1024,720],[1440,900]]){
    if(surface==='reader'){
     await page.goto('/#asr')
     await page.locator('#asr-tab-results').click()
-    await page.locator('.reading-blocks img').first().waitFor()
+    await page.locator('.video-transcript img').first().waitFor()
     await expect(page.locator('.media-loading')).toHaveCount(0)
    }else if(surface==='editor'){
     await page.goto('/#tts')

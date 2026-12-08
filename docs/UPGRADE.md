@@ -756,3 +756,7 @@ English: No new database migration, automatic historical parse refresh or audio 
 
 SQLite v28 新增自动优化预约记录。升级前使用 SQLite 一致性备份，验收成功后清理该临时备份。历史转写和媒体继续使用原有数据。
 SQLite v28 adds pending optimization requests. Take a consistent database-only backup before upgrade and remove the temporary backup after deployment acceptance.
+
+### 转写导读（SQLite v30）
+
+首次升级时会一次性清除历史表达优化稿及其待办请求。升级前请按本页流程备份 SQLite，确认原始转写任务、画面和外接模型配置均可用后完成验收。已有原稿可以在结果页按需生成导读。自动生成导读默认关闭，浏览器通过独立的本地偏好记住新选择。

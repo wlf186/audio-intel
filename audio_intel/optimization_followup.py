@@ -14,12 +14,16 @@ class ExpectedService(BaseModel):
     model: str = Field(max_length=1024)
 
 
-class OptimizationOptions(BaseModel):
+class GuideOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    profile_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    expected_service: ExpectedService | None = None
+
+
+class OptimizationOptions(GuideOptions):
     model_config = ConfigDict(extra="forbid", strict=True)
     rewrite_mode: Literal["polish", "rewrite", "editorial"] = "rewrite"
     analyze_topics: bool = False
-    profile_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
-    expected_service: ExpectedService | None = None
 
 
 SERVICE_CHANGED = "优化服务已停用或变更，请确认配置后启动优化 / Service disabled or changed; confirm settings before starting optimization"
@@ -37,7 +41,8 @@ def migrate(connection):
 
 
 def schedule(connection, job_id, request):
-    options = request.get("optimization_after_transcription")
+    guide = request.get("guide_after_transcription")
+    options = guide if guide is not None else request.get("optimization_after_transcription")
     if options is None:
         return
     row = connection.execute("SELECT value_json FROM optimization_settings WHERE singleton=1").fetchone()
@@ -49,6 +54,12 @@ def schedule(connection, job_id, request):
         settings["enabled"] = bool(enabled and settings.get("verified_at"))
     expected = options.get("expected_service")
     matched = settings.get("enabled") and (expected is None or all(settings.get(k) == v for k, v in expected.items()))
+    if guide is not None:
+        if matched:
+            connection.execute("INSERT INTO transcript_guides(job_id,state,config) VALUES(?,'waiting',?)", (job_id, json.dumps(settings)))
+        else:
+            connection.execute("INSERT INTO transcript_guides(job_id,state,config,error) VALUES(?,'failed','{}',?)", (job_id, SERVICE_CHANGED))
+        return
     workflow = {k: options[k] for k in ("rewrite_mode", "analyze_topics")}
     if options.get("profile_id"):
         workflow["profile_id"] = options["profile_id"]

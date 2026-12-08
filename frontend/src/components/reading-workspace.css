@@ -118,3 +118,13 @@
 @media(max-width:700px){.asr-workspace.view-results .result-panel:has(.reading-workspace)>.result-head{flex-wrap:wrap}.asr-workspace .result-head>.result-actions{order:3;flex:1 1 100%}.result-actions .optimization-actions{flex-wrap:wrap}.result-actions .button{flex:1}}
 
 .result-timeline>.segment-selection{width:100%;border:0;padding:0;flex-wrap:nowrap}.result-timeline>.segment-selection b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.result-timeline>.segment-selection button{flex:none}
+
+.guide-overview section{padding:12px 16px;border-bottom:1px solid var(--line)}
+.guide-overview h2{margin:0}.guide-overview h2 button{text-align:left;white-space:normal;min-height:44px}
+.guide-overview p{margin:4px 0 0;line-height:1.65}
+.model-probe{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.guide-actions{display:flex;align-items:center;gap:6px}
+.reading-content{grid-row:2}
+@media(min-width:1024px) and (max-height:850px){
+ .asr-workspace.view-results .guide-toolbar .button{padding-inline:6px}
+}

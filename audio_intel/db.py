@@ -483,6 +483,8 @@ def init_db() -> None:
                VALUES(1,(SELECT COALESCE(MAX(queue_seq),0) FROM jobs))"""
         )
         db.execute("UPDATE schema_meta SET version=29 WHERE version<29")
+        from .transcript_guide import migrate as migrate_guides
+        migrate_guides(db)
 
 
 def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:

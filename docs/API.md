@@ -113,7 +113,40 @@ Path(Path(disposition.get_filename()).name).write_bytes(response.content)
 
 English: The existing POST export accepts `format="docx"`; HTML is the default. Capabilities advertise DOCX. The binary Word response uses its standard MIME type and UTF-8 filename. Audio paragraphs and illustrated video sections use the shared transcript sections, including redaction and replacement rules. Export-hidden images are omitted from the package and replaced with brief notices without losing text, even when `redact=false`. Authentication and same-origin checks remain unchanged. An independent single renderer uses a five-minute, 64 MiB bounded memory cache; limits are 4,000,000 text characters and 128 MiB visible-image bytes. Oversize requests return 413, busy requests 429 with Retry-After 2. No new dependency, persistent artifact or database migration is required.
 
-## Optional expression optimization / 可选表达优化
+## 转写导读 / Transcript guide
+
+音视频上传时可选 `guide_after_transcription`，音频表单传 JSON 字符串，视频传 JSON 对象。空对象选择默认服务，也可传 `profile_id` 和 `expected_service`。导读按来源时间顺序提供标题和小结。
+
+对已有转写，以下示例创建导读并下载 Word 速览。设置 `JOB_ID` 和 `BASE_URL`，启用鉴权时再设置 `AUDIO_INTEL_API_KEY`。
+
+```python
+import os
+import time
+import uuid
+from pathlib import Path
+import httpx
+
+job = os.environ["JOB_ID"]
+key = os.environ.get("AUDIO_INTEL_API_KEY")
+headers = {"Authorization": f"Bearer {key}"} if key else {}
+with httpx.Client(base_url=os.environ["BASE_URL"], headers=headers, timeout=120) as client:
+    path = f"/api/v1/jobs/{job}/transcript-guide"
+    client.post(path, json={}, headers={"Idempotency-Key": uuid.uuid4().hex}).raise_for_status()
+    while True:
+        status = client.get(path).raise_for_status().json()
+        if status["state"] in ("ready", "failed"):
+            break
+        time.sleep(2)
+    if status["state"] == "failed":
+        raise RuntimeError(status["error"])
+    response = client.post(f"/api/v1/jobs/{job}/transcript-export", json={
+        "format": "docx", "guide_id": status["guide"]["id"], "guide_view": "overview"})
+    Path("guide.docx").write_bytes(response.raise_for_status().content)
+```
+
+Use `guide_view=full` to include the original transcript and chronological pictures alongside the guide. The same options apply to HTML. External model settings use `/api/v1/settings/external-models` with the existing profile, discovery and verification operations. Read stored modality evidence with `GET .../profiles/{profile_id}/modalities`. Run a synthetic check with `POST .../profiles/{profile_id}/modalities/{image|images|video}`. A rejected native video request can coexist with working image input.
+
+## 兼容接口 / Legacy expression optimization
 
 Configure an explicitly selected Chat Completions service in System → Expression optimization; the feature is disabled by default and has no cloud fallback. Discovery and verification use synthetic text, never historical transcripts. See the [complete setup, limits and lifecycle](EXPRESSION_OPTIMIZATION.md).
 

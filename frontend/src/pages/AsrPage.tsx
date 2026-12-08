@@ -1,17 +1,13 @@
+import {useTranscriptGuide,type GuideSection} from '../hooks/useTranscriptGuide'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
 import {MediaTimeline} from '../components/MediaTimeline'
-import {OriginalBlocks} from '../components/ReadingBlocks'
 import {EnrollmentTrack,type EnrollmentAudioTrack} from '../components/EnrollmentTrack'
 import {highlightText,TranscriptSearchNavigation} from '../components/TranscriptSearch'
-import {useOptimization} from '../hooks/useOptimization'
-import {OptimizationControls} from '../components/OptimizationControls'
 import {ReadingWorkspace,OrderedAudio} from '../components/ReadingWorkspace'
-import {TopicDirectory} from '../components/TopicDirectory'
 import {SceneDetection} from '../components/SceneDetection'
-import {OptimizationReader} from '../components/OptimizationReader'
 import {request} from '../lib/api'
 import {ProfileChoice} from '../components/OptimizationProfiles'
-import {readAutoOptimize,saveAutoOptimize,readRewriteMode,saveRewriteMode,readAnalyzeTopics,saveAnalyzeTopics,rewriteModes,needsServiceNotice,optimizationSettingsPath,type OptimizationConfiguration,type FollowupOptions,type RewriteMode} from '../lib/optimization'
+import {needsServiceNotice,optimizationSettingsPath,type OptimizationConfiguration,type GuideOptions} from '../lib/optimization'
 import {SceneDetectionFields,SceneModeChoice,SceneDetailChoice} from '../components/SceneDetectionFields'
 import {loadSceneDetail,saveSceneDetail,type SceneDetail,loadSceneMode,saveSceneMode,loadDetection,saveDetection,detectionDefaults,validDetection,type SceneDetectionSettings} from '../lib/sceneDetection'
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -46,7 +42,7 @@ import { visibleWorkspaceJobs } from '../lib/jobs'
 import { computeUnavailableReason, voiceprintPersonLabel, speakerIdentity, hotwordListDisplayName } from '../lib/presentation'
 import { SubmissionProgress } from '../components/SubmissionProgress'
 import { useTranslation } from 'react-i18next'
-import {checkpointWorkspace,readAsrSession,saveAsrSession,readReaderBookmark,saveReaderBookmark,readReadingFilter,saveReadingFilter,type ReadingMode} from '../lib/workspaceSession'
+import {checkpointWorkspace,readAsrSession,saveAsrSession,readReaderBookmark,saveReaderBookmark,readReadingFilter,saveReadingFilter} from '../lib/workspaceSession'
 import {useReaderBookmark} from '../hooks/useReaderBookmark'
 import type { TFunction } from 'i18next'
 const segmentBatchSize=40
@@ -152,8 +148,7 @@ type Props = {
   gainStrengthCapability?: AsrStrengthCapability
   noiseStrengthCapability?: AsrStrengthCapability
   followupSupported?: boolean
-  optimizationSupported?: boolean
-  topicsSupported?: boolean
+  guideSupported?: boolean
   transcriptExportFormats?: import('../lib/types').TranscriptExportFormat[]
   videoCapability?: VideoCapability
   audioFormats?: string[]
@@ -174,7 +169,7 @@ type Props = {
   onRevealHandled: (token: number) => void
 }
 
-export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, onManageJobs, jobs, jobDetails, loadJobDetail, onJobSubmitted, onJobResultUpdated, selectedJobId, restoreState, restoreError, restoreSelected, onSelect, gpuAvailable, defaultComputeDevice, maxSpeakers, maxUploadBytes, gainAvailable, denoiseAvailable, gainStrengthCapability, noiseStrengthCapability, videoCapability, followupSupported, optimizationSupported = false, topicsSupported = false, transcriptExportFormats, audioFormats, asrLanguages = publicAsrLanguages, alignerLanguages = publicAlignerLanguages, asrModels, hotwordLists, hotwordsState, hotwordLimits, voiceprints, voiceprintsState, voiceprintGroups, voiceprintGroupsState, refreshVoiceprintGroups, refreshVoiceprints, refreshPeopleAndHotwords, revealRequest, onRevealHandled }: Props) {
+export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, onManageJobs, jobs, jobDetails, loadJobDetail, onJobSubmitted, onJobResultUpdated, selectedJobId, restoreState, restoreError, restoreSelected, onSelect, gpuAvailable, defaultComputeDevice, maxSpeakers, maxUploadBytes, gainAvailable, denoiseAvailable, gainStrengthCapability, noiseStrengthCapability, videoCapability, followupSupported, guideSupported = false, transcriptExportFormats, audioFormats, asrLanguages = publicAsrLanguages, alignerLanguages = publicAlignerLanguages, asrModels, hotwordLists, hotwordsState, hotwordLimits, voiceprints, voiceprintsState, voiceprintGroups, voiceprintGroupsState, refreshVoiceprintGroups, refreshVoiceprints, refreshPeopleAndHotwords, revealRequest, onRevealHandled }: Props) {
   const { t, i18n } = useTranslation()
   const [view, setView] = useState<'create'|'video'|'results'>(()=>readAsrSession().view)
   const compact=useCompactWorkspace()
@@ -194,7 +189,6 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [resume,setResume]=useState(loadVideoResume)
   const [discardOpen,setDiscardOpen]=useState(false)
   const [videoReading,setVideoReading]=useState(()=>readAsrSession().videoReading)
-  const [resultActions,setResultActions]=useState<HTMLDivElement|null>(null)
   const [audioTimelineOpen,setAudioTimelineOpen]=useState(true)
   useEffect(()=>{saveAsrSession({view,videoReading})},[view,videoReading])
   const [sceneReveal,setSceneReveal]=useState<{sceneId?:string;time:number;token:number}>()
@@ -205,9 +199,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [videoEnrollment,setVideoEnrollment]=useState<{jobId:string;speakerId:string;segmentIds:number[]}>()
   useEffect(()=>setVideoEnrollment(undefined),[selectedJobId])
   const isVideoTab=view==='video'
-  const [autoOptimize,setAutoOptimize]=useState(readAutoOptimize)
-  const [rewriteMode,setRewriteMode]=useState(readRewriteMode)
-  const [topics,setTopics]=useState(readAnalyzeTopics)
+  const [autoGuide,setAutoGuide]=useState(()=>{try{return localStorage.getItem('audio-intel:auto-guide')==='true'}catch{return false}})
   const [sceneDraft,setSceneDraft]=useState<SceneDetectionSettings>()
   const [connection,setConnection]=useState<OptimizationConfiguration>()
   const [connectionError,setConnectionError]=useState('')
@@ -220,24 +212,23 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [preferredMode,setPreferredMode]=useState(loadSceneMode)
   const sceneMode=!sceneCapability?.modes?'custom':locked?(locked.params.video_scene_mode==='auto'?'auto':'custom'):preferredMode
   const invalidScene=sceneMode==='custom'&&Boolean(isVideoTab&&sceneSettings&&sceneCapability&&!validDetection(sceneSettings,sceneCapability))
-  const savedOptions=locked?.params.optimization_after_transcription as FollowupOptions|undefined
-  const wantsOptimization=locked?Boolean(savedOptions):autoOptimize
-  const options:FollowupOptions|undefined=followupSupported&&wantsOptimization?(savedOptions??{...(connection?.enabled?{profile_id:connection.profile_id,expected_service:{base_url:connection.base_url,model:connection.model}}:{}),rewrite_mode:rewriteMode,analyze_topics:Boolean(topicsSupported&&topics)}):undefined
+  const savedOptions=locked?.params.guide_after_transcription as GuideOptions|undefined
+  const wantsGuide=locked?Boolean(savedOptions):autoGuide
+  const options:typeof savedOptions=followupSupported&&wantsGuide?(savedOptions??{...(connection?.enabled?{profile_id:connection.profile_id,expected_service:{base_url:connection.base_url,model:connection.model}}:{})}):undefined
   const waitingForConfiguration=Boolean(options&&!locked&&!connection?.enabled)
   useEffect(()=>{
     if(view==='results'){setSceneDraft(undefined);return}
     setPreferredMode(loadSceneMode());setPreferredDetail(loadSceneDetail())
-    setRewriteMode(readRewriteMode());setTopics(readAnalyzeTopics())
   },[view])
   useEffect(()=>{
-    if(!followupSupported||!wantsOptimization||view==='results'||locked)return
+    if(!followupSupported||!wantsGuide||view==='results'||locked)return
     const controller=new AbortController()
     setConnection(undefined);setConnectionError('')
     void request<OptimizationConfiguration>(optimizationSettingsPath,{signal:controller.signal})
       .then(value=>{if(!controller.signal.aborted)setConnection(value)})
       .catch(error=>{if(!controller.signal.aborted)setConnectionError(error.message)})
     return ()=>controller.abort()
-  },[view,wantsOptimization,followupSupported,locked,reloadConnection])
+  },[view,wantsGuide,followupSupported,locked,reloadConnection])
   function updateScene(value:SceneDetectionSettings){
     setSceneDraft(value)
     if(sceneCapability&&validDetection(value,sceneCapability))saveDetection(value)
@@ -249,7 +240,6 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [groupsOpen,setGroupsOpen]=useState(false)
   const [groupSelectionWarning,setGroupSelectionWarning]=useState(false)
   const strengthDefaults={speech:gainStrengthCapability?.default??1,noise:noiseStrengthCapability?.default??.5}
-  const [fullRegenerateTrigger,setFullRegenerateTrigger]=useState(0)
   const [enhancementSettingsOpen,setEnhancementSettingsOpen]=useState(false)
   const enhancementAvailabilityNote=gainAvailable===true&&denoiseAvailable===true?'':t(`asr.enhancement.${gainAvailable===true&&denoiseAvailable===false?'denoiseOnlyUnavailable':gainAvailable===false&&denoiseAvailable===true?'gainOnlyUnavailable':gainAvailable===false&&denoiseAvailable===false?'bothUnavailable':'availabilityUnknown'}`)
   const strengthLabel=(value:number)=>value===0?t('asr.enhancement.skip'):`${Math.round(value*100)}%`
@@ -313,23 +303,15 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const visibleJobs = useMemo(() => visibleWorkspaceJobs(asrJobs, selectedSummary?.id), [asrJobs, selectedSummary?.id])
   const detail = selectedSummary ? jobDetails[selectedSummary.id] : undefined
   const selected = detail?.job
-  const [topicTrigger,setTopicTrigger]=useState(0)
-  const optimization = useOptimization(optimizationSupported?selected?.id:undefined, view==='results'&&selected?.state==='succeeded', selected?.updated_at)
-  const [topicOutline,setTopicOutline]=useState<{runId?:string;available:boolean}>({available:false})
-  const publishedRunId=optimization.status?.published?.id
-  const onOutlineReady=useCallback((available:boolean)=>setTopicOutline({runId:publishedRunId,available}),[publishedRunId])
-  const changeReadingMode=(mode:ReadingMode)=>{
-    if(mode===optimization.mode)return
-    checkpointWorkspace()
-    if(selected?.id&&mode!==optimization.mode){
-      const from=optimization.view?optimization.mode+(videoReading?'':':text'):result?.video&&videoReading?'video':'segments'
-      const to=mode==='original'?result?.video&&videoReading?'video':'segments':mode+(videoReading?'':':text')
-      const saved=readReaderBookmark(`${selected.id}:${from}`)
-      if(saved)saveReaderBookmark(`${selected.id}:${to}`,{...saved,offset:0,anchorId:`switch:${saved.anchorId}`,visibleCount:Math.max(saved.visibleCount,result?.segments?.filter(p=>p.start<=saved.time).length||0)+80,query,speakerFilter})
-    }
-    optimization.setMode(mode)
+  const guide=useTranscriptGuide(guideSupported&&view==='results'&&selected?.state==='succeeded'?selected.id:undefined,selected?.updated_at)
+  const published=guide.status?.guide
+  const [overviewId,setOverviewId]=useState('')
+  const overview=Boolean(published&&overviewId===published.id)
+  const byAnchor=useMemo(()=>new Map(published?.sections.map(s=>[s.anchor,s])),[published])
+  function guideHeading(anchor:string){
+    const section=byAnchor.get(anchor)
+    return section?<header key={anchor} className="reading-topic-heading"><h2>{section.title}</h2><p>{section.summary}</p></header>:null
   }
-
   const changeVideoReading=(next:boolean)=>{
     checkpointWorkspace()
     setSceneReveal(undefined);setSegmentReveal(undefined);setVideoReading(next)
@@ -337,11 +319,25 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const [sceneDetectionOpen,setSceneDetectionOpen]=useState(false)
   useEffect(()=>setSceneDetectionOpen(false),[selected?.id])
   const result = selected?.result
+  const textHeadings=useMemo(()=>{
+    const headings=new Map<string,GuideSection[]>()
+    const items=result?.segments??[]
+    let index=0
+    for(const section of published?.sections??[]){
+      if(!items.length)break
+      while(index+1<items.length&&items[index].end<=section.start)index++
+      const anchor=result?.video?String(items[index].id):section.anchor
+      const group=headings.get(anchor)??[]
+      group.push(section)
+      headings.set(anchor,group)
+    }
+    return headings
+  },[published,result])
   const videoScenes=useVideoScenes(selected?.id,result)
   const enhancedAudio=result?.audio_enhancement?.playback_url
   const originalDownloadUrl=result?.playback_url?`${result.playback_url}${result.playback_url.includes('?')?'&':'?'}download=true`:undefined
   const playbackUrl=enhancedPlayback&&enhancedAudio?enhancedAudio:result?.playback_url||selected?.source_url||(selected?sourceUrl(selected.id):undefined)
-  useReaderBookmark(selectedSummary?`${selectedSummary.id}:segments`:'',segmentList,{active:!optimization.view&&(view==='results'&&!videoReading||view==='results'&&!result?.video),ready:Boolean(result)&&query===deferredQuery,visibleCount:visibleSegmentCount,query:deferredQuery.trim().toLocaleLowerCase(),speakerFilter})
+  useReaderBookmark(selectedSummary?`${selectedSummary.id}:segments`:'',segmentList,{active:!overview&&(view==='results'&&!videoReading||view==='results'&&!result?.video),ready:Boolean(result)&&query===deferredQuery,visibleCount:visibleSegmentCount,query:deferredQuery.trim().toLocaleLowerCase(),speakerFilter})
   const speakerById = useMemo(() => new Map((result?.speakers || []).map((speaker) => [speaker.id, speaker])), [result?.speakers])
   const alignmentDowngraded = Boolean(selected?.request.language === 'Auto' && selected.request.align === true && result?.timestamp_precision === 'segment' && result.language && !alignerLanguages.includes(result.language))
   const duration = result?.duration || 0
@@ -470,28 +466,26 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     setVisibleSegmentCount(Math.ceil((activeSegmentIndex + 1) / segmentBatchSize) * segmentBatchSize)
   }, [activeSegmentIndex, visibleSegmentCount])
   useEffect(()=>{
-    if(!segmentReveal||videoReading||query!==deferredQuery||revealedSegmentToken.current===segmentReveal.token)return
+    if(!segmentReveal||(result?.video&&videoReading)||query!==deferredQuery||revealedSegmentToken.current===segmentReveal.token)return
     const index=readingIndex(segments,segmentReveal.time)
     if(index<0)return
     if(index>=visibleSegmentCount){setVisibleSegmentCount(index+1);return}
     const node=[...segmentList.current?.querySelectorAll<HTMLElement>('[data-reader-id]')||[]].find(node=>node.dataset.readerId===String(segments[index].id))
     if(node&&segmentList.current){revealedSegmentToken.current=segmentReveal.token;revealReadingNode(segmentList.current,node,true)}
-  },[segmentReveal,videoReading,segments,visibleSegmentCount,query,deferredQuery])
+  },[segmentReveal,result?.video,videoReading,segments,visibleSegmentCount,query,deferredQuery])
   function updateVideoResult(id:string,next:JobResult){
-    const identity=(value:JobResult|undefined)=>JSON.stringify({scenes:value?.video?.scenes.map(({id,start,end})=>({id,start,end})),settings:value?.video?.scene_detection})
-    if(identity(result)!==identity(next))optimization.invalidate()
     onJobResultUpdated(id,next)
-    optimization.retry()
+    guide.reload()
   }
   const revealTimelineTime=useCallback((time:number)=>{
     const token=++navigationSequence.current
-    if(optimization.view||videoReading){
+    if(result?.video&&videoReading){
       setQuery('');setSpeakerFilter('all')
       const items=videoScenes.data?.scenes||[]
       const scene=items[readingIndex(items,time)]
       setSceneReveal({sceneId:scene?.id,time,token})
     }else {setQuery('');setSpeakerFilter('all');setSegmentReveal({time,token})}
-  },[optimization.view,videoReading,videoScenes.data])
+  },[result?.video,videoReading,videoScenes.data])
   function seekScene(scene:VideoScene){
     stopAt.current=undefined
     seekWord(scene.start)
@@ -546,7 +540,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       const controller=new AbortController()
       uploadController.current=controller
       const data = new FormData()
-      if(options)data.set('optimization_after_transcription',JSON.stringify(options))
+      if(options)data.set('guide_after_transcription',JSON.stringify(options))
       data.set('file', file)
       data.set('model', model)
       data.set('language', language)
@@ -562,7 +556,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       const strengthParams=gainStrengthCapability&&noiseStrengthCapability?{speech_enhancement_strength:preferences.speechEnhancementStrength,background_denoise_strength:preferences.backgroundDenoiseStrength}:{}
       for(const [name,value] of Object.entries(strengthParams))data.set(name,String(value))
       if (selectedHotwordIds.size) data.set('hotword_list_ids', [...selectedHotwordIds].join(','))
-      const job = isVideoTab?await submitVideo(file,{...(options?{optimization_after_transcription:options}:{}),model,language,speaker_count:speakers==='auto'?null:Number(speakers),diarize:true,align,use_voiceprint_library:useVoiceprints,...(manualGroups?{voiceprint_group_ids:preferences.voiceprintGroupIds}:{}),compute_device:effectiveComputeDevice,accelerate_single_task:accelerateSingleTask,audio_enhancement:preferences.audioEnhancement,...strengthParams,hotword_list_ids:[...selectedHotwordIds],video_roi:videoRoi||null,...(videoCapability?.scene_detection?(sceneMode==='auto'?{video_scene_mode:'auto',...(sceneCapability?.detail_levels?{video_scene_detail:sceneDetail}:{})}:{video_scene_detection:sceneSettings}):{})},{signal:controller.signal,onProgress:setUploadProgress}):await api.submitAsr(data,{signal:controller.signal,onProgress:setUploadProgress})
+      const job = isVideoTab?await submitVideo(file,{...(options?{guide_after_transcription:options}:{}),model,language,speaker_count:speakers==='auto'?null:Number(speakers),diarize:true,align,use_voiceprint_library:useVoiceprints,...(manualGroups?{voiceprint_group_ids:preferences.voiceprintGroupIds}:{}),compute_device:effectiveComputeDevice,accelerate_single_task:accelerateSingleTask,audio_enhancement:preferences.audioEnhancement,...strengthParams,hotword_list_ids:[...selectedHotwordIds],video_roi:videoRoi||null,...(videoCapability?.scene_detection?(sceneMode==='auto'?{video_scene_mode:'auto',...(sceneCapability?.detail_levels?{video_scene_detail:sceneDetail}:{})}:{video_scene_detection:sceneSettings}):{})},{signal:controller.signal,onProgress:setUploadProgress}):await api.submitAsr(data,{signal:controller.signal,onProgress:setUploadProgress})
       onJobSubmitted(job)
       setLastSubmitted(job)
       onSelect(job)
@@ -738,7 +732,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
 
   const segmentTools=(<div className="transcript-tools">
               <Search size={18} />
-              <input value={query} onChange={(event) => {resetSegmentFilter(event.target.value,speakerFilter);setQuery(event.target.value)}} placeholder={t(optimization.compare?'optimization.searchBoth':optimization.view?'optimization.search':'optimization.searchOriginal')} />
+              <input value={query} onChange={(event) => {resetSegmentFilter(event.target.value,speakerFilter);setQuery(event.target.value)}} placeholder={t('optimization.searchOriginal')} />
               <select aria-label={t('asr.results.filterSpeaker')} value={speakerFilter} onChange={(event) => changeSpeakerFilter(event.target.value)}>
                 <option value="all">{t('asr.results.allSpeakers')}</option>
                 {result?.speakers?.map((speaker) => (
@@ -747,14 +741,14 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
                   </option>
                 ))}
               </select>
-              {query||speakerFilter!=='all'||optimization.paragraphFilter!=='all'?<button className="button" onClick={()=>{resetSegmentFilter('','all');setQuery('');changeSpeakerFilter('all');optimization.setParagraphFilter('all')}}>{t('optimization.clearFilters')}</button>:null}
-              {!optimization.view?<span className="transcript-count">{t('optimization.originalCount',{count:segments.length,total:result?.segments?.length||0})}</span>:null}
+              {query||speakerFilter!=='all'?<button className="button" onClick={()=>{resetSegmentFilter('','all');setQuery('');changeSpeakerFilter('all')}}>{t('optimization.clearFilters')}</button>:null}
+              {!overview?<span className="transcript-count">{t('optimization.originalCount',{count:segments.length,total:result?.segments?.length||0})}</span>:null}
             </div>)
   const seekVideo = useCallback((seconds:number)=>{stopAt.current=undefined;seekWord(seconds)},[seekWord])
   const navigateReading=useCallback((time:number)=>{setQuery('');setSpeakerFilter('all');seekVideo(time);revealTimelineTime(time)},[seekVideo,revealTimelineTime])
   const enrollVideo = useCallback((speakerId:string,segmentIds:number[])=>{if(!selected?.id)return;audio.current?.pause();setVideoEnrollment({jobId:selected.id,speakerId,segmentIds})},[selected?.id])
   const renameVideo = useCallback((id:string)=>{const segment=result?.segments?.find(item=>item.speaker===id);if(segment)openRename(segment)},[result?.segments,openRename])
-  const selectionActions=!optimization.view && selectedSegments.size ? (
+  const selectionActions=!overview && selectedSegments.size ? (
               <div className="segment-selection" role="region" aria-label={t('asr.results.selectionActions')}>
                 <b>
                   {t('asr.results.selectedSegments',{count:selectedSegments.size,speaker:selectionLabel})}
@@ -793,12 +787,10 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
         <p>{t(isVideoTab?'video.uploadHelp':'asr.subtitle')}</p>
         {isVideoTab&&resume?<div className="video-resume"><p>{t('video.resumeNotice',{name:resume.name})}</p><button className="button" disabled={busy} onClick={()=>setDiscardOpen(true)}>{t('video.discard')}</button></div>:null}
         {followupSupported?<fieldset className="upload-followup" disabled={busy||Boolean(locked)}>
-          <legend>{t('optimization.title')}</legend>
-          <SettingToggleRow id="asr-auto-optimize" label={t('uploadOptions.optimize')} description={t('uploadOptions.remember')} checked={wantsOptimization} onChange={value=>{setAutoOptimize(value);saveAutoOptimize(value)}}/>
-          {options?<><label>{t('optimization.chooseMode')}<select value={options.rewrite_mode} onChange={event=>{const mode=event.target.value as RewriteMode;setRewriteMode(mode);saveRewriteMode(mode)}}>
-            {rewriteModes.map(mode=><option key={mode} value={mode}>{t(`optimization.rewriteModes.${mode}.label`)}</option>)}</select></label>
-            {topicsSupported?<SettingToggleRow id="asr-auto-topics" label={t('optimization.topics.option')} description={t('optimization.topics.help')} checked={options.analyze_topics} onChange={value=>{setTopics(value);saveAnalyzeTopics(value)}}/>:null}
-            {!locked?(connectionError?<p role="alert">{connectionError} <button className="button" onClick={()=>setReloadConnection(n=>n+1)}>{t('common.actions.retry')}</button></p>:!connection?<p role="status">{t('common.states.loading')}</p>:connection.enabled?<div><ProfileChoice value={connection} onChange={setConnection}/>{needsServiceNotice(connection.base_url)?<> · {connection.base_url}<br/>{t('optimization.metrics.serviceNotice')}</>:null}</div>:<p>{t('uploadOptions.unavailable')} <a href="#system">{t('optimization.configure')}</a></p>):null}
+          <legend>{t('guide.title')}</legend>
+          <SettingToggleRow id="asr-auto-guide" label={t('guide.auto')} description={t('uploadOptions.remember')} checked={wantsGuide} onChange={value=>{setAutoGuide(value);try{localStorage.setItem('audio-intel:auto-guide',String(value))}catch{}}}/>
+          {options?<>
+            {!locked?(connectionError?<p role="alert">{connectionError} <button className="button" onClick={()=>setReloadConnection(n=>n+1)}>{t('common.actions.retry')}</button></p>:!connection?<p role="status">{t('common.states.loading')}</p>:connection.enabled?<div><ProfileChoice value={connection} onChange={setConnection}/>{needsServiceNotice(connection.base_url)?<> · {connection.base_url}<br/>{t('optimization.serviceNotice')}</>:null}</div>:<p>{t('uploadOptions.unavailable')} <a href="#system">{t('optimization.configure')}</a></p>):null}
           </>:null}
         </fieldset>:null}
         {isVideoTab&&sceneCapability&&sceneSettings?<fieldset className="upload-followup" disabled={busy||Boolean(locked)}>
@@ -927,7 +919,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           </>:jobsReady&&!jobsError?<p>{t('asr.results.empty')}</p>:null}
           <button className="button asr-manage" onClick={onManageJobs}>{t('asr.workspace.manage')}</button>
         </aside>
-      <section ref={resultPanel} tabIndex={-1} hidden={!jobsReady&&!selectedSummary} className={`result-panel${result?.video?' video-result':''}${optimization.view?' optimized-view':''}`} data-module="TRANSCRIPT_CORE / TRN_01">
+      <section ref={resultPanel} tabIndex={-1} hidden={!jobsReady&&!selectedSummary} className={`result-panel${result?.video?' video-result':''}${overview?' optimized-view':''}`} data-module="TRANSCRIPT_CORE / TRN_01">
         {resultNotice?<p className="notice" role="status">{resultNotice}</p>:null}
         {resultError?<div className="error" role="alert"><p>{resultError}</p><button className="button" onClick={()=>void refreshPeopleAndHotwords().then(()=>setResultError('')).catch(cause=>setResultError((cause as Error).message))}>{t('common.actions.retry')}</button></div>:null}
         {selectedSummary&&selectedSummary.state!=='succeeded'?<div className="asr-task-status" role="status">
@@ -962,8 +954,9 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
               {mediaLoading&&!mediaError?<span className="media-loading" role="status">{t('asr.results.loadingAudio')}</span>:null}
               {mediaError?<div className="playback-feedback" role="alert"><span>{t('asr.results.playbackFailed')}</span><button className="button" onClick={()=>{audio.current?.load();stopAt.current=undefined;setCurrentTime(0);setPlaying(false);setMediaError('');setMediaLoading(true)}}>{t('asr.results.retryPlayback')}</button><a href={sourceUrl(selected.id,true)}>{t('asr.results.downloadSource')}</a></div>:null}
               </div>
-              <div className="result-actions" ref={setResultActions}/>
-              <TranscriptExport updating={Boolean(optimization.status?.candidate)} key={selected.id} job={selected} formats={transcriptExportFormats} readingMode={optimization.mode} topicsAvailable={optimization.selected?.topic_state==='completed'||Boolean(topicOutline.available&&topicOutline.runId===optimization.selected?.id)} optimizationId={optimization.selected?.published?optimization.selected.id:undefined}/>
+              <div className="result-actions guide-actions">{guide.status?.enabled?<button className="button" disabled={guide.busy} onClick={()=>void guide.generate()}>{t(guide.busy?'guide.generating':published?'guide.regenerate':'guide.generate')}</button>:guide.status?<a href="#system">{t('optimization.configure')}</a>:null}
+              {guide.error?<details><summary>{t('guide.error')}</summary><p role="alert">{guide.error}</p><button className="button" onClick={guide.reload}>{t('common.actions.retry')}</button></details>:guideSupported&&!guide.status?<span role="status">{t('common.states.loading')}</span>:null}</div>
+              <TranscriptExport key={selected.id} job={selected} formats={transcriptExportFormats} guideId={published?.id} overview={overview}/>
             </div>
             <audio
               ref={audio}
@@ -1010,22 +1003,26 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
                </div><EnhancementSummary value={result.audio_enhancement} inline/>
               </ActionPopover>
             </div>
-            <MediaTimeline selection={selectionActions} key={selected.id} title={t(result.video?'timeline.label':'asr.results.audioTimeline')}>{result.video?<VideoTimeline key={`video-timeline:${selected.id}`} jobId={selected.id} duration={duration} currentTime={currentTime} enhanced={Boolean(enhancedPlayback&&enhancedAudio)} available={Boolean(enhancedPlayback&&enhancedAudio||result.playback_url)} scenes={videoScenes} titles={optimization.insights?.scenes} onSeek={seconds=>{stopAt.current=undefined;seekWord(seconds)}} onSceneSeek={seekScene} onSeekCommit={revealTimelineTime}/>:<details className="audio-wave-options" open={audioTimelineOpen} onToggle={event=>setAudioTimelineOpen(event.currentTarget.open)}><summary>{t(audioTimelineOpen?'video.hideTimeline':'video.showTimeline')}</summary><div className="wave-area">
+            <MediaTimeline selection={selectionActions} key={selected.id} title={t(result.video?'timeline.label':'asr.results.audioTimeline')}>{result.video?<VideoTimeline key={`video-timeline:${selected.id}`} jobId={selected.id} duration={duration} currentTime={currentTime} enhanced={Boolean(enhancedPlayback&&enhancedAudio)} available={Boolean(enhancedPlayback&&enhancedAudio||result.playback_url)} scenes={videoScenes} onSeek={seconds=>{stopAt.current=undefined;seekWord(seconds)}} onSceneSeek={seekScene} onSeekCommit={revealTimelineTime}/>:<details className="audio-wave-options" open={audioTimelineOpen} onToggle={event=>setAudioTimelineOpen(event.currentTarget.open)}><summary>{t(audioTimelineOpen?'video.hideTimeline':'video.showTimeline')}</summary><div className="wave-area">
               {enhancedPlayback&&enhancedAudio?<EnhancedWaveform key={enhancedAudio} src={enhancedAudio} peaks={result.audio_enhancement?.waveform} currentTime={currentTime} duration={duration} onSeek={seek}/>:<Waveform peaks={result.waveform} currentTime={currentTime} duration={duration} onSeek={seek}/>}
               <div className="time-ruler"><span>00:00</span><span>{formatTime(duration/2,false)}</span><span>{formatTime(duration,false)}</span></div>
             </div></details>}</MediaTimeline>
-            <OptimizationControls key={'optimization:'+selected.id} actionsTarget={resultActions} regenerateTrigger={fullRegenerateTrigger} onRequestTopics={()=>setTopicTrigger(n=>n+1)} topicsSupported={topicsSupported} onModeChange={changeReadingMode} controller={optimization} video={Boolean(result.video)} videoReading={videoReading} onOriginal={()=>changeVideoReading(true)} onDetails={()=>changeVideoReading(false)}>{result.video&&videoCapability?.scene_detection?.preview?<button className="button" disabled={!videoScenes.data||videoScenes.loading||Boolean(videoScenes.error)} onClick={()=>setSceneDetectionOpen(true)}>{t('sceneDetection.title')}</button>:null}</OptimizationControls>
+
 
             {sceneDetectionOpen&&result.video&&videoCapability?.scene_detection?<SceneDetection position={currentTime} jobId={selected.id} result={result} capability={videoCapability.scene_detection} onClose={()=>setSceneDetectionOpen(false)} onUpdated={updateVideoResult}/>:null}
-            <ReadingWorkspace manuscript={optimization.view?optimization.result:undefined} filterTools={segmentTools} onOutlineReady={onOutlineReady} jobId={selected.id} run={optimization.status?.published} onSeek={navigateReading} notices={alignmentDowngraded?<p className="notice alignment-notice" role="note">{t('asr.results.alignmentDowngraded',{language:result.language})}</p>:null} management={topicsSupported&&optimization.selected?.reading_plan_version!==3?<TopicDirectory onRegenerate={optimization.status?.published?.reading_plan_version===2?()=>setFullRegenerateTrigger(n=>n+1):undefined} trigger={topicTrigger} jobId={selected.id} run={optimization.status?.published} enabled={Boolean(optimization.status?.enabled)} result={result} onSeek={navigateReading} onUpdated={optimization.retry}/>:null}>
+            <div className="optimization-toolbar guide-toolbar">{published?<button className="button" aria-pressed={overview} onClick={()=>setOverviewId(overview?'':published.id)}>{t(overview?'guide.full':'guide.overview')}</button>:null}
+              {result.video&&!overview?<div role="group" className="optimization-modes">{[true,false].map(pictures=><button className="button" key={String(pictures)} aria-pressed={videoReading===pictures} onClick={()=>changeVideoReading(pictures)}>{t(pictures?'guide.pictures':'guide.text')}</button>)}</div>:null}
+              {result.video&&videoCapability?.scene_detection?.preview?<button className="button" disabled={!videoScenes.data||videoScenes.loading||Boolean(videoScenes.error)} onClick={()=>setSceneDetectionOpen(true)}>{t('sceneDetection.title')}</button>:null}</div>
+            <ReadingWorkspace key={`reader:${selected.id}`} sections={overview?undefined:published?.sections} onSeek={navigateReading} filterTools={!overview&&segmentTools} notices={alignmentDowngraded?<p className="notice alignment-notice" role="note">{t('asr.results.alignmentDowngraded',{language:result.language})}</p>:null}>
 
-            {optimization.view?<OptimizationReader reveal={sceneReveal} illustrated={videoReading} onModeChange={()=>changeReadingMode('comparison')} key={`${optimization.mode}:${selected.id}`} job={selected} controller={optimization} query={query} speaker={speakerFilter} onSeek={seekWord}/>:<OriginalBlocks job={selected} query={deferredQuery} speaker={speakerFilter} illustrated={videoReading} reveal={sceneReveal} render={segment=><SegmentRow query={deferredQuery} segment={segment} speaker={speakerById.get(segment.speaker)} active={currentTime>=segment.start&&currentTime<segment.end} currentTime={currentTime} onPlay={playSegment} onSeekWord={seekWord} selected={selectedSegments.has(segment.id)} selectionSpeaker={selectionSpeaker} onToggle={toggleSegment} onRename={openRename}/>}>{result.video&&videoReading?<VideoTranscript query={query} speakerFilter={speakerFilter} key={`video-transcript:${selected.id}`} job={selected} resource={videoScenes} reveal={sceneReveal} currentTime={currentTime} onUpdated={(id,next)=>{updateVideoResult(id,next);if(next.video?.applied_preview_id&&next.video.applied_preview_id!==result.video?.applied_preview_id)setSceneReveal({time:currentTime,token:++navigationSequence.current})}} onSeek={seekVideo} onEnroll={enrollVideo} onRename={renameVideo}/>:<>
+
+            {overview?<div className="segments guide-overview">{published?.sections.map(section=><section key={section.anchor}><h2><button className="button" onClick={()=>{setOverviewId('');navigateReading(section.start)}}>{formatTime(section.start,false)} · {section.title}</button></h2><p>{section.summary}</p></section>)}</div>:result.video&&videoReading?<VideoTranscript guideHeading={guideHeading} query={query} speakerFilter={speakerFilter} key={`video-transcript:${selected.id}`} job={selected} resource={videoScenes} reveal={sceneReveal} currentTime={currentTime} onUpdated={(id,next)=>{updateVideoResult(id,next);if(next.video?.applied_preview_id&&next.video.applied_preview_id!==result.video?.applied_preview_id)setSceneReveal({time:currentTime,token:++navigationSequence.current})}} onSeek={seekVideo} onEnroll={enrollVideo} onRename={renameVideo}/>:<>
             <TranscriptSearchNavigation query={deferredQuery} entries={searchEntries} visibleRevision={visibleSegmentCount} root={segmentList} onReveal={id=>setVisibleSegmentCount(n=>Math.max(n,segments.findIndex(s=>String(s.id)===id)+1))}/>
             <div ref={segmentList} className="segments" aria-busy={query!==deferredQuery}>
               {segments.length ? (
                 <><OrderedAudio segments={visibleSegments} render={(segment) => {
                   const active = currentTime >= segment.start && currentTime < segment.end || revealedSegmentId===segment.id
-                  return <SegmentRow query={deferredQuery} key={segment.id} segment={segment} speaker={speakerById.get(segment.speaker)} active={active} currentTime={active ? currentTime : -1} onPlay={playSegment} onSeekWord={seekWord} selected={selectedSegments.has(segment.id)} selectionSpeaker={selectionSpeaker} onToggle={toggleSegment} onRename={openRename} />
+                  return <>{textHeadings.get(String(segment.id))?.map(section=>guideHeading(section.anchor))}<SegmentRow query={deferredQuery} key={segment.id} segment={segment} speaker={speakerById.get(segment.speaker)} active={active} currentTime={active ? currentTime : -1} onPlay={playSegment} onSeekWord={seekWord} selected={selectedSegments.has(segment.id)} selectionSpeaker={selectionSpeaker} onToggle={toggleSegment} onRename={openRename} /></>
                 }}/>{visibleSegments.length<segments.length?<div ref={loadMoreSentinel} className="segment-load-more"><span>{t('asr.results.matchSummary',{visible:visibleSegments.length,total:segments.length})}</span><button type="button" className="button" onClick={loadMoreSegments}>{t('asr.results.loadMore')}</button></div>:null}</>
               ) : (
                 <div className="empty search-empty">
@@ -1034,7 +1031,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
                 </div>
               )}
             </div>
-            </>}</OriginalBlocks>}
+            </>}
             </ReadingWorkspace>
           </>
         ) : (

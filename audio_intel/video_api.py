@@ -25,7 +25,7 @@ from .asr_speakers import speaker_update_lock
 from .document_download import reader_lease
 from .transcript import scene_transcripts
 from .transcript_filename import transcript_basename, transcript_filename
-from .optimization_followup import OptimizationOptions
+from .optimization_followup import GuideOptions, OptimizationOptions
 from .video_detection import SceneDetectionSettings
 
 
@@ -104,6 +104,7 @@ class VideoJobRequest(StrictModel):
     background_denoise: bool | None = Field(None, description='兼容独立降噪参数；默认开启，不能与总开关混用 / Compatible independent denoising control; defaults to true, cannot mix with the combined control', json_schema_extra={'default': True})
     speech_enhancement_strength: float | None = Field(None, ge=0, le=2, allow_inf_nan=False, description="自动人声增益力度，默认 1；0 跳过 / Automatic gain strength, default 1; zero skips")
     background_denoise_strength: float | None = Field(None, ge=0, le=1, allow_inf_nan=False, description="降噪混合比例，GTCRN 默认 0.5；0 跳过 / Denoising mix, GTCRN default 0.5; zero skips")
+    guide_after_transcription: GuideOptions | None = None
     optimization_after_transcription: OptimizationOptions | None = Field(None, description="原文完成后自动优化 / Automatically optimize the completed transcript")
     video_roi: VideoRegion | None = None
     video_scene_detail: Literal['concise', 'balanced', 'detailed'] | None = None
@@ -330,7 +331,11 @@ def register(app: Any, api: Any) -> None:
     async def submit_video(body: VideoJobRequest, response: Response, idempotency_key: str = Header(..., alias='Idempotency-Key'), _: None = auth) -> dict:
         api.ensure_service('asr')
         key = api.validate_idempotency_key(idempotency_key)
+        if body.guide_after_transcription is not None and body.optimization_after_transcription is not None:
+            raise HTTPException(422, 'Choose one transcript follow-up')
         caller = body.model_dump(mode='json')
+        if body.guide_after_transcription is None:
+            caller.pop('guide_after_transcription', None)
         if body.optimization_after_transcription is None:
             caller.pop('optimization_after_transcription', None)
         if body.video_scene_detail is None:
@@ -437,7 +442,14 @@ def register(app: Any, api: Any) -> None:
                         from .transcript_export import original_topic_export
                         result = original_topic_export(job, body)
                     else:
-                        result = export_result(job['result'], body)
+                        source = job['result']
+                        if body.guide_id:
+                            from .transcript_guide import status
+                            guide = status(job_id, source)['guide']
+                            if not guide or guide['id'] != body.guide_id:
+                                raise HTTPException(409, '导读已更新，请刷新')
+                            source = {**source, 'guide_sections': guide['sections'], 'guide_view': body.guide_view}
+                        result = export_result(source, body)
                 else:
                     from .transcript_export import optimized_export_result
                     result = optimized_export_result(job, body)

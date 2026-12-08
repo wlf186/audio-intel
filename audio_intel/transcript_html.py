@@ -61,7 +61,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
 
     def heading(label: str, anchor: str, level: int) -> None:
         safe = escape(label)
-        nav.append(f'<a class="level-{level}" href="#{anchor}">{safe}</a>')
+        if level == 2 or not result.get('guide_sections'):
+            nav.append(f'<a class="level-{level}" href="#{anchor}">{safe}</a>')
         add(f'<h{level} id="{anchor}">{safe}</h{level}>')
 
     def topic_heading(label: str, anchor: str, summary: str) -> None:
@@ -73,7 +74,7 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
             add(f'<aside class="margin-note"><small>{tr("议题概述","Topic overview")}</small><p>{escape(summary)}</p></aside>')
         add('</div>')
 
-    if not result.get('reading_outline'):
+    if not result.get('reading_outline') and not result.get('guide_sections'):
         for i, topic in enumerate(result.get('topics', [])):
             topic_heading(topic['title'], f'topic-{i}', topic['summary'])
             for span in topic.get('ranges', []):
@@ -230,9 +231,14 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     comparison_class = 'comparison' if result.get("text_version") == "comparison" else 'reading'
     if has_summary:
         comparison_class += ' has-notes'
+    if result.get('guide_sections'):
+        comparison_class += ' transcript-guide'
+        if result.get('guide_view') == 'overview':
+            comparison_class += ' guide-overview'
+            version = tr('标题与小结', 'Titles and summaries')
     title = escape(title)
     summary_control = (f'<button id="brief" data-full="{tr("返回全文","Full text")}" '
-                       f'aria-pressed="false">{tr("小结","Summaries")}</button>') if has_summary else ''
+                       f'aria-pressed="false">{tr("小结","Summaries")}</button>') if has_summary and result.get('guide_view') != 'overview' else ''
     css = stylesheet() + (_assets / 'reader.css').read_text(encoding='utf-8')
     js = (_assets / 'reader.js').read_text(encoding='utf-8')
     script_hash = base64.b64encode(sha256(js.encode()).digest()).decode()
@@ -245,6 +251,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     print_icon = icon('<path d="M7 8V3h10v5M7 16H4V9h16v7h-3M7 14h10v7H7z"/>')
     original = result.get('text_version', 'original') == 'original'
     copy_label = tr('复制原文', 'Copy original') if original else tr('复制优化稿', 'Copy draft')
+    if result.get('guide_view') == 'overview':
+        copy_label = tr('复制导读', 'Copy guide')
     secondary = (f'<button data-copy-version="original">{tr("复制原文","Copy original")}</button>'
                  if result.get('text_version') == 'comparison' else '')
     add(f'''<!doctype html><html lang="{locale}"><head>

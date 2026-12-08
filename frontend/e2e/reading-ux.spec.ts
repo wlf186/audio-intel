@@ -4,13 +4,10 @@ import {uxFixture} from './ux-fixtures'
 
 for(const width of [1960,1280,390])test(`source selection survives block layout and deduplicates source IDs ${width}`,async({page})=>{
  await page.setViewportSize({width,height:width===1280?720:1040})
- const {state,outline,errors}=await readingFixture(page)
- // Two reading blocks refer to the same original segment: one source sample, not two.
- outline.items[1].source_refs=outline.items[0].source_refs
+ const {state,errors}=await readingFixture(page,true)
  await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
- const checks=page.locator('.reading-blocks input[type=checkbox]')
+ const checks=page.locator('.segments input[type=checkbox]')
  await checks.first().check()
- await expect(checks.nth(1)).toBeChecked()
  await expect(page.locator('.segment-selection')).toContainText('1 个')
  await page.locator('.segment-selection').getByRole('button',{name:'加入声纹库',exact:true}).click()
  const dialog=page.getByRole('dialog',{name:'加入声纹库',exact:true})
@@ -21,8 +18,6 @@ for(const width of [1960,1280,390])test(`source selection survives block layout 
  expect(state.imports[0].segment_ids).toEqual([0])
  await expect(checks.first()).not.toBeChecked()
  await checks.first().check();await page.getByRole('button',{name:'清除段落选择',exact:true}).click();await expect(checks.first()).not.toBeChecked()
- const row=page.locator('.reading-blocks article').first()
- expect(await row.evaluate(n=>getComputedStyle(n).display)).toBe('grid')
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
  expect(errors).toEqual([])
 })
@@ -44,12 +39,12 @@ test('playback failure is visible without opening media details and retry recove
 for(const [width,height] of [[1960,1040],[1792,976],[1470,732],[1280,720],[390,844]])test(`reader visible budget, frames and timeline ${width}x${height}`,async({page})=>{
  await page.setViewportSize({width,height});const {errors}=await readingFixture(page)
  await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
- await page.locator('.reading-blocks img').first().waitFor()
+ await page.locator('.video-transcript img').first().waitFor()
  await expect(page.locator('.media-loading')).toHaveCount(0)
- const area=await page.locator('.reading-blocks').evaluate(n=>{const r=n.getBoundingClientRect();let top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);for(let p=n.parentElement;p;p=p.parentElement)if(/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowY)){const b=p.getBoundingClientRect();top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom)}return {visible:bottom-top,panel:n.closest('.result-panel')!.getBoundingClientRect().height}})
+ const area=await page.locator('.video-transcript').evaluate(n=>{const r=n.getBoundingClientRect();let top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);for(let p=n.parentElement;p;p=p.parentElement)if(/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowY)){const b=p.getBoundingClientRect();top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom)}return {visible:bottom-top,panel:n.closest('.result-panel')!.getBoundingClientRect().height}})
  if(width>=1024){expect(area.visible).toBeGreaterThanOrEqual(359);expect(area.visible/area.panel).toBeGreaterThanOrEqual(.6)}
- const frame=page.locator('.reading-blocks .video-frame').first()
- if(width>=1024)expect(await frame.evaluate(n=>{const a=n.getBoundingClientRect(),b=n.closest('.reading-blocks')!.getBoundingClientRect();return a.top>=b.top&&a.bottom<=b.bottom})).toBeTruthy()
+ const frame=page.locator('.video-transcript .video-frame').first()
+ if(width>=1024)expect(await frame.evaluate(n=>{const a=n.getBoundingClientRect(),b=n.closest('.video-transcript')!.getBoundingClientRect();return a.top>=b.top&&a.bottom<=b.bottom})).toBeTruthy()
  if(height<=850||width<=700){await page.getByRole('button',{name:'展开时间轴',exact:true}).click();await expect(page.getByRole('dialog',{name:'视频时间轴',exact:true})).toBeVisible();await page.locator('.timeline-scenes').focus();await expect(page.getByRole('dialog').locator('.timeline-preview')).toBeVisible();await page.keyboard.press('Escape');await expect(page.getByRole('dialog')).toBeVisible();await expect(page.locator('.timeline-preview')).toHaveCount(0);await page.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click()}
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();expect(errors).toEqual([])
 })

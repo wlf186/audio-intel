@@ -313,6 +313,7 @@ class AsrEnhancementResult(PublicModel):
 
 
 class AsrCapability(PublicModel):
+    transcript_guide: dict[str, Any] = Field(default_factory=dict, description="原稿导读 / Chronological transcript guide")
     transcript_optimization: dict[str, Any] = Field(default_factory=dict, description="可选 Ollama 表达优化 / Optional Ollama expression optimization")
     audio_enhancement: AsrEnhancementCapability = Field(description="本地 ASR 人声增强能力与模型可用性 / Local ASR speech enhancement capability and model availability")
     audio_formats: list[str]

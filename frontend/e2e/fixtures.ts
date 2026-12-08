@@ -80,6 +80,7 @@ function snapshots(page:Page){
 // Tests of live API responses still use the real endpoint, without this helper.
 export async function capabilitiesFor(page:Page,options:{transcriptOptimization?:boolean}={}){
  const value=await snapshots(page).capabilities()
+ if(value.asr.transcript_guide&&!options.transcriptOptimization)value.asr.transcript_guide.supported=false
  if(value.asr.transcript_optimization&&!options.transcriptOptimization)value.asr.transcript_optimization.supported=false
  return value
 }

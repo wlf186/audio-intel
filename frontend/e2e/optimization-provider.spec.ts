@@ -6,7 +6,7 @@ for(const width of [1440,390])test(`Chat Completions manual model and private ke
  const {errors}=await uxFixture(page)
  let config={base_url:'http://localhost:11434/v1',model:'',use_proxy:false,enabled:false,context_length:16384,has_api_key:false,extra_body:{} as Record<string,unknown>,verified_at:''}
  const writes:Record<string,unknown>[]=[]
- const root='**/api/v1/settings/transcript-optimization'
+ const root='**/api/v1/settings/external-models'
  await page.route(root,async route=>{
   if(route.request().method()==='PUT'){
    const body=route.request().postDataJSON();writes.push(body)
@@ -25,26 +25,26 @@ for(const width of [1440,390])test(`Chat Completions manual model and private ke
   return route.fulfill({json:{...config,...safe,has_api_key:true,verified_at:'today',verification_token:'verified'}})
  })
  await page.goto('/#system')
- await page.getByText('表达优化服务设置',{exact:true}).click()
+ await page.getByText('外接模型服务设置',{exact:true}).click()
  const panel=page.locator('.optimization-settings')
  await panel.getByRole('button',{name:'获取模型',exact:true}).click()
  await expect(panel).toContainText('没有可用模型')
- await panel.getByLabel('优化模型',{exact:true}).fill('qwen3.5:9b')
+ await panel.getByLabel('模型名称',{exact:true}).fill('qwen3.5:9b')
  await panel.getByLabel('模型服务 API Key',{exact:true}).fill('synthetic-model-secret')
  await panel.getByText('高级参数',{exact:true}).click()
  const extra=panel.getByLabel('额外请求参数（JSON 对象）',{exact:true})
  await extra.fill('invalid')
  await expect(panel.getByRole('button',{name:'重新验证',exact:true})).toBeDisabled()
  await extra.fill('{"reasoning_effort":"none"}')
- await panel.getByLabel('启用表达优化').check()
+ await panel.getByLabel('启用外接模型服务').check()
  await panel.getByRole('button',{name:'验证并保存',exact:true}).click()
  await expect(panel).toContainText('配置已保存')
  await expect(panel.getByLabel('模型服务 API Key',{exact:true})).toHaveValue('')
  expect(writes[0].model).toBe('qwen3.5:9b')
  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain('synthetic-model-secret')
  await page.reload()
- await page.getByText('表达优化服务设置',{exact:true}).click()
- await expect(panel.getByLabel('优化模型',{exact:true})).toHaveValue('qwen3.5:9b')
+ await page.getByText('外接模型服务设置',{exact:true}).click()
+ await expect(panel.getByLabel('模型名称',{exact:true})).toHaveValue('qwen3.5:9b')
  await expect(panel.getByLabel('模型服务 API Key',{exact:true})).toHaveAttribute('placeholder','已保存；留空保留')
  await panel.getByText('高级参数',{exact:true}).click()
  // Expand the scroll container and hide shell chrome only while capturing this documentation panel.

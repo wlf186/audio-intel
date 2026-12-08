@@ -135,26 +135,16 @@ New videos default to automatic Balanced detection. The result dialog opens with
 
 English: Picture detection immediately shows current pictures, loads more on scroll, and keeps footer actions reachable. Export visibility is server-owned task metadata, not browser storage, and resets when changed detection settings are applied. Browser detection-default preferences retain their existing lifetime.
 
-音视频任务统一使用「导出转写」，选择原文、优化稿或对照及其支持的格式，按钮统一为「下载」。内容、各内容的格式及脱敏规则长期保存；成功触发下载后关闭弹窗，失败保留选择。
+## 转写导读 / Transcript guide
 
-English: Export transcript selects original, optimized or comparison content and its supported format. Download preferences persist per content version; successful downloads close the dialog, while failures retain selections for retry.
-
-表达优化通过同一选择对话框提供自然润色、流畅重写（默认）、深度成稿。`audio-intel:optimization-preferences:v1` 长期记忆最后所选档位，刷新、重开、退出登录和资料库替换后保留；任务中使用的档位是服务端快照，改浏览器偏好不会改写已有稿件。导出偏好首次沿用当前阅读内容，之后优先使用已保存选择；不可用选择临时回退而不覆盖偏好。准备成功触发下载后弹窗自动关闭，失败则保留选项。
-
-## 表达优化阅读 / Optimized reading
-
-原文／优化稿／对照与图文／文本阅读独立切换。表达优化、画面检测和增强详情保持固定入口。桌面对照并排显示完整原文和成稿，手机上下排列；来源 ID 和时间通过「来源明细」统一查看。搜索覆盖当前版本正文、小结和画面标题，对照也搜索两侧正文，支持命中跳转。计数分别表示原文片段、阅读段落和搜索命中，不代表模型改写质量。
-
-生成、自动检查、小结／标题及必要的自动兜底、发布是一次流程；小结在组末展示，对照时只展示一份，画面目录追加标题。“关键词”和“原文要点”标明替代输出方式，计数包含这些有效交付，不能据此判定事实准确。新稿完成前不可下载，同一画面划分下的旧完成稿继续可用。正式应用新画面边界会清理旧优化，预览、更换截图和隐藏导出画面不会。详见[表达优化](EXPRESSION_OPTIMIZATION.md)。
-
-English: Text version and reading mode are independent. Desktop comparisons show complete source and draft side by side; mobile stacks them. Source details are optional. Search includes visible summaries and titles as well as the selected prose version or both comparison columns. Group insights appear once below the group; the scene directory appends titles. Keywords/source excerpts are labelled and counted as usable delivery, independently of factual accuracy. Generation, bounded checks and automatic insight recovery publish together; previous published prose remains usable during regeneration under unchanged scene boundaries.
+全文按原始时间顺序阅读，章节标题和小结出现在相应的发言或画面前。点击「只看标题与小结」浏览全片，点击标题可回到对应原稿。导出 HTML 或 Word 时默认采用当前视图，可在导出对话框切换。速览文件只包含标题和小结。浏览器长期记住格式、脱敏设置和独立的自动导读开关 `audio-intel:auto-guide`；新任务默认关闭自动生成。
 
 ## 任务结果阅读 / Result reading
 
 播放与音频选项、阅读模式、搜索和说话人筛选分别分组，较窄窗口允许换行。窗口高度 ≤850 CSS px 或宽度 ≤700 CSS px 时，通过“展开时间轴”打开面板；关闭并重开保留当前任务的时间轴缩放，切换任务重置。较大窗口直接显示时间轴。选中原文片段后，时间轴区域暂时显示选择计数、加入声纹库及清除选择，搜索和筛选仍可操作；同一来源片段跨阅读块出现时不会重复入库。
 
-优化稿中的“对照此段”只展开该段原文和优化稿，可独立收起；顶部“对照”切换整篇。局部展开不改变播放位置、不纳入持久存储，刷新、切换任务、整篇模式或优化运行后收起。播放失败直接在结果标题区显示重试与源文件下载。
+播放失败直接在结果标题区显示重试与源文件下载。
 
-English: Result controls separate playback/audio options, reading modes and search/speaker filters. At height ≤850 CSS px or width ≤700 CSS px, the timeline opens in a panel; closing/reopening retains its current-task zoom, and task changes reset it. Source selection temporarily replaces the timeline with enrollment/clear actions without hiding filters; repeated source IDs are enrolled once. Compare this paragraph expands only the selected paragraph; the toolbar comparison remains document-wide. Local expansion does not seek playback or add persistent storage. Playback failures show retry and source-download actions directly.
+English: Result controls separate playback/audio options, reading modes and search/speaker filters. At height ≤850 CSS px or width ≤700 CSS px, the timeline opens in a panel; closing/reopening retains its current-task zoom, and task changes reset it. Source selection temporarily replaces the timeline with enrollment/clear actions without hiding filters; repeated source IDs are enrolled once. Playback failures show retry and source-download actions directly.
 
 在合成工作台的任务结果中，可确认取消排队或运行中的任务，或重试失败、已取消的任务。完成的文档任务可直接打开有声书；模型与设备信息可在合成详情中展开。

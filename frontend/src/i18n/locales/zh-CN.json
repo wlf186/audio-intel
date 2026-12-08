@@ -10,7 +10,7 @@
   "uploadOptions": {
     "optimize": "转写完成后自动优化",
     "remember": "记住此选择，可在结果页暂停或继续。",
-    "unavailable": "服务尚未启用。关闭自动优化即可只提交转写。",
+    "unavailable": "服务尚未启用。关闭自动导读即可只提交转写。",
     "pending": "已预约自动优化，等待进入优化队列。"
   },
   "enrollmentTrack": {
@@ -470,7 +470,7 @@
       "failed": "异常"
     },
     "noWorkers": "当前未发现工作进程",
-    "optimizationSettings": "表达优化服务设置",
+    "optimizationSettings": "外接模型服务设置",
     "localDirectories": "本地目录"
   },
   "errors": {
@@ -1600,7 +1600,6 @@
     "profileName": "配置名称",
     "defaultProfile": "设为默认",
     "archiveProfile": "归档配置",
-
     "viewOmittedSources": "查看省略内容的原文",
     "budgetNotice": "验证仅确认合成文本与 JSON 生成可用，不证明服务端实际窗口。Ollama 实际窗口请在服务端设置。",
     "apiKey": "模型服务 API Key",
@@ -1640,7 +1639,7 @@
     "downloadSummary": "将下载：{{version}} · {{format}}",
     "exportPrevious": "本次优化尚未完成，下载的是上一版成功稿。",
     "useReadingVersion": "使用当前阅读版本",
-    "sceneInvalidation": "应用新画面划分将清除当前优化稿及检查记录。原始转写保留，之后请手动重新优化。",
+    "sceneInvalidation": "应用后，导读需要重新匹配新的画面划分。可在结果页重新提炼。",
     "searchBoth": "搜索两侧内容",
     "searchOriginal": "搜索原文",
     "searchMatches": "搜索结果定位",
@@ -1757,11 +1756,11 @@
       }
     },
     "title": "表达优化",
-    "settingsHelp": "通过 OpenAI Chat Completions 兼容接口连接模型服务（含 Ollama）。原始转写始终保留。",
+    "settingsHelp": "管理兼容 Chat Completions 的模型连接，选择默认服务。",
     "url": "服务地址",
     "proxy": "使用系统代理",
     "proxyHelp": "使用后端服务器的代理配置，并遵循 NO_PROXY；内网服务通常无需开启。",
-    "model": "优化模型",
+    "model": "模型名称",
     "chooseModel": "连接后选择一个模型",
     "discover": "获取模型",
     "connecting": "正在连接…",
@@ -1769,7 +1768,7 @@
     "noModels": "服务已连接，但没有可用模型。",
     "verify": "重新验证",
     "addressHelp": "localhost 指运行本项目服务的机器。",
-    "serviceNotice": "ⓘ 进行表达优化时，转写正文、上下文和热词将发送到此服务，请确认服务可信。验证仅使用内置示例文本。",
+    "serviceNotice": "提炼导读时，原稿文字会发送到所选服务。",
     "verifying": "正在验证生成能力，首次加载模型可能较慢；偶发格式问题会自动重试…",
     "verified": "模型验证通过，可以保存并启用。",
     "contextLength": "总上下文预算（K tokens）",
@@ -1778,7 +1777,7 @@
     "window": "最近验证实际窗口 {{actual}} · 模型原生上限 {{maximum}}K",
     "windowUnrecorded": "未记录，请重新验证",
     "verifiedAt": "验证时间：{{time}}（非实时窗口）",
-    "enable": "启用表达优化",
+    "enable": "启用外接模型服务",
     "save": "保存配置",
     "saving": "正在保存…",
     "saved": "配置已保存。",
@@ -1789,7 +1788,7 @@
     "compare": "对照",
     "compareTitle": "原文与优化稿对照",
     "more": "优化选项",
-    "configure": "配置表达优化",
+    "configure": "配置外接模型服务",
     "regenerate": "重新优化",
     "regenerateHelp": "使用当前配置重新生成。新稿成功后替换旧稿；生成期间或失败时保留原来的成功稿。",
     "delete": "删除优化数据",
@@ -1894,7 +1893,7 @@
     }
   },
   "reading": {
-    "directory": "议题与画面目录",
+    "directory": "导读目录",
     "related": "相关内容",
     "noTopics": "尚未识别议题，可在表达优化中启用。",
     "order": "编排顺序",
@@ -1933,5 +1932,31 @@
     "summary": "发言人姓名缩写、备注遮盖；正文应用 {{count}} 条手工规则",
     "off": "本次按原文导出，保留姓名、备注和正文。",
     "manage": "管理脱敏规则"
+  },
+  "guide": {
+    "title": "转写导读",
+    "auto": "完成后自动提炼标题与小结",
+    "full": "阅读全文",
+    "overview": "只看标题与小结",
+    "generate": "提炼标题与小结",
+    "generating": "正在提炼…",
+    "regenerate": "重新提炼",
+    "error": "导读服务提示",
+    "text": "文本阅读",
+    "pictures": "图文阅读",
+    "view": "导出内容"
+  },
+  "modality": {
+    "title": "多模态能力验证",
+    "help": "使用合成色块验证所选连接能否识别画面以及画面顺序。",
+    "image": "验证单图",
+    "images": "验证多图顺序",
+    "video": "验证原生视频",
+    "checking": "验证中…",
+    "unknown": "尚未验证",
+    "verified": "识别正确",
+    "mismatch": "识别结果不符",
+    "rejected": "接口拒绝此输入",
+    "error": "验证失败"
   }
 }

@@ -35,6 +35,8 @@ class Replacement(BaseModel):
 class TranscriptExportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: Literal["html", "docx", "json", "txt", "srt", "vtt"] = "html"
+    guide_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    guide_view: Literal["full", "overview"] | None = None
     organization: Literal["chronological", "topic"] = "chronological"
     merge_repeated_topics: bool | None = None
     text_version: Literal["original", "optimized", "comparison"] = "original"
@@ -52,6 +54,9 @@ class TranscriptExportRequest(BaseModel):
 
     @model_validator(mode="after")
     def unique(self):
+        if bool(self.guide_id) != bool(self.guide_view) or (self.guide_id and (
+                self.text_version != 'original' or self.organization != 'chronological' or self.format not in ('html', 'docx'))):
+            raise ValueError('Guide exports require guide_id, guide_view and chronological HTML or Word')
         if self.text_version != 'original':
             if not self.optimization_id:
                 raise ValueError('optimization_id is required for optimized exports')
@@ -213,7 +218,7 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
         label = speaker_label(name, note)
         labels[speaker["id"]] = label
         speakers.append({"id": speaker["id"], "name": name, "note": note, "label": label})
-    if result.get('chapter_directory'):
+    if result.get('chapter_directory') or result.get('guide_sections'):
         # Chapter prose can quote speaker labels inline across several turns.
         chapter_names = dict(policy._names)
         for speaker in identities:
@@ -221,6 +226,10 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
                 if name:
                     chapter_names.setdefault(name, labels[speaker['id']])
         replacer = LiteralReplacer(policy.replacements, chapter_names)
+        if result.get('guide_sections'):
+            exported['guide_sections'] = [{**g, 'title': replacer.text(g['title']), 'summary': replacer.text(g['summary'])} for g in result['guide_sections']]
+            exported['guide_view'] = result['guide_view']
+    if result.get('chapter_directory'):
         exported['chapter_topics'] = [{**t, 'title': replacer.text(t['title'])} for t in result.get('chapter_topics', [])]
         exported['chapter_directory'] = [{**c, 'title': replacer.text(c['title'])} for c in result['chapter_directory']]
     segments = []

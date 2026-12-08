@@ -490,6 +490,7 @@ class Manager:
     def recover(self):
         with db.connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
+            connection.execute("UPDATE transcript_guides SET state='queued' WHERE state='running'")
             calls.recover_processing(connection)
             connection.execute("UPDATE transcript_optimizations SET summary_state='paused',summary_revision=summary_revision+1,revision=revision+1,updated_at=? WHERE summary_state IN ('queued','running')", (db.utcnow(),))
             connection.execute("UPDATE transcript_optimizations SET state='paused',error='服务中断 / Service interrupted',revision=revision+1,updated_at=? WHERE state IN ('running','pausing')", (db.utcnow(),))
@@ -520,6 +521,9 @@ class Manager:
                             self.current = asyncio.create_task(self.execute_topics(identifier) if auxiliary and store.get(identifier)['topic_state']=='queued' else self.execute_summaries(identifier) if auxiliary else self.execute(identifier))
                             await asyncio.gather(self.current, return_exceptions=True)
                         self.current_id, self.current = None, None
+                        continue
+                    from .transcript_guide import process_next
+                    if await process_next():
                         continue
                 from .background_wake import wait_for_work
                 await wait_for_work(self.wake)
@@ -633,12 +637,17 @@ def new_run_plan(settings: dict, job: dict, mode: str, analyze_topics: bool, lim
 
 
 def register(app, api):
+    from . import transcript_guide
     manager = Manager(api.settings)
+    transcript_guide.register(app, api, manager)
     app.state.optimization_manager = manager
     probes: dict[str, tuple[float, dict, str | None, str]] = {}
     probe_gate = asyncio.Semaphore(1)
+    from . import external_model_probe
+    external_model_probe.register(app, api, probe_gate)
     auth = Depends(api.require_api_key)
     root = '/api/v1/settings/transcript-optimization'
+    external = '/api/v1/settings/external-models'
     jobs = '/api/v1/jobs/{job_id}/transcript-optimization'
     errors = {**api.AUTH_RESPONSES, **api.CONFLICT_RESPONSE, **api.VALIDATION_RESPONSE, **api.NOT_FOUND_RESPONSE,
               429: {'description': 'Queue/resource limit; honor Retry-After / 队列或资源已满'}}
@@ -646,7 +655,7 @@ def register(app, api):
 
     @app.exception_handler(RequestValidationError)
     async def configuration_validation(request: Request, exc: RequestValidationError):
-        if request.url.path == root or request.url.path.startswith(root + '/'):
+        if any(request.url.path == path or request.url.path.startswith(path + '/') for path in (root, external)):
             return JSONResponse(status_code=422, content={'detail': [{k: error[k] for k in ('loc', 'msg', 'type')} for error in exc.errors()]})
         return await prior_validation(request, exc)
 
@@ -672,12 +681,16 @@ def register(app, api):
             return {'max_llm_calls': calls.LEGACY_SETTINGS_LIMIT, 'enabled': False}
         return store.selected_profile(profile_id)
 
+    @app.get(external + '/profiles', tags=['External models / 外接模型'], operation_id='listExternalModelProfiles',
+             description=api.bilingual('列出已保存的外接模型及默认选择。', 'List saved provider profiles and the default selection.'))
     @app.get(root + '/profiles', tags=[TAG], operation_id='listOptimizationProfiles',
              description=api.bilingual('列出已保存的外接模型及默认选择。', 'List saved provider profiles and the default selection.'))
     def model_profiles(_: None = auth):
         return {'default_id': store.settings().get('profile_id'),
                 'profiles': [{**public_configuration(item), 'name': item['name']} for item in store.profiles()]}
 
+    @app.put(external + '/profiles/{profile_id}/default', tags=['External models / 外接模型'], operation_id='setDefaultExternalModelProfile', response_model=ConfigurationResponse,
+             description=api.bilingual('将已验证的连接设为默认模型。', 'Select a verified profile for future submissions.'))
     @app.put(root + '/profiles/{profile_id}/default', tags=[TAG], operation_id='setDefaultOptimizationProfile', response_model=ConfigurationResponse,
              description=api.bilingual('将已验证的连接设为默认模型。', 'Select a verified profile for future submissions.'))
     async def default_profile(profile_id: str, _: None = auth):
@@ -688,6 +701,8 @@ def register(app, api):
             store.save_settings(profile, profile_id=profile_id, make_default=True)
             return public_configuration(store.settings())
 
+    @app.delete(external + '/profiles/{profile_id}', tags=['External models / 外接模型'], operation_id='archiveExternalModelProfile',
+                description=api.bilingual('归档非默认连接，保留历史稿件。', 'Archive a non-default profile while preserving historical drafts.'))
     @app.delete(root + '/profiles/{profile_id}', tags=[TAG], operation_id='archiveOptimizationProfile',
                 description=api.bilingual('归档非默认连接，保留历史稿件。', 'Archive a non-default profile while preserving historical drafts.'))
     async def archive_profile(profile_id: str, _: None = auth):
@@ -699,6 +714,7 @@ def register(app, api):
                     raise HTTPException(404, 'Model profile not found')
             return {'archived': True}
 
+    @app.get(external, summary='读取外接模型配置 / Get external model configuration', description=api.bilingual('读取 Chat Completions 连接与启用状态；密钥只返回是否配置。', 'Read the saved Chat Completions connection and key presence; never the key.'), operation_id='getExternalModelConfiguration', tags=['External models / 外接模型'], response_model=ConfigurationResponse, responses=errors)
     @app.get(root, summary='读取优化配置 / Get optimization configuration', description=api.bilingual('读取 Chat Completions 连接与启用状态；密钥只返回是否配置。', 'Read the saved Chat Completions connection and key presence; never the key.'), operation_id='getOptimizationConfiguration', tags=[TAG], response_model=ConfigurationResponse, responses=errors)
     def configuration(_: None = auth):
         return public_configuration(store.settings())
@@ -711,6 +727,7 @@ def register(app, api):
                 raise
         return await operation({**value, 'base_url': value['base_url'].rstrip('/') + '/v1'})
 
+    @app.post(external + '/discover', summary='获取模型 / Discover models', description=api.bilingual('可选获取兼容接口模型列表；失败仍可手动输入模型，不发送历史转写。', 'Optionally discover Chat Completions model IDs; manual IDs do not require discovery.'), operation_id='discoverExternalModels', tags=['External models / 外接模型'], response_model=OptimizationModelsResponse, responses=errors)
     @app.post(root + '/discover', summary='获取模型 / Discover models', description=api.bilingual('可选获取兼容接口模型列表；失败仍可手动输入模型，不发送历史转写。', 'Optionally discover Chat Completions model IDs; manual IDs do not require discovery.'), operation_id='discoverOptimizationModels', tags=[TAG], response_model=OptimizationModelsResponse, responses=errors)
     async def discover(body: Connection, profile_id: str | None = None, _: None = auth):
         try:
@@ -719,6 +736,7 @@ def register(app, api):
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
 
+    @app.post(external + '/verify', summary='验证外接模型 / Verify external model', description=api.bilingual('330 秒内用内置示例验证正文、JSON 输出及 Token 回传能力。必要时追加一次合成用量探测。', 'Verify prose, JSON and token reporting with synthetic examples within 330 seconds, including at most one optional usage probe.'), operation_id='verifyExternalModel', tags=['External models / 外接模型'], response_model=ConfigurationResponseWithToken, responses=errors)
     @app.post(root + '/verify', summary='验证优化模型 / Verify optimization model', description=api.bilingual('330 秒内用内置示例验证正文、JSON 输出及 Token 回传能力。必要时追加一次合成用量探测。', 'Verify prose, JSON and token reporting with synthetic examples within 330 seconds, including at most one optional usage probe.'), operation_id='verifyOptimizationModel', tags=[TAG], response_model=ConfigurationResponseWithToken, responses=errors)
     async def verify(body: ModelConnection, profile_id: str | None = None, _: None = auth):
         try:
@@ -736,6 +754,7 @@ def register(app, api):
         except Exception as exc:
             raise HTTPException(422, error_message(exc)) from exc
 
+    @app.put(external, summary='保存外接模型配置 / Save external model configuration', description=api.bilingual('启用需要匹配且有效的验证凭证或未更改的已验证配置；关闭会暂停未完成工作。', 'Enabling requires a matching verified profile. Disabling pauses pending work.'), operation_id='saveExternalModelConfiguration', tags=['External models / 外接模型'], response_model=ConfigurationResponse, responses=errors)
     @app.put(root, summary='保存优化配置 / Save optimization configuration', description=api.bilingual('启用需要匹配且有效的验证凭证或未更改的已验证配置；关闭会暂停未完成工作。', 'Enabling requires a matching verified profile. Disabling pauses pending work.'), operation_id='saveOptimizationConfiguration', tags=[TAG], response_model=ConfigurationResponse, responses=errors)
     async def save(body: SaveConfiguration, profile_id: str | None = None, name: str | None = Query(None, min_length=1, max_length=128), _: None = auth):
         async with manager.gate:

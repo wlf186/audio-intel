@@ -8,11 +8,11 @@ for(const width of [1024,1199,1200,1280])for(const locale of ['zh-CN','en-US']){
   await readingFixture(page)
   await page.goto('/#asr')
   await page.locator('#asr-tab-results').click()
-  const reader=page.locator('.reading-blocks')
+  const reader=page.locator('.video-transcript,.reading-content .segments').first()
   await reader.locator('img').first().waitFor()
   await expect(page.locator('.media-loading')).toHaveCount(0)
   for(const selected of [false,true]){
-   if(selected)await reader.getByRole('checkbox').first().check()
+   if(selected){await page.getByRole('button',{name:locale==='zh-CN'?'文本阅读':'Text reading',exact:true}).click();await reader.getByRole('checkbox').first().check()}
    const {visible,panel}=await reader.evaluate(node=>{
     const bounds=node.getBoundingClientRect()
     let top=Math.max(0,bounds.top), bottom=Math.min(innerHeight,bounds.bottom)

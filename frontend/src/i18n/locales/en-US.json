@@ -470,7 +470,7 @@
       "failed": "Failed"
     },
     "noWorkers": "No workers found",
-    "optimizationSettings": "Transcript optimization settings",
+    "optimizationSettings": "External model services",
     "localDirectories": "Local directories"
   },
   "errors": {
@@ -1600,7 +1600,6 @@
     "profileName": "Profile name",
     "defaultProfile": "Set as default",
     "archiveProfile": "Archive profile",
-
     "viewOmittedSources": "View omitted source text",
     "budgetNotice": "Verification checks synthetic text and JSON generation, not the allocated context. Configure the actual Ollama context on its server.",
     "apiKey": "Model service API key",
@@ -1640,7 +1639,7 @@
     "downloadSummary": "Download: {{version}} · {{format}}",
     "exportPrevious": "Optimization is still running. This downloads the previous completed draft.",
     "useReadingVersion": "Use the current reading version",
-    "sceneInvalidation": "Applying new sections clears the current draft and checks. The original transcript is kept. Start optimization again manually.",
+    "sceneInvalidation": "After applying new scene boundaries, generate a guide for the updated transcript.",
     "searchBoth": "Search both versions",
     "searchOriginal": "Search original",
     "searchMatches": "Search navigation",
@@ -1757,11 +1756,11 @@
       }
     },
     "title": "Expression optimization",
-    "settingsHelp": "Connect a model service (including Ollama) through OpenAI Chat Completions. The original transcript is retained.",
+    "settingsHelp": "Manage Chat Completions connections and the default service.",
     "url": "Service URL",
     "proxy": "Use system proxy",
     "proxyHelp": "Uses the backend server proxy configuration and respects NO_PROXY. Usually unnecessary for local services.",
-    "model": "Optimization model",
+    "model": "Model name",
     "chooseModel": "Connect and select a model",
     "discover": "Get models",
     "connecting": "Connecting…",
@@ -1769,7 +1768,7 @@
     "noModels": "Connected, but no models are available.",
     "verify": "Verify again",
     "addressHelp": "localhost refers to the machine running this application server.",
-    "serviceNotice": "ⓘ Expression optimization sends transcript text, context and hotwords to this service. Make sure you trust it. Verification uses only built-in sample text.",
+    "serviceNotice": "Guide generation sends transcript text to the selected service.",
     "verifying": "Verifying generation. Initial model loading may take a while; intermittent format errors are retried automatically…",
     "verified": "Model verified. Save and enable when ready.",
     "contextLength": "Total context budget (K tokens)",
@@ -1778,7 +1777,7 @@
     "window": "Last verified allocation {{actual}} · Native model maximum {{maximum}}K",
     "windowUnrecorded": "Not recorded; verify again",
     "verifiedAt": "Verified at: {{time}} (not a live window)",
-    "enable": "Enable expression optimization",
+    "enable": "Enable external model services",
     "save": "Save configuration",
     "saving": "Saving…",
     "saved": "Configuration saved.",
@@ -1789,7 +1788,7 @@
     "compare": "Compare",
     "compareTitle": "Original and optimized comparison",
     "more": "Optimization options",
-    "configure": "Configure optimization",
+    "configure": "Configure external models",
     "regenerate": "Regenerate",
     "regenerateHelp": "Generate with the current configuration. The previous successful draft remains available until the new draft succeeds.",
     "delete": "Delete optimization data",
@@ -1894,7 +1893,7 @@
     }
   },
   "reading": {
-    "directory": "Topics & scenes",
+    "directory": "Guide contents",
     "related": "Related content",
     "noTopics": "Generate topics in expression optimization.",
     "order": "Reading order",
@@ -1933,5 +1932,31 @@
     "summary": "Speaker initials and masked notes. Apply {{count}} custom rules to the transcript.",
     "off": "Export original names, notes and transcript text.",
     "manage": "Manage redaction rules"
+  },
+  "guide": {
+    "title": "Transcript guide",
+    "auto": "Generate a guide after transcription",
+    "full": "Full transcript",
+    "overview": "Guide only",
+    "generate": "Generate titles and summaries",
+    "generating": "Generating…",
+    "regenerate": "Regenerate guide",
+    "error": "Guide status",
+    "text": "Text reading",
+    "pictures": "Illustrated",
+    "view": "Export content"
+  },
+  "modality": {
+    "title": "Multimodal checks",
+    "help": "Test image recognition and ordering with synthetic color samples.",
+    "image": "Test image",
+    "images": "Test image sequence",
+    "video": "Test native video",
+    "checking": "Checking…",
+    "unknown": "Untested",
+    "verified": "Verified",
+    "mismatch": "Incorrect response",
+    "rejected": "Input rejected",
+    "error": "Check failed"
   }
 }

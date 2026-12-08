@@ -70,9 +70,7 @@ historical jobs without a saved original WAV show an unavailable explanation and
 
 ## 简洁导出与磁盘 / Concise export and disk use
 
-导出转写默认生成自包含 HTML 文件。离线打开后可用目录跳转、搜索并高亮原文或优化稿、查看分段小结与核对说明。普通稿在 1280 px 起、对照版在 768 px 起将议题概述和全部发言、分段小结排在对应正文右侧。对照版从 960 px 起并排显示原文和优化稿，平板可在段内展开原文。HTML 和 Word 使用上传文件名主体作为文档标题，开启脱敏时同样显示。工具栏「小结」可从当前段附近连续查阅，点击小结时间直达发言，「返回全文」恢复原阅读位置。宽屏左侧保留细目录，手机从「目录」跳章。点击段落起始时间可查看完整起止范围；点击截图可放大，关闭后回到原段。「更多」提供打印，选择「打印／另存为 PDF」会打印完整的所选版本；隐藏画面不写入文件。离线阅读状态在关闭文件时清除。
-
-「导出转写」提供 HTML、Word（DOCX）、JSON、TXT、SRT 和 VTT。原文版本的简洁 HTML/DOCX 将相同 speaker ID 的相邻发言合并为一段，保留第一句开始与最后一句结束时间，不删改口头语、不做总结；同名但不同 ID 的说话人不会误合并。优化稿和对照版的 HTML/Word 另含分组小结、画面标题与“关键词／原文要点”标记，使用相同脱敏及替换规则，详见[表达优化](EXPRESSION_OPTIMIZATION.md)。视频也支持 JSON、TXT、SRT、VTT，并提供图文简洁 HTML/DOCX，按画面分段，画面下展示相应讨论。HTML 使用本地系统字体，可离线阅读或打印为 PDF。
+导出转写默认生成自包含 HTML，也可选择 Word（DOCX）。已生成导读时，全文将章节标题和小结插在对应原稿前，视频画面按时间排列。只看标题与小结的导出仅包含导读。两种视图都使用同一套脱敏规则。HTML 支持离线搜索、目录、放大截图及打印。JSON、TXT、SRT 和 VTT 继续提供原始转写明细。
 
 Use Export transcript to download offline HTML, editable Word (DOCX), JSON, TXT, SRT or VTT. For original-text exports, adjacent speech with the same speaker ID merges with its combined time range; words and disfluencies are preserved. Optimized exports instead use the published reading paragraphs described in [expression optimization](EXPRESSION_OPTIMIZATION.md). Equal names with different IDs do not merge. Video offers illustrated concise HTML/DOCX, with images followed by their discussion. Optimized/comparison HTML/Word also include group summaries, scene titles and keyword/source-excerpt labels, using the same redaction and replacement rules. HTML can be read and printed offline.
 

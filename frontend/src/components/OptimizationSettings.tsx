@@ -1,3 +1,4 @@
+import {ModelModalities} from './ModelModalities'
 import {useEffect,useRef,useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {request} from '../lib/api'
@@ -74,7 +75,7 @@ export function OptimizationSettings(){
   }catch(cause){if(!active.signal.aborted)setError((cause as Error).message)}
   finally{if(!active.signal.aborted)setBusy('')}
  }
- return <section className="optimization-settings" id="expression-optimization"><h2>{t('optimization.title')}</h2><p className="muted">{t('optimization.settingsHelp')}</p>
+ return <section className="optimization-settings" id="external-models"><p className="muted">{t('optimization.settingsHelp')}</p>
   {!config?error?<p role="alert">{error} <button className="button" onClick={()=>setReload(n=>n+1)}>{t('common.actions.retry')}</button></p>:<p role="status">{t('common.states.loading')}</p>:<>
    <label>{t('optimization.profiles')} <select disabled={Boolean(busy)} value={selected||catalog?.default_id||''} onChange={event=>{setConfig(undefined);setSelected(event.target.value)}}>
     {!catalog?.default_id&&<option value="">{t('optimization.model')}</option>}{catalog?.profiles.map(p=><option key={p.profile_id} value={p.profile_id}>{p.name}{p.profile_id===catalog.default_id?' ★':''}</option>)}<option value="new">{t('optimization.addProfile')}</option></select></label>
@@ -87,6 +88,7 @@ export function OptimizationSettings(){
    <SettingToggleRow id="optimization-proxy" checked={config.use_proxy} onChange={value=>edit({use_proxy:value})} label={t('optimization.proxy')} description={t('optimization.proxyHelp')} help={t('optimization.proxyHelp')}/>
    <div className="optimization-connection"><label>{t('optimization.apiKey')}<input type="password" autoComplete="new-password" value={apiKey} placeholder={t(config.has_api_key&&!keyChanged?'optimization.keyStored':'optimization.keyOptional')} onChange={event=>{setApiKey(event.target.value);setKeyChanged(true);edit({})}}/></label><button className="button" onClick={()=>{setApiKey('');setKeyChanged(true);edit({has_api_key:false})}}>{t('optimization.clearKey')}</button></div>
    <div className="optimization-connection"><label>{t('optimization.model')}<input type="text" list="optimization-models" value={config.model} placeholder={t('optimization.modelPlaceholder')} onChange={event=>edit({model:event.target.value})}/><datalist id="optimization-models">{models.map(model=><option key={model} value={model}/>)}</datalist></label></div>
+   {!dirty&&saved?.verified_at&&identifier&&identifier!=='new'?<ModelModalities key={identifier+saved.verified_at} profileId={identifier}/>:null}
    <h3>{t('reading.generation')}</h3><details><summary>{t('optimization.advanced')}</summary><label>{t('optimization.extraBody')}<textarea aria-label={t('optimization.extraBody')} rows={5} spellCheck={false} aria-invalid={!validExtra} value={extraText} onChange={event=>{setExtraText(event.target.value);edit({})}}/></label><small className="muted">{t('optimization.extraHelp')}</small>{!validExtra?<p role="alert">{t('optimization.invalidExtra')}</p>:null}</details>
    <div className="optimization-connection"><label>{t('optimization.contextLength')}<input type="number" min={16} step="any" required aria-describedby="optimization-context-help" aria-invalid={!validContext} value={config.context_length===undefined?'':config.context_length/1024} onChange={event=>edit({context_length:event.target.value===''?undefined:Number(event.target.value)*1024})}/></label>{config.model?<button className="button" disabled={Boolean(busy)||!validContext||!validOutput||!validExtra} onClick={()=>void run('verify')}>{t('optimization.verify')}</button>:null}</div>
    <div className="optimization-connection"><label>{t('optimization.outputLength')}<input type="number" min={1} step="any" aria-invalid={!validOutput} value={config.max_output_tokens===undefined?'':config.max_output_tokens/1024} onChange={event=>{const value=Number(event.target.value)*1024;const advanced={...extraBody};for(const key of ['max_tokens','max_completion_tokens'])if(key in advanced)advanced[key]=value;setExtraText(JSON.stringify(advanced,null,2));edit({max_output_tokens:value})}}/></label></div>

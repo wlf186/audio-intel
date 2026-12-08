@@ -76,8 +76,41 @@ def _build(result: dict, catalogue: dict, titles: dict | None = None) -> dict:
     return {'version': 1, 'groups': [g for g in groups if g['primary_item_ids'] or g['related_item_ids']], 'items': items}
 
 
+def guide_sections(result):
+    from .transcript import paragraphs
+    titles = {item['anchor']: {'id': 'guide:' + item['anchor'], 'topic_heading': item['title'],
+              'topic_summary': item['summary'], 'related_item_ids': []} for item in result['guide_sections']}
+    if result['guide_view'] == 'overview':
+        return list(titles.values())
+    output = []
+    if result.get('video'):
+        source = reading_sections(result)
+        visible = {s['id']: s for s in presentation_sections(source)}
+        for scene in source:
+            key = scene['id']
+            if key in titles:
+                output.append(titles[key])
+            if key in visible:
+                output.append(visible[key])
+    else:
+        group = []
+        for segment in result['segments']:
+            key = str(segment['id'])
+            if key in titles:
+                if group:
+                    output.append({'id': 'audio:' + str(group[0]['id']), 'paragraphs': paragraphs(group, include_sources=True)})
+                    group = []
+                output.append(titles[key])
+            group.append(segment)
+        if group:
+            output.append({'id': 'audio:' + str(group[0]['id']), 'paragraphs': paragraphs(group, include_sources=True)})
+    return output
+
+
 def sections(result: dict) -> list[dict]:
     """Reorder presentation only, keeping each image and paragraph exactly once."""
+    if result.get('guide_sections'):
+        return guide_sections(result)
     if result.get('chapter_directory'):
         paragraphs = {p['id']: p for p in result['segments']}
         frames = {s['id']: (i, s) for i, s in enumerate((result.get('video') or {}).get('scenes', []), 1)}
@@ -169,6 +202,8 @@ def block_sections(result: dict, outline: dict) -> list[dict]:
 def export_headings(result: dict, sections: list[dict]) -> dict[str, str]:
     """Visible export titles keyed by the same IDs as internal navigation."""
     outline = result.get('reading_outline')
+    if result.get('guide_sections'):
+        return {s['id']: s['topic_heading'] for s in sections if 'topic_heading' in s}
     if result.get('chapter_directory'):
         return {c['id']: c['title'] for c in result['chapter_directory']}
     if not outline:

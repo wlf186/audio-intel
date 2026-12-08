@@ -1,4 +1,3 @@
-import {useReadingWorkspace,readingScenes as orderScenes,RelatedTopics,TopicHeading} from './ReadingWorkspace'
 import {hasReadingContent,pictureNumbers,relatedTextStart} from '../lib/videoPresentation'
 import {VideoFramePreview} from './VideoFramePreview'
 import {highlightText,TranscriptSearchNavigation} from './TranscriptSearch'
@@ -24,9 +23,8 @@ export function Frame({jobId,scene}:{jobId:string;scene:Pick<VideoScene,'image'|
  if(!scene.image)return <div className="video-no-frame">{t('video.noStableFrame')}</div>
  return error?<p role="alert">{t('video.frameFailed')} <button className="button" onClick={()=>{setError(false);setRetry(value=>value+1)}}>{t('common.actions.reload')}</button></p>:<><button type="button" className="video-frame" aria-label={t('workspaceSplit.enlargeFrame')} title={t('workspaceSplit.enlargeFrame')} onClick={()=>setExpanded(true)}><img loading="lazy" src={url} alt={label} onError={()=>setError(true)}/></button>{expanded?<Modal title={label} closeLabel={t('common.actions.close')} className="video-frame-modal" onClose={()=>setExpanded(false)}><img src={url} alt={label} onError={()=>{setExpanded(false);setError(true)}}/></Modal>:null}</>
 }
-export function VideoTranscript({job,toolbar,onUpdated,onSeek,onRename,onEnroll,resource,reveal,currentTime=0,detectionCapability,query='',speakerFilter='all'}:{job:Job;query?:string;speakerFilter?:string;resource:VideoScenesResource;reveal?:{sceneId?:string;time:number;token:number};toolbar?:HTMLElement|null;onUpdated:(id:string,result:JobResult)=>void;onSeek:(time:number)=>void;onRename:(id:string)=>void;onEnroll:(id:string,segmentIds:number[])=>void;currentTime?:number;detectionCapability?:SceneDetectionCapability}){
+export function VideoTranscript({job,guideHeading,toolbar,onUpdated,onSeek,onRename,onEnroll,resource,reveal,currentTime=0,detectionCapability,query='',speakerFilter='all'}: {guideHeading?:(id:string)=>import('react').ReactNode;job:Job;query?:string;speakerFilter?:string;resource:VideoScenesResource;reveal?:{sceneId?:string;time:number;token:number};toolbar?:HTMLElement|null;onUpdated:(id:string,result:JobResult)=>void;onSeek:(time:number)=>void;onRename:(id:string)=>void;onEnroll:(id:string,segmentIds:number[])=>void;currentTime?:number;detectionCapability?:SceneDetectionCapability}){
  const {t}=useTranslation()
- const workspace=useReadingWorkspace()
  const {data,error,loading:refreshing,reload}=resource
  const [detectionOpen,setDetectionOpen]=useState(false)
  const [visible,setVisible]=useState(()=>readReaderBookmark(`${job.id}:video`)?.visibleCount||20)
@@ -65,7 +63,6 @@ export function VideoTranscript({job,toolbar,onUpdated,onSeek,onRename,onEnroll,
   const needle=query.trim().toLocaleLowerCase()
   return (data?.scenes||[]).slice(0,visible).map((scene,index)=>({scene,index,paragraphs:scene.paragraphs?.filter(p=>(speakerFilter==='all'||p.speaker===speakerFilter)&&(!needle||p.text.toLocaleLowerCase().includes(needle)))})).filter(item=>hasReadingContent(item.scene)&&(!(needle||speakerFilter!=='all')||item.paragraphs?.length))
  },[data?.scenes,visible,speakerFilter,query])
- const orderedScenes=useMemo(()=>orderScenes(shownScenes.map(row=>({...row.scene,row})),workspace.outline,workspace.grouped),[shownScenes,workspace.outline,workspace.grouped])
  const activeScene=data?.scenes[readingIndex(data.scenes,currentTime)]
  const activeParagraph=activeScene?.paragraphs?.[readingIndex(activeScene.paragraphs,currentTime)]
  const tools=detectionCapability?.preview?<div className="video-reading-tools">{detectionCapability?.preview?<button className="button" aria-label={t('sceneDetection.title')} title={t('sceneDetection.title')} disabled={!data||refreshing||Boolean(error)} onClick={()=>setDetectionOpen(true)}>{t('reading.detectAction')}</button>:null}</div>:null
@@ -73,8 +70,7 @@ export function VideoTranscript({job,toolbar,onUpdated,onSeek,onRename,onEnroll,
   {error?<p className="error" role="alert">{error} <button className="button" onClick={()=>reload()}>{t('common.actions.reload')}</button></p>:refreshing?<p className="reader-refresh-status" role="status">{t('video.loading')}</p>:null}
   {data?<>
    {!readingScenes.length?<p className="muted">{t('video.emptyReading')}</p>:null}
-   {orderedScenes.map(({scene,group})=><div key={scene.id}>{group?<TopicHeading group={group}/>:null}<SceneSection key={scene.id} jobId={job.id} scene={scene} relatedTime={!scene.paragraphs?.length?relatedTextStart(scene,allParagraphs):undefined} number={numbers.get(scene.id)} title={workspace.outline?.items.find(item=>item.id===scene.id)?.title} paragraphs={scene.row.paragraphs} active={activeScene?.id===scene.id} activeParagraph={activeScene?.id===scene.id?activeParagraph:undefined} hidden={hiddenScenes.has(scene.id)} query={query} onSeek={onSeek} onRename={onRename} onEnroll={onEnroll}/></div>)}
-   <RelatedTopics/>
+   {shownScenes.map(({scene,paragraphs})=><div key={scene.id}>{guideHeading?.(scene.id)}<SceneSection key={scene.id} jobId={job.id} scene={scene} relatedTime={!scene.paragraphs?.length?relatedTextStart(scene,allParagraphs):undefined} number={numbers.get(scene.id)} paragraphs={paragraphs} active={activeScene?.id===scene.id} activeParagraph={activeScene?.id===scene.id?activeParagraph:undefined} hidden={hiddenScenes.has(scene.id)} query={query} onSeek={onSeek} onRename={onRename} onEnroll={onEnroll}/></div>)}
    <div className="segment-load-more" ref={sentinel}><span>{t('video.readingCount',{visible:shownScenes.length,total:readingScenes.length})}</span>{visible<data.scenes.length?<button className="button" onClick={()=>setVisible(value=>Math.min(data.scenes.length,value+20))}>{t('asr.results.loadMore')}</button>:null}</div>
   </>:null}
  </div></>

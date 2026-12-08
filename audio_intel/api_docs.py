@@ -1372,6 +1372,7 @@ def _capabilities_example() -> dict[str, Any]:
         "services": ["asr", "tts"], "offline": True,
         "deployment": {"profile": "full", "default_compute_device": "gpu", "gpu_runtime_installed": True},
         "asr": {
+            "transcript_guide": {"supported": True, "after_transcription": True},
             "transcript_optimization": {
                 "supported": True, "provider": "openai_chat_completions", "minimum_context": 16384, "output_tokens": 4096, "batching": {"supported": True, "enabled": True, "max_items": 48, "reason": "joint_generation", "eligible_models": [], "model_independent": True, "packet_version": 1, "retains_fine_insights": True, "independent_prose_review": True}, "call_budget": CALL_BUDGET_CAPABILITY,
                 "text_versions": ["original", "optimized", "comparison"],
@@ -1961,7 +1962,9 @@ API_DESCRIPTION += """
 
 表达优化启用后，新建、重新优化和上传后预约均按时间章节生成正文。三档共用章界，章标题与可选议题随正文生成。推理结果存疑时，相关时间范围保留原话。已发布旧稿可照常阅读和导出，过时的未完成候选需要重新优化。
 
-New, regenerated and scheduled optimization runs use chronological chapters. Published results include `reading_plan_version=3` and `chapters[]`, with paragraph and scene IDs referring to the same result. Optional `topics[].chapters` holds chapter start anchors. The same chapters appear in HTML and Word comparisons. Published legacy drafts retain their saved formats.
+The reading workspace uses `GET/POST .../transcript-guide` for chronological titles and summaries. For HTML/Word exports pass the published `guide_id` and `guide_view=full|overview`. Model connections and synthetic modality checks live under `/api/v1/settings/external-models`.
+
+Legacy API clients creating optimization runs use chronological chapters. Published results include `reading_plan_version=3` and `chapters[]`, with paragraph and scene IDs referring to the same result. Optional `topics[].chapters` holds chapter start anchors. The same chapters appear in HTML and Word comparisons. Published legacy drafts retain their saved formats.
 
 ## 模型配置与调用预算 / Model profiles and LLM call budget
 

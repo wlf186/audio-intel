@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  After model setup, core speech inference runs offline and task data stays on your machine. Optional transcript optimization sends relevant text to your configured OpenAI Chat Completions-compatible service (including local Ollama).
+  After model setup, core speech inference runs offline and task data stays on your machine. Optional transcript guides summarize chronological sections using original transcript text sent to your configured OpenAI Chat Completions-compatible service (including local Ollama).
 </p>
 
 <p align="center">
@@ -39,13 +39,11 @@
 
 Separate audio/video creation tabs share the ASR queue. Audio keeps its 4 GiB limit; video supports resumable uploads up to 25 GiB, automatic picture detection or custom thresholds, export visibility controls and matching discussion, and illustrated HTML/Word (DOCX). For slides, Concise selects complete pages, Balanced adds key steps (default), and Detailed includes individual reveals. Audio offers concise HTML/Word while retaining detailed exports. See the [video transcription guide](docs/VIDEO_TRANSCRIPTION.md).
 
-Video results include a zoomable picture-and-waveform timeline with horizontal scrolling and click-to-read navigation. Compact windows open the timeline in a panel to preserve reading space. Draft paragraphs support local source comparison without leaving the current reading position. Picture detection previews load as you scroll; hidden export pictures remain marked in illustrated reading. Task history shows per-job file usage and selected totals; enhancement details stay in a compact summary.
+Video results include a zoomable picture-and-waveform timeline with horizontal scrolling and click-to-read navigation. Compact windows open the timeline in a panel to preserve reading space. Picture detection previews load as you scroll; hidden export pictures remain marked in illustrated reading. Task history shows per-job file usage and selected totals; enhancement details stay in a compact summary.
 
 Voiceprint enrollment offers original or enhanced audio, defaulting to original. Voiceprint libraries support groups, scoped ASR recognition and batch move/delete. Transcript downloads support default-on name/note redaction and up to 100 keyword replacements, configured in the shared library. Optional full-name and given-name matching uses people included in system hotword lists. ZIP v3 carries groups and redaction settings and accepts v1/v2 imports. Upgrade backups cover only necessary data and must be removed after complete acceptance; see [the upgrade guide](docs/UPGRADE.md).
 
-Audio and video uploads can schedule expression optimization after transcription. Save and verify one or more Chat Completions model profiles, then use the default or select another for the run. Natural polish, fluent rewrite and editorial rewrite use the same chronological chapters. The reader and HTML/Word exports link chapters to their source, with original and edited text available side by side. Optional recording topics link to chapters and are off by default.
-
-Preflight estimates the calls and shows a hard limit based on source length, including failed attempts and retries. If an edit cannot be reconciled with the source, the affected passage can retain its original wording. Published older drafts remain readable and exportable, including labelled keywords or source excerpts where recorded. See the [editing guide](docs/EXPRESSION_OPTIMIZATION.md) and the [paired model trials](docs/EXPRESSION_OPTIMIZATION_THREE_MODE_VALIDATION.md#双模型章节成稿与调用上限验收2026-12-07).
+Configure a model under System Status → External model services. Check single images, image sequences and native video independently. Generate titles and summaries on an existing transcript or schedule a guide during upload. Read summaries alongside the chronological source or select Guide only to skim. HTML and Word default to the current view.
 
 ## Interface preview
 
@@ -70,7 +68,7 @@ Transcription results support entering speaker names and optional notes manually
 | Area | Capabilities |
 | --- | --- |
 | **Local speech recognition** | Qwen3-ASR 0.6B/1.7B, FSMN-VAD, CAM++ speaker diarization, sentence and word timestamps, concise HTML/Word (DOCX), and detailed JSON/SRT/VTT/TXT export |
-| **Optional transcript cleanup** | User-configured OpenAI Chat Completions-compatible service, verified text/JSON generation, resumable reading drafts, original/draft comparison and redacted HTML/DOCX/TXT exports; disabled by default |
+| **Transcript guide** | Chronological titles and summaries with full-source and overview reading and export |
 | **Speaker intelligence** | Voiceprints distinguish namesakes by notes and support named, renameable samples; custom and voiceprint-derived hotword lists improve domain vocabulary while completed tasks retain immutable snapshots |
 | **Local voice studio** | Qwen3-TTS 0.6B/1.7B, preset voices, one-off or library-based voice cloning with optional 3–30 second library reference ranges, 1.7B VoiceDesign, and WAV/FLAC/MP3 output |
 | **Document synthesis** | EPUB, TXT, Markdown, text PDF, DOCX, XLSX and PPTX; structural/length previews, SHA-256 duplicate detection, reanalysis from retained originals and bulk removal, checkpoint recovery, and album-tagged MP3 downloads, and [HTML audiobooks](docs/DOCUMENT_TTS.md#有声书-html) for online listening, offline whole books or individual chapters in a ZIP |
@@ -245,7 +243,7 @@ Add `Authorization: Bearer $AUDIO_INTEL_API_KEY` when authentication is configur
 | [Library transfer](docs/LIBRARY.md) | Voiceprints, hotwords and shared redaction settings, full ZIP transfer, merge/replacement, pinyin sorting and A–Z index |
 | [Workspace layout](docs/WORKSPACES.md) | Resizable desktop panes, independent layout preferences, compact library and video reading |
 | [Speech enhancement](docs/ASR_ENHANCEMENT.md) | Offline denoising, quiet-speech gain, playback comparison, API controls and paired validation |
-| [Expression optimization](docs/EXPRESSION_OPTIMIZATION.md) | Chat Completions setup, faithful cleanup, pause/resume, comparison, exports and API |
+| [Transcript guide](docs/API.md#转写导读--transcript-guide) | External models, guide generation and exports |
 | [API](docs/API.md) | Native asynchronous and OpenAI-compatible usage contracts |
 | [Architecture and capabilities](docs/ARCHITECTURE.md) | Pipelines, models, devices, acceleration, queues, progress, and cancellation |
 | [Local HTTPS](docs/HTTPS.md) | Project CA, certificate trust, SAN renewal, and fingerprint verification |
