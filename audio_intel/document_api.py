@@ -120,7 +120,7 @@ class JobDocumentSections(BaseModel):
 def public_import(config: Any, item: dict[str, Any]) -> dict[str, Any]:
     size = 0
     root = import_root(config, item["id"])
-    for name in ("source" + item["suffix"], "parsed.json", "parse.log"):
+    for name in ("source" + item["suffix"], "parsed.json", "parse.log", *(path.name for path in root.glob("images-*.zip"))):
         try:
             size += (root / name).stat().st_size
         except FileNotFoundError:
@@ -228,7 +228,10 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
             manifest["chunking_version"] = 2
         atomic_json(root / "document.json", manifest)
         record = prepared["record"]
-        shutil.copy2(import_root(config, record["id"]) / ("source" + record["suffix"]), root / ("document-source" + record["suffix"]))
+        source_root = import_root(config, record["id"])
+        if images := prepared["parsed"].get("image_bundle"):
+            shutil.copyfile(source_root / images, root / "document-images.zip")
+        shutil.copy2(source_root / ("source" + record["suffix"]), root / ("document-source" + record["suffix"]))
 
 
 def _stop_process(identity: dict[str, Any] | None) -> None:
@@ -271,10 +274,16 @@ class ImportManager:
         root = import_root(self.config, item["id"])
         identity = None
         process = None
+        media_output = root / "images.next.zip"
         try:
+            media_output.unlink(missing_ok=True)
             with (root / "parse.log").open("wb") as log:
-                process = subprocess.Popen([sys.executable, "-m", "audio_intel.document_store", str(root / ("source" + item["suffix"])),
-                    "--max-chars", str(self.config.max_document_chars), "--archive-limit", str(self.config.document_archive_bytes), "--output-name", "parsed.next.json"],
+                command = [sys.executable, "-m", "audio_intel.document_store", str(root / ("source" + item["suffix"])),
+                           "--max-chars", str(self.config.max_document_chars), "--archive-limit", str(self.config.document_archive_bytes),
+                           "--output-name", "parsed.next.json"]
+                if item["suffix"] in {".pdf", ".epub"}:
+                    command.extend(("--media-output", str(media_output)))
+                process = subprocess.Popen(command,
                     cwd=self.config.root, stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
                 probe = psutil.Process(process.pid)
                 identity = {"pid": process.pid, "created_at": probe.create_time(), "executable": probe.exe()}
@@ -299,7 +308,18 @@ class ImportManager:
             if parsed["title"] == "source":
                 parsed["title"] = Path(item["name"]).stem
             with store.import_files():
+                if media_output.is_file():
+                    from .document_images import bundle_digest
+                    parsed["image_bundle"] = f"images-{bundle_digest(media_output)}.zip"
+                    os.replace(media_output, root / parsed["image_bundle"])
                 atomic_json(root / "parsed.json", parsed)
+                for previous in root.glob("images-*.zip"):
+                    if previous.name != parsed.get("image_bundle"):
+                        try:
+                            previous.unlink(missing_ok=True)
+                        except PermissionError:
+                            # A transient Windows reader can delay retirement.
+                            pass
             metadata = {**(item.get("metadata") or {}), "title": parsed["title"], "total_chars": len(parsed["text"]), "warnings": parsed["warnings"], "analysis_revision": parsed.get("analysis_revision"), "narration_version": parsed.get("narration_version"), "reanalysis_error": None}
             store.update_import(item["id"], state="ready", metadata_json=json.dumps(metadata), error=None, process_json=None)
         except asyncio.CancelledError:
@@ -320,6 +340,7 @@ class ImportManager:
             (root / "parsed.json.partial").unlink(missing_ok=True)
             (root / "parsed.next.json").unlink(missing_ok=True)
             (root / "parsed.next.json.partial").unlink(missing_ok=True)
+            media_output.unlink(missing_ok=True)
 
 
 def register(app: FastAPI, api: Any) -> None:
@@ -685,7 +706,7 @@ def enrich_document_docs(schema: dict[str, Any]) -> None:
         ("/api/v1/tts/document-jobs", "post"): ("提交文档分段 TTS，共享现有队列及音色能力。完成段持久化为 MP3，重试时保留。", "Submit document_import_id, preview_revision and unique section_ids with the preview segmentation settings. One shared model, language, device and voice configuration; existing voice capabilities apply. Reject undeclared fields. MP3 only; completed sections persist across manual retry. Requires Idempotency-Key (202/200/409) and normal queue/disk admission (429). Full text is snapshotted on disk rather than request JSON."),
         ("/api/v1/jobs/{job_id}/document/sections/{section_id}/audio", "get"): ("通过已完成的章节检查点读取 MP3，支持字节范围。", "Stream a committed chapter MP3, including while the rest of the book is running or awaiting recovery. Supports Range."),
         ("/api/v1/jobs/{job_id}/document/sections", "get"): ("分页查看分段检查点及完成状态。", "Read paginated section checkpoints, including pending/generating/complete state, retry count and completed artifact metadata."),
-        ("/api/v1/jobs/{job_id}/document/download", "get"): ("按需流式下载 MP3、有声书 HTML 或各自的分段 ZIP。reader 在线阅读，html_section 需 section_id。", "Stream ZIP64 sections, complete MP3, self-contained HTML or a ZIP of independent section HTML files. Mode reader opens an inline audiobook; html_section requires section_id. Use quality=compact for 32 kbps MP3 in complete and html_complete. On-demand CPU transcoding with no stored export. Batch downloads do not support Range; restart interrupted batch downloads from the beginning. Individual MP3 artifacts support Range. Bounded backpressure, download concurrency admission (429), disconnect cleanup and purge exclusion apply."),
+        ("/api/v1/jobs/{job_id}/document/download", "get"): ("按需流式下载 MP3、有声书 HTML 或各自的分段 ZIP。HTML 在原位嵌入已保存的 EPUB 和 PDF 插图。reader 在线阅读，html_section 需 section_id。", "Stream ZIP64 sections, complete MP3, self-contained HTML or a ZIP of independent section HTML files. HTML embeds retained EPUB and PDF images in reading order. Mode reader opens an inline audiobook; html_section requires section_id. Use quality=compact for 32 kbps MP3 in complete and html_complete. On-demand CPU transcoding with no stored export. Batch downloads do not support Range; restart interrupted batch downloads from the beginning. Individual MP3 artifacts support Range. Bounded backpressure, download concurrency admission (429), disconnect cleanup and purge exclusion apply."),
     }
     for (path, method), (zh, en) in descriptions.items():
         operation = schema["paths"][path][method]

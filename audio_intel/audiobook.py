@@ -10,10 +10,12 @@ from urllib.parse import quote
 
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
+from .document_images import placements
 from .document_narration import NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
+IMAGE_MARK = '<!--document-image-->'
 
 
 class OmittedRanges:
@@ -24,7 +26,7 @@ class OmittedRanges:
         return bisect_right(self.edges, position) % 2 == 1
 
 
-def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=()):
+def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -38,7 +40,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                     omitted |= offset + cursor in skipped
                     cursor += 1
                 if cursor == len(text) or text[cursor] != char:
-                    return marked_text(text, offset, [], [], rate, skipped, notes, headings)
+                    return marked_text(text, offset, [], [], rate, skipped, notes, headings, images)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -57,11 +59,16 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         cuts.update((a,b))
     for a,(b,_) in titles.items():
         cuts.update((a,b))
+    from collections import Counter
+    markers = Counter(images)
+    cuts.update(markers)
     cuts = sorted(cuts)
     parts = []
     cue = note = 0
     closing = None
     for a,b in zip(cuts,cuts[1:]):
+        if a in markers:
+            parts.append(IMAGE_MARK * markers[a])
         if a in titles:
             closing, anchor = titles[a]
             parts.append(f'<h3 id="{anchor}">')
@@ -81,6 +88,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         parts.append(value)
         if b == closing:
             parts.append('</h3>')
+    parts.append(IMAGE_MARK * markers[len(text)])
     return ''.join(parts)
 
 
@@ -97,6 +105,16 @@ class Book:
         self.paths = dict(files)
         self.source = {s['id']:s for s in self.manifest['sections']}
         self.index_dir = root / 'reading'
+        self.images = []
+        self.image_path = None
+        for candidate in (root / 'input/document-images.zip', self.index_dir / 'document-images.zip'):
+            try:
+                with zipfile.ZipFile(candidate) as bundle:
+                    self.images = placements(bundle, job['request']['document']['text_hash'], len(self.text))
+                self.image_path = candidate
+                break
+            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+                continue
         options = self.manifest.get('narration_options')
         self.skips = OmittedRanges(skipped_ranges(self.manifest, NarrationOptions.model_validate(options)) if options else [])
         self.notes = sorted((a['start'],a['end']) for a in self.manifest.get('annotations',[]) if a['kind']=='note_body')
@@ -123,7 +141,7 @@ class Book:
         show_title = not single or self.text[first['start']:first['end']].split('\n',1)[0].strip() != title
         masthead = f'<h1>{escape(title)}</h1>' if show_title else ''
         seconds = round(sum(s['duration'] for s in sections))
-        yield f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; media-src {media}; base-uri 'none'; form-action 'none'"><title>{escape(title)}</title><style>{css}</style><body data-book="{escape(self.id)}" data-single="{int(single)}"><header><button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button><div class="font-tools"><button id="smaller" aria-label="缩小字号">A−</button><button id="font-reset" aria-label="恢复默认字号">100%</button><button id="larger" aria-label="放大字号">A+</button></div></header><nav id="toc" aria-label="章节目录"><strong>目录</strong>{nav}</nav><main>{heading}{masthead}<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'''.encode()
+        yield f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; img-src data:; media-src {media}; base-uri 'none'; form-action 'none'"><title>{escape(title)}</title><style>{css}</style><body data-book="{escape(self.id)}" data-single="{int(single)}"><header><button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button><div class="font-tools"><button id="smaller" aria-label="缩小字号">A−</button><button id="font-reset" aria-label="恢复默认字号">100%</button><button id="larger" aria-label="放大字号">A+</button></div></header><nav id="toc" aria-label="章节目录"><strong>目录</strong>{nav}</nav><main>{heading}{masthead}<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'''.encode()
         for i,s in enumerate(sections):
             name = s['artifact_name']
             source = self.source[s['id']]
@@ -147,7 +165,10 @@ class Book:
             heads = list(subheads[i])
             if chapter_heading:
                 heads.append((low + text.index(s['title']), s['title']))
-            body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,self.notes,heads)
+            images = [image for image in self.images
+                      if low <= image['offset'] < high or high == len(self.text) == image['offset']]
+            body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,self.notes,heads,
+                               [image['offset']-low for image in images])
             if chapter_heading:
                 tag = 'h1' if single else 'h2'
                 original = f'<h3 id="h{low}-{len(heads)-1}">'
@@ -156,7 +177,23 @@ class Book:
                 body = before + f'<{tag}>{title_html}</{tag}>' + rest.lstrip('\n')
             src = f'/api/v1/jobs/{self.id}/artifacts/{quote(name,safe="")}' if online else ''
             subtitle = '' if single or chapter_heading else f'<h2>{escape(s["title"])}</h2>'
-            yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(s["title"])}">{subtitle}<button class="chapter">从本段听</button><article>{body}</article></section>'.encode()
+            yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(s["title"])}">{subtitle}<button class="chapter">从本段听</button><article>'.encode()
+            if images:
+                with zipfile.ZipFile(self.image_path) as bundle:
+                    parts = body.split(IMAGE_MARK)
+                    for part, item in zip(parts, images):
+                        yield part.encode()
+                        mime = 'png' if item['name'].endswith('.png') else 'jpeg'
+                        yield (f'<img class="book-image" decoding="async" alt="{escape(item["alt"])}" '
+                               f'width="{item["width"]}" height="{item["height"]}" src="data:image/{mime};base64,').encode()
+                        with bundle.open(item['name']) as image:
+                            while block := image.read(3 * 65536):
+                                yield base64.b64encode(block)
+                        yield b'">'
+                    yield parts[-1].encode()
+            else:
+                yield body.encode()
+            yield b'</article></section>'
             if not online:
                 yield b'<script type="application/octet-stream" id="audio'+str(i).encode()+b'">'
                 if compact:

@@ -197,6 +197,16 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
 
+EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的内嵌插图、独立矢量图和公式，在在线和离线 HTML 中随正文显示。PDF 整页扫描底图省略。朗读使用正文和普通图题，图片本身无需朗读。选段 HTML 只包含对应分段的图片。浏览器离线时仍可显示图片。
+
+对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。可为保留原书的旧任务补图，校验以任务的历史正文为准。停服时针对所选任务运行以下命令，随后重新下载 HTML。
+
+```bash
+.runtime/api/bin/python -m scripts.backfill_document_images data/jobs/JOB_ID
+```
+
+English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their original reading positions. Images are separate from narration. Reanalyze a retained import and submit a new job to apply reading-order corrections to audio. The optional backfill command adds images to compatible completed jobs from their saved source and text, preserving existing playback and highlighting.
+
 ### 英文句间空白 / English sentence spacing
 
 新任务将多句合并为一个生成块时保留原有句间空白，空白计入字符上限。历史文档重试复用已保存的朗读计划；若旧计划已粘连英文句子，可从原导入重新预览并创建新任务，得到按修正规则生成的音频。旧任务及其可下载章节仍可访问。

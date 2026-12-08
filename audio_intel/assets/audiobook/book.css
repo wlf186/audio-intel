@@ -8,6 +8,8 @@ h2{font-size:clamp(23px,2vw,29px);line-height:1.35;margin:0}
 small,time,nav{color:var(--muted);font-size:14px}
 section{margin-top:48px;scroll-margin-top:64px}
 article{white-space:pre-wrap;margin-top:12px}
+.book-image{display:block;width:auto;height:auto;max-width:100%;max-height:min(64vh,calc(100dvh - 230px));object-fit:contain;margin:1rem auto;break-inside:avoid}
+@media print{.book-image{max-height:80vh}}
 .note{color:var(--green)}
 [data-at]{cursor:pointer}
 [data-at].active{background:var(--reader-mark);box-shadow:-3px 0 var(--green);border-radius:2px}

@@ -16,7 +16,8 @@ def page_text(page: Any) -> tuple[str, list[dict[str, Any]]]:
             x = tm[4]*cm[0] + tm[5]*cm[2] + cm[4]
             y = tm[4]*cm[1] + tm[5]*cm[3] + cm[5]
             fragments.append({'text': text.replace('\r', ''), 'x': x, 'y': y,
-                              'size': abs(size)*(cm[0]**2+cm[1]**2)**.5})
+                              'size': abs(size)*(cm[0]**2+cm[1]**2)**.5,
+                              'font': str(font.get('/BaseFont', '')) if font else ''})
     text = (page.extract_text(visitor_text=visit) or '').replace('\r', '')
     if page.rotation or float(page.mediabox.height) <= 0:
         return text, []  # Keep uncertain rotated geometry readable, never guess exclusions.
@@ -31,12 +32,205 @@ def page_text(page: Any) -> tuple[str, list[dict[str, Any]]]:
     return text, lines
 
 
+MARKER = re.compile(r'(?:\d{1,3}[.．)、]|[•◦●▪‣])')
+LOCATOR = re.compile(r'(?:\d(?:[ \t]*\d){0,3}|[IVXLCDMivxlcdm123]{2,8})')
+
+
+def _same_line(left, right) -> bool:
+    return abs(left['y'] - right['y']) <= max(1, min(left['size'], right['size']) * .18)
+
+
+def _render_rows(groups, original):
+    parts = []
+    rows = []
+    length = 0
+    for group in groups:
+        previous = None
+        for row in group:
+            if previous is not None:
+                gap = original[previous['end']:row['start']] if previous['end'] <= row['start'] else ''
+                if not gap or not gap.isspace() or '\n' in gap:
+                    gap = ' '
+                parts.append(gap)
+                length += len(gap)
+            value = row['text']
+            rows.append({**row, 'start': length, 'end': length + len(value)})
+            parts.append(value)
+            length += len(value)
+            previous = row
+        parts.append('\n')
+        length += 1
+    return ''.join(parts), rows
+
+
+def repair_order(text, rows, page, *, contents_continues=False, column_bounds=None):
+    """Reorder only independently corroborated PDF layouts."""
+    if not rows:
+        return text, rows, False, False
+    # The visitor can report approximate or unmappable positions. Require a
+    # complete map before moving content or rebuilding lines.
+    covered = ''.join(''.join(row['text'].split()) for row in rows)
+    if covered != ''.join(text.split()) or any('\n' in row['text'] for row in rows):
+        return text, rows, False, False
+    normalized = []
+    for row in rows:
+        value = row['text']
+        if row['font'].removeprefix('/').split('+')[-1] == 'OpenSymbol':
+            value = value.replace('\uf0b7', '•')
+        normalized.append({**row, 'text': value})
+    if any(a['text'] != b['text'] for a, b in zip(rows, normalized)):
+        for a, b in zip(rows, normalized):
+            if a['text'] != b['text']:
+                text = text[:a['start']] + b['text'] + text[a['end']:]
+    rows = normalized
+    width = float(page.mediabox.width)
+    if width <= 0:
+        return text, rows, False, False
+    left_edge = float(page.mediabox.left)
+    x = lambda row: (row['x'] - left_edge) / width
+
+    title = any(row['text'].strip().lower() in {'contents', 'table of contents', '目录'}
+                and row['y'] > row['bottom'] + row['height'] * .75 for row in rows)
+    locators = [row for row in rows if x(row) > .70 and LOCATOR.fullmatch(row['text'])]
+    if (title or contents_continues) and len(locators) >= 6:
+        bodies = [row for row in rows if x(row) < .68 and len(row['text']) >= 4]
+        paired = {row['start'] for row in locators if sum(_same_line(row, body) for body in bodies) == 1}
+        if len(paired) >= .75 * len(locators):
+            groups = _baseline_groups([{**row, 'locator': row['start'] in paired} for row in rows])
+            value, mapped = _render_rows(groups, text)
+            return value, mapped, True, False
+
+    markers = [row for row in rows if MARKER.fullmatch(row['text'])]
+    candidates = {}
+    for row in markers:
+        if text[text.rfind('\n', 0, row['start']) + 1:row['start']].strip():
+            continue
+        if text[row['end']:text.find('\n', row['end']) if '\n' in text[row['end']:] else len(text)].strip():
+            continue
+        same = [body for body in rows if len(body['text']) >= 2 and _same_line(row, body)
+                and not MARKER.fullmatch(body['text'])
+                and .38 * row['size'] <= body['x'] - row['x'] <= 2.8 * row['size']
+                and .75 <= body['size'] / max(row['size'], 1) <= 1.3]
+        if same:
+            body = min(same, key=lambda item: item['x'])
+            if body['start'] < row['start']:
+                single = (row['text'] in {'•', '◦'} and len(same) == 1 and row['size'] > 0
+                          and abs(row['y'] - body['y']) <= .5
+                          and .9 <= body['size'] / row['size'] <= 1.1
+                          and not text[text.rfind('\n', 0, body['start']) + 1:body['start']].strip())
+                candidates.setdefault(body['start'], []).append((row, single))
+    pairs = {at: options[0] for at, options in candidates.items() if len(options) == 1}
+    # A consistent left gutter separates actual lists from symbols in diagrams.
+    pairs = {at: row for at, (row, single) in pairs.items()
+             if single or sum(abs(row['x'] - peer['x']) <= max(2, row['size'] * .2)
+                              for peer, _ in pairs.values()) >= 2}
+    if pairs:
+        removed = {row['start'] for row in pairs.values()}
+        edits = []
+        for at, row in pairs.items():
+            line_start = text.rfind('\n', 0, row['start']) + 1
+            line_end = text.find('\n', row['end'])
+            edits.extend(((line_start, len(text) if line_end < 0 else line_end + 1, '', None),
+                          (at, at, row['text'] + ' ', row)))
+        text, rows = _edit_rows(text, rows, edits, removed)
+
+    columns = _column_groups(rows, x, column_bounds) if column_bounds else None
+    if columns:
+        text, rows = _render_rows(columns, text)
+    return text, rows, False, bool(markers and not pairs and len(markers) >= 3)
+
+
+def _edit_rows(text, rows, edits, removed):
+    parts = []
+    changes = []
+    inserted = []
+    cursor = shift = 0
+    for start, end, value, row in sorted(edits):
+        parts.extend((text[cursor:start], value))
+        if row:
+            inserted.append({**row, 'start': start + shift, 'end': start + shift + len(row['text'])})
+        shift += len(value) - (end - start)
+        changes.append((end, shift))
+        cursor = end
+    parts.append(text[cursor:])
+    from bisect import bisect_right
+    edges = [edge for edge, _ in changes]
+    for row in rows:
+        if row['start'] in removed:
+            continue
+        pos = bisect_right(edges, row['start'])
+        delta = changes[pos - 1][1] if pos else 0
+        inserted.append({**row, 'start': row['start'] + delta, 'end': row['end'] + delta})
+    return ''.join(parts), sorted(inserted, key=lambda row: row['start'])
+
+
+def _baseline_groups(rows):
+    groups = []
+    for row in sorted(rows, key=lambda row: -row['y']):
+        if groups and _same_line(groups[-1][0], row):
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    return [sorted(group, key=lambda row: row['x']) for group in groups]
+
+
+def _column_groups(rows, x, column_bounds):
+    def prose(row):
+        value = row['text']
+        return len(value) >= 16 and sum(char.isalpha() for char in value) / len(value) >= .56
+
+    def body_row(row):
+        return .12 < (row['y'] - row['bottom']) / row['height'] < .93
+
+    left = [r for r in rows if .03 < x(r) < .31 and body_row(r) and prose(r)]
+    right = [r for r in rows if .45 < x(r) < .67 and body_row(r) and prose(r)]
+    if min(len(left), len(right)) < 6:
+        return None
+    left_margin = statistics.median(x(row) for row in left)
+    right_margin = statistics.median(x(row) for row in right)
+    # Require sustained prose in both columns over the same vertical band.
+    size = statistics.median(r['size'] for r in left + right)
+    overlap = min(max(r['y'] for r in left), max(r['y'] for r in right)) - max(min(r['y'] for r in left), min(r['y'] for r in right))
+    if overlap < 6 * size:
+        return None
+    split = right_margin - .045
+    low = min(r['y'] for r in left + right) - size
+    high = max(r['y'] for r in left + right) + size
+    body = [r for r in rows if low <= r['y'] <= high and body_row(r)]
+    lhs = [r for r in body if x(r) < split]
+    rhs = [r for r in body if x(r) >= split]
+    alternating = sum((x(a) < split) != (x(b) < split) for a,b in zip(body, body[1:]))
+    if not lhs or not rhs or alternating < 5 or any(left_margin + .17 < x(r) < split for r in lhs):
+        return None
+    boxes = column_bounds(body)
+    if len(boxes) != len(body):
+        return None
+    gutter = min(boxes[r['start']][0] for r in rhs) - size*.3
+    spanning = [r for r in lhs if boxes[r['start']][2] >= gutter]
+    if spanning:
+        # Full-width footnotes below both columns are a separate block.
+        floor = min(r['y'] for r in rhs) - size
+        if any(row['y'] >= floor for row in spanning):
+            return None
+        lhs = [r for r in lhs if r not in spanning]
+    inside = {r['start'] for r in lhs + rhs}
+    outside = [r for r in rows if r['start'] not in inside]
+    middle = (low + high) / 2
+    return (_baseline_groups([r for r in outside if r['y'] > middle])
+            + _baseline_groups(lhs) + _baseline_groups(rhs)
+            + _baseline_groups([r for r in outside if r['y'] <= middle]))
+
+
 def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None:
     annotations = []; boundaries = []
     candidates = []
     offsets = document['page_offsets']
     text = document['text']
     for index, lines in enumerate(pages):
+        for row in lines:
+            if row.get('locator'):
+                annotations.append(annotation(offsets[index]+row['start'], offsets[index]+row['end'],
+                                              'toc_locator', 'aligned_contents_locator', page=index+1))
         for row in lines:
             at = offsets[index] + row['start']
             line_start = text.rfind('\n', 0, at) + 1

@@ -11,6 +11,8 @@ from pathlib import Path
 import av
 import numpy as np
 from audio_intel.audiobook import Book
+from audio_intel.document_images import ImageBundle
+from PIL import Image
 out=Path(sys.argv[1]); root=out.parent
 (root/'input').mkdir(parents=True); (root/'reading').mkdir()
 lines=['阅读时，声音跟随文字。','第二片段。','第三片段。']
@@ -19,6 +21,9 @@ source=chapter*2
 ids=['one','two']
 (root/'input/document.txt').write_text(source,encoding='utf-8')
 (root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1])]}),encoding='utf-8')
+with ImageBundle(root/'input/document-images.zip', 1024**2) as images:
+    images.add(Image.new('RGB', (1400, 1000), 'lightblue'), len(lines[0]), '测试插图')
+    images.finish(hashlib.sha256(source.encode()).hexdigest())
 mp3=root/'001.mp3'
 with av.open(str(mp3),'w') as container:
     stream=container.add_stream('libmp3lame',rate=24000)
@@ -46,6 +51,11 @@ for(const width of [390,1440])test('offline audiobook playback and resume at '+w
  await page.setViewportSize({width,height:844})
  await page.goto(pathToFileURL(file).href)
  await expect(page).toHaveTitle('离线听读')
+ const illustration=page.getByRole('img',{name:'测试插图'})
+ await expect(illustration).toHaveCount(1)
+ await expect.poll(()=>illustration.evaluate((node:HTMLImageElement)=>node.naturalWidth)).toBe(1400)
+ expect(await illustration.evaluate(node=>node.getBoundingClientRect().width)).toBeLessThanOrEqual(width)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
  const before=await page.locator('article').first().evaluate(node=>parseFloat(getComputedStyle(node).fontSize))
  await page.getByLabel('缩小字号').click()
  expect(await page.locator('article').first().evaluate(node=>parseFloat(getComputedStyle(node).fontSize))).toBeLessThan(before)

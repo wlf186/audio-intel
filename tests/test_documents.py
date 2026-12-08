@@ -594,6 +594,114 @@ def test_pdf_blank_bookmark_does_not_create_an_audio_item(tmp_path):
     assert parsed['warnings']
 
 
+def test_pdf_numbered_body_matches_its_drawn_markers(tmp_path):
+    from pypdf import PdfWriter
+    from pypdf.generic import NameObject, DecodedStreamObject, DictionaryObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"),
+                             NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica"),
+                             NameObject("/Encoding"): NameObject("/WinAnsiEncoding")})
+    page[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)}),
+    })
+    stream = DecodedStreamObject()
+    rows = [(58, 698, "First entry."), (58, 680, "Second entry."),
+            (58, 662, "Third entry."), (58, 630, "OK"),
+            (40, 698, "1."), (40, 680, "2."), (40, 662, "3."), (40, 630, "•")]
+    stream.set_data("\n".join(f"BT /F1 12 Tf {x} {y} Td <{value.encode('cp1252').hex()}> Tj ET" for x,y,value in rows).encode())
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    path = tmp_path / "list.pdf"
+    writer.write(path)
+    parsed = extract(path, 10000, 100000)
+    assert parsed["text"].strip().splitlines() == [
+        "1. First entry.", "2. Second entry.", "3. Third entry.", "• OK",
+    ]
+    from audio_intel.document_narration import chunks_for, NarrationOptions
+    from audio_intel.tts_text import split_text
+    section = {**segment(parsed)['sections'][0], 'end': parsed['text'].index('• OK')}
+    assert [chunk['text'] for chunk in chunks_for(parsed, section, NarrationOptions(), split_text)] == [
+        "1. First entry.", "2. Second entry.", "3. Third entry.",
+    ]
+
+
+def test_pdf_columns_keep_full_width_footnote_after_both_columns():
+    from types import SimpleNamespace
+    from audio_intel.document_pdf import repair_order
+
+    page = SimpleNamespace(mediabox=SimpleNamespace(width=600, left=0))
+    left = [f"Left column prose line {num}." for num in range(8)]
+    right = [f"Right column prose line {num}." for num in range(8)]
+    footnote = "A full-width footnote below the two columns."
+    rows = []
+    length = 0
+    for index, (lhs, rhs) in enumerate(zip(left, right)):
+        for x, word, width in ((60, lhs, 180), (310, rhs, 190)):
+            y = 480 - index * 15
+            rows.append(dict(text=word, x=x, y=y, size=12, font='', height=600, bottom=0,
+                             start=length, end=length+len(word), bounds=(x,y,x+width,y+12)))
+            length += len(word) + 1
+    rows.append(dict(text=footnote, x=60, y=360, size=9, font='', height=600, bottom=0,
+                     start=length, end=length+len(footnote), bounds=(60,360,500,369)))
+    original = '\n'.join(row['text'] for row in rows)
+    result, mapped, _, _ = repair_order(
+        original, rows, page, column_bounds=lambda body: {row['start']:row['bounds'] for row in body})
+    assert result.splitlines() == left + right + [footnote]
+    assert all(result[row['start']:row['end']] == row['text'] for row in mapped)
+
+
+def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path):
+    from PIL import Image
+    from audio_intel import db
+    from audio_intel.worker import JobContext
+    import tts.pipeline as pipeline
+
+    client, local = document_client
+    image = io.BytesIO()
+    Image.new('RGB', (100, 80), 'red').save(image, 'PNG')
+    source = tmp_path / "illustrated.epub"
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfile full-path="OPS/content.opf"/></container>')
+        archive.writestr('OPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="c" href="cover.xhtml"/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="c"/><itemref idref="a"/><itemref idref="b"/></spine></package>')
+        archive.writestr('OPS/cover.xhtml', '<svg><image xlink:href="picture.png"/></svg>')
+        archive.writestr('OPS/a.xhtml', '<h1>First</h1><p>Before.</p><img src="picture.png" alt="Visual only"><p>After.</p>')
+        archive.writestr('OPS/b.xhtml', '<h1>Second</h1><p>Read this.</p><img src="https://invalid.example/no.png">')
+        archive.writestr('OPS/picture.png', image.getvalue())
+    response = client.post('/api/v1/tts/document-imports', headers={'Idempotency-Key': uuid.uuid4().hex},
+                           files={'file': (source.name, source.read_bytes(), 'application/epub+zip')})
+    assert response.status_code == 202, response.text
+    identifier = response.json()['id']
+    for _ in range(200):
+        state = client.get(f'/api/v1/tts/document-imports/{identifier}').json()['state']
+        if state in ('ready', 'failed'):
+            break
+        time.sleep(.05)
+    assert state == 'ready'
+    preview = client.post(f'/api/v1/tts/document-imports/{identifier}/preview', json={}).json()
+    job, _ = submit_document(client, identifier, preview)
+    root = local.jobs_dir / job['id']
+    assert (root / 'input/document-images.zip').is_file()
+    assert 'Visual only' not in (root / 'input/document.txt').read_text(encoding='utf-8')
+    assert 'Visual only' not in (root / 'input/document.json').read_text(encoding='utf-8')
+    assert client.delete(f'/api/v1/tts/document-imports/{identifier}').status_code == 204
+    result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
+    db.finish_job(job['id'], 'succeeded', result_json=result)
+    endpoint = f"/api/v1/jobs/{job['id']}/document/download"
+    for mode in ('reader', 'html_complete'):
+        html = client.get(endpoint, params={'mode': mode}).text
+        assert html.count('data:image/png;base64,') == 2
+        assert html.index('Before.') < html.index('alt="Visual only"') < html.index('After.')
+        assert 'invalid.example' not in html
+    last = result['document']['sections'][-1]['id']
+    response = client.get(endpoint, params={'mode': 'html_section', 'section_id': last})
+    assert response.status_code == 200 and 'data:image/' not in response.text
+    response = client.get(endpoint, params={'mode': 'html_sections'})
+    with zipfile.ZipFile(io.BytesIO(response.content)) as files:
+        assert [files.read(name).count(b'data:image/') for name in files.namelist()] == [2, 0]
+
+
 def test_document_auth_before_upload_and_cookie_origin(document_client, monkeypatch):
     import audio_intel.api as api
     from audio_intel import document_upload

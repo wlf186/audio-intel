@@ -139,8 +139,15 @@ def main() -> None:
     parser.add_argument("--max-chars", type=int, required=True)
     parser.add_argument("--archive-limit", type=int, required=True)
     parser.add_argument("--output-name", choices=("parsed.json", "parsed.next.json"), default="parsed.json")
+    parser.add_argument("--media-output", type=Path)
     args = parser.parse_args()
-    result = extract(args.source, args.max_chars, args.archive_limit)
+    if args.media_output is None:
+        result = extract(args.source, args.max_chars, args.archive_limit)
+    else:
+        from .document_images import ImageBundle
+        with ImageBundle(args.media_output, args.archive_limit) as media:
+            result = extract(args.source, args.max_chars, args.archive_limit, media=media)
+            media.finish(result["text_hash"])
     atomic_json(args.source.parent / args.output_name, result)
 
 

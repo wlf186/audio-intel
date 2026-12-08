@@ -12,6 +12,7 @@ import posixpath
 import re
 import unicodedata
 import zipfile
+from contextlib import ExitStack
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -56,8 +57,10 @@ class HtmlText(HTMLParser):
         self.note_blocks: dict[int, int] = {}
         self.skip = 0
         self.omitted = 0
+        self.image_elements = 0
         self.annotations: list[dict[str, Any]] = []
         self.note_stack: list[tuple[str, int, str | None]] = []
+        self.images: list[tuple[int, str, str]] = []
 
     def append(self, text: str) -> None:
         self.parts.append(text)
@@ -89,6 +92,11 @@ class HtmlText(HTMLParser):
             self.append(" ")
         if tag == "img":
             self.omitted += 1
+            self.image_elements += 1
+        if tag in {"img", "image"}:
+            source = attributes.get("src") or attributes.get("href") or attributes.get("xlink:href")
+            if source:
+                self.images.append((self.length, source, attributes.get("alt") or attributes.get("aria-label") or ""))
         anchor = attributes.get("id") or attributes.get("name")
         if anchor:
             self.anchors.setdefault(anchor, self.length)
@@ -140,7 +148,7 @@ def _member(base: str, reference: str) -> tuple[str, str]:
     return name, unquote(parsed.fragment)
 
 
-def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
+def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[str, Any]:
     if not zipfile.is_zipfile(path):
         with path.open('rb') as source:
             prefix = source.read(512).lstrip().lower()
@@ -177,6 +185,16 @@ def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
             parser = HtmlText()
             parser.feed(decode_text(archive.read(name)))
             text = "".join(parser.parts)
+            if media is not None:
+                for at, reference, alt in parser.images:
+                    try:
+                        image, _ = _member(name, reference)
+                        info = archive.getinfo(image)
+                        if info.file_size > archive_limit or media.total_bytes >= media.byte_limit:
+                            raise ValueError("Image exceeds archive budget")
+                        media.raster(archive.read(info), length + (at if text.strip() else 0), alt)
+                    except (ValueError, KeyError, OSError, RuntimeError, zipfile.BadZipFile):
+                        media.omitted += 1
             for start, end, href in parser.links:
                 label = text[start:end].strip()
                 if re.fullmatch(r"\[\d{1,4}\]|〔\d{1,4}〕", label):
@@ -192,13 +210,15 @@ def _epub(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
             if not text.strip():
                 # Image-only chapter title pages still locate TOC boundaries at
                 # the next spoken character; keep their anchors in reading order.
-                warnings.append(f"{name}: no spoken text; images omitted / 此文件无可读文字，图片未朗读")
+                if media is None or not parser.images:
+                    warnings.append(f"{name}: no spoken text / 此文件无可朗读文字")
                 continue
             files.append({"offset": length, "title": parser.headings[0]["title"] if parser.headings else f"Part {len(files) + 1}", "basis": "spine", "level": 1})
             annotations.extend({**a, "start":length+a["start"], "end":length+a["end"]} for a in parser.annotations)
             headings.extend({**h, "offset": length + h["offset"]} for h in parser.headings)
-            if parser.omitted:
-                warnings.append(f"{name}: {parser.omitted} image/navigation/code elements omitted / 图片、导航或代码未朗读")
+            omitted = parser.omitted - parser.image_elements if media else parser.omitted
+            if omitted > 0:
+                warnings.append(f"{name}: {omitted} non-narrated elements / 部分元素未朗读")
             parts.append(text + "\n\n")
             length += len(text) + 2
             if length > max_chars:
@@ -325,7 +345,7 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
     return items if len(items) > 1 else []
 
 
-def extract(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
+def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
@@ -333,7 +353,7 @@ def extract(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
         from .document_office import extract_office
         result = extract_office(path, max_chars, archive_limit)
     elif suffix == ".epub":
-        result = _epub(path, max_chars, archive_limit)
+        result = _epub(path, max_chars, archive_limit, media)
     elif suffix == ".pdf":
         from pypdf import PdfReader
         reader = PdfReader(path)
@@ -345,20 +365,43 @@ def extract(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
             if permissions is None or not permissions & (Access.EXTRACT | Access.EXTRACT_TEXT_AND_GRAPHICS):
                 raise ValueError("PDF permissions restrict text reading / PDF 权限限制文本读取")
         pages = []; offsets = []; length = 0; warnings = []; layouts = []
-        from .document_pdf import page_text, analyze
-        for number, page in enumerate(reader.pages, 1):
-            offsets.append(length)
-            text, layout = page_text(page)
-            layouts.append(layout)
-            text += "\n\n"
-            text = re.sub(r"[\u2f00-\u2fdf]", lambda m: unicodedata.normalize("NFKC", m[0]), text)
-            if not text.strip():
-                warnings.append(f"Page {number}: no text; OCR may be required / 此页无文字，可能需要 OCR")
-            if "\ufffd" in text:
-                warnings.append(f"Page {number}: replacement characters / 此页有乱码")
-            pages.append(text); length += len(text)
-            if length > max_chars:
-                raise ValueError("Document text exceeds the configured limit")
+        from .document_pdf import page_text, analyze, repair_order
+        with ExitStack() as resources:
+            rendered = None
+            if media is not None or not legacy_text:
+                import pypdfium2
+                from .document_pdf_images import page_images, text_bounds
+                try:
+                    rendered = resources.enter_context(pypdfium2.PdfDocument(path))
+                except pypdfium2.PdfiumError:
+                    if media is not None:
+                        media.omitted += 1
+            contents_continues = False
+            for number, page in enumerate(reader.pages, 1):
+                offsets.append(length)
+                text, layout = page_text(page)
+                if not legacy_text:
+                    bounds = (lambda rows: text_bounds(rendered, number - 1, rows)) if rendered is not None else None
+                    text, layout, contents_continues, uncertain = repair_order(
+                        text, layout, page, contents_continues=contents_continues, column_bounds=bounds)
+                    if uncertain:
+                        warnings.append(f"Page {number}: uncertain list layout / 此页列表顺序有待核对")
+                if rendered is not None and media is not None:
+                    try:
+                        text, layout = page_images(rendered, number - 1, media, length, text, layout, legacy=legacy_text)
+                    except (pypdfium2.PdfiumError, ValueError, OSError, IndexError):
+                        media.omitted += 1
+                layouts.append(layout)
+                text += "\n\n"
+                text = re.sub(r"[\u2f00-\u2fdf]", lambda m: unicodedata.normalize("NFKC", m[0]), text)
+                if not text.strip() and not (media and media.images and media.images[-1]["offset"] == length):
+                    warnings.append(f"Page {number}: no text; OCR may be required / 此页无文字，可能需要 OCR")
+                if "\ufffd" in text:
+                    warnings.append(f"Page {number}: replacement characters / 此页有乱码")
+                pages.append(text)
+                length += len(text)
+                if length > max_chars:
+                    raise ValueError("Document text exceeds the configured limit")
         headings = []
 
         def outline(items: list[Any], level: int = 1) -> None:
@@ -384,8 +427,10 @@ def extract(path: Path, max_chars: int, archive_limit: int) -> dict[str, Any]:
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    result["version"] = VERSION
+    result["version"] = 4 if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
+    if media is not None and media.omitted:
+        result["warnings"].append(f"{media.omitted} images could not be included / {media.omitted} 处图片未能保留")
     result["warnings"] = list(dict.fromkeys(result["warnings"]))
     result["source_format"] = suffix.lstrip(".")
     from .document_narration import finish_analysis
