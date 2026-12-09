@@ -144,7 +144,10 @@ def finish_analysis(document: dict[str, Any]) -> None:
         prefix = text[max(0, match.start()-8):match.start()].rstrip()
         if match.start() not in entry_starts and match[1] in bibliography and prefix and prefix[-1] in '。！？.!?；;”’」』':
             annotations.append(annotation(match.start(), match.end(), 'note_reference', 'citation_with_bibliography'))
-    annotations.extend(annotation(start, end, 'url', 'visible_web_address') for start, end, _ in addresses(text, pdf=document.get('source_format') == 'pdf'))
+    verified_urls = [(a['start'], a['end']) for a in annotations if a['kind'] == 'url']
+    annotations.extend(annotation(start, end, 'url', 'visible_web_address')
+                       for start, end, _ in addresses(text, pdf=document.get('source_format') == 'pdf')
+                       if not any(a <= start < end <= b for a,b in verified_urls))
     _book_annotations(document, annotations)
     unique = {(a['start'], a['end'], a['kind']): a for a in annotations if 0 <= a['start'] < a['end'] <= len(text)}
     document['annotations'] = sorted(unique.values(), key=lambda a: (a['start'], a['end'], a['kind']))

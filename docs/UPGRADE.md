@@ -13,6 +13,12 @@ Before migrating, stop the service and take a consistent SQLite snapshot. The mi
 With the service stopped, run `setup api` to synchronize the PDFium dependency and rebuild the frontend. To apply reading-order corrections to old audio, reanalyze the source and submit a new document job. The optional image backfill works on selected saved job snapshots. Back up any existing image bundles for those jobs first. The document change itself requires no SQLite migration.
 
 
+## 有声书目录与辅助文本 / Audiobook navigation and annotations
+
+重新打开或下载已完成任务的有声书 HTML 即可获得新版排版。保留的原件能复现任务正文时，导出还会恢复可核实的目录和标记。重新分析原件并提交新任务后，新的分章和跳读规则才会应用于音频。本次无需迁移数据库或改写历史任务文件，无需额外升级备份。按本页维护流程刷新原有服务进程，并核验历史阅读和新文档合成。
+
+Reopen or download existing books to get the current markup. When the retained source reproduces the original task text, verified navigation and annotations supplement the export. Reanalyze and submit a new job to apply the new chapter and narration decisions to audio. This update requires no database migration or historical file conversion.
+
 ## v0.1.49 之后的开发版 / Development after v0.1.49
 
 从 v0.1.49 的 SQLite v28 更新到 v29，或从尚无 `optimization_profiles` 表的开发版首次升级到多模型配置时，停服并按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性备份。即使已有 v29，仍会新增配置表并将原来保存的模型连接作为默认配置。已经完成这次配置迁移的实例，更新文档或 HTML 阅读器无需重复备份。重建需要更新的前端，恢复原有服务并完成验收后清理此次临时备份。

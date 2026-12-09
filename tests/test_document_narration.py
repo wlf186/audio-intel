@@ -184,3 +184,61 @@ def test_visible_urls_keep_source_offsets_and_spelling():
     assert [value for _, _, value in links] == ["https://example.com/watch?v=Az_5", "www.example.org"]
     assert text[links[0][0]:links[0][1]].startswith("http\ns:")
     assert "capital alfa zulu underscore five" in spoken_urls(links[0][2])
+
+
+def test_audiobook_auxiliary_kinds_share_source_offsets_and_preserve_timing():
+    from audio_intel.audiobook import OmittedRanges, marked_text
+    from audio_intel.document_narration import KINDS
+
+    words = {
+        'page_number': '85', 'note_reference': '676', 'note_body': '注释跨越两个时间片。',
+        'running_header_footer': 'Repeated header', 'toc_locator': '9 1',
+        'url': 'https://exam\nple.org/reference', 'bibliography': 'Reference A.',
+        'book_index': 'Index A.',
+    }
+    source = 'Body. ' + '\n'.join(words.values())
+    annotations = [(source.index(words[k]), source.index(words[k])+len(words[k]), k) for k in KINDS]
+    doc = document(source, annotations=[annotation(a,b,k,'test') for a,b,k in annotations])
+    default = skipped_ranges(doc,NarrationOptions())
+    assert [source[a:b] for a,b in default] == list(words.values())[:6]
+    html = marked_text(source,0,[],[],1,OmittedRanges(default),annotations=annotations)
+    for kind in words.keys()-{'note_body'}:
+        assert 'book-'+kind in html
+    assert '<sup class="book-note_reference">676</sup>' in html
+    assert 'https://example.org/reference' in html
+    assert html.count('<details class="note">') == 1
+    spoken = marked_text('注释跨越两个时间片。',0,['注释跨','越两个时间片。'],[[0,1],[1,2]],1,
+                        OmittedRanges([]),annotations=[(0,10,'note_body')])
+    assert spoken.count('<aside class="note"') == 1 and spoken.count('data-at=') == 2
+
+
+def test_pdf_contents_continuation_resolves_body_headings(tmp_path):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    from audio_intel.document_text import extract, segment
+
+    writer = PdfWriter()
+    for rows in (
+        ['CONTENTS', 'Chapter 1: Arrival 0 3', 'Chapter 2: Departure 0 4', 'Chapter 3: Return 0 5'],
+        ['Chapter 4: Morning 0 6', 'Chapter 5: Noon 0 7', 'Chapter 6: Night 0 8'],
+        *([label, 'A paragraph follows.'] for label in
+          ['Chapter 1: Arrival', 'Chapter 2: Departure', 'Chapter 3: Return',
+           'Chapter 4: Morning', 'Chapter 5: Noon', 'Chapter 6: Night']),
+    ):
+        page = writer.add_blank_page(400, 600)
+        font = DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'),
+                                 NameObject('/BaseFont'): NameObject('/Helvetica')})
+        page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({NameObject('/F1'): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(' '.join(f'BT /F1 12 Tf 45 {550-18*i} Td ({value}) Tj ET'
+                                 for i,value in enumerate(rows)).encode())
+        page[NameObject('/Contents')] = writer._add_object(stream)
+    source = tmp_path / 'contents.pdf'
+    writer.write(source)
+    parsed = extract(source, 5000, 10000)
+    sections = segment(parsed)['sections']
+    assert [(s['page_start'], s['title']) for s in sections[1:]] == [
+        (3, 'Chapter 1: Arrival'), (4, 'Chapter 2: Departure'), (5, 'Chapter 3: Return'),
+        (6, 'Chapter 4: Morning'), (7, 'Chapter 5: Noon'), (8, 'Chapter 6: Night'),
+    ]
+    assert sum(a['kind']=='toc_locator' for a in parsed['annotations']) == 6

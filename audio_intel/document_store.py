@@ -140,7 +140,16 @@ def main() -> None:
     parser.add_argument("--archive-limit", type=int, required=True)
     parser.add_argument("--output-name", choices=("parsed.json", "parsed.next.json"), default="parsed.json")
     parser.add_argument("--media-output", type=Path)
+    parser.add_argument("--presentation-hash")
     args = parser.parse_args()
+    if args.presentation_hash:
+        import sys
+        for legacy in ((False, True) if args.source.suffix == '.pdf' else (False,)):
+            parsed = extract(args.source, args.max_chars, args.archive_limit, legacy_text=legacy)
+            if parsed['text_hash'] == args.presentation_hash:
+                sys.stdout.buffer.write(json.dumps([parsed['headings'], parsed['annotations']]).encode('utf-8'))
+                break
+        return
     if args.media_output is None:
         result = extract(args.source, args.max_chars, args.archive_limit)
     else:

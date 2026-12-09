@@ -2,8 +2,13 @@
 import base64
 import hashlib
 import json
+import re
+import subprocess
+import sys
 import zipfile
 from bisect import bisect_right
+from collections import Counter, defaultdict
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -11,11 +16,25 @@ from urllib.parse import quote
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
 from .document_images import placements
-from .document_narration import NarrationOptions, skipped_ranges
+from .document_narration import KINDS, NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
 IMAGE_MARK = '<!--document-image-->'
+STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
+               'toc_locator', 'bibliography', 'book_index')
+
+
+@lru_cache(maxsize=8)
+def historical_presentation(path, identity, text_hash, limits):
+    command = [sys.executable, '-m', 'audio_intel.document_store', str(path),
+               '--max-chars', str(limits[0]), '--archive-limit', str(limits[1]),
+               '--presentation-hash', text_hash]
+    try:
+        result = subprocess.run(command, cwd=ASSETS.parents[2], capture_output=True, timeout=45, check=True)
+        return json.loads(result.stdout) if result.stdout else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 class OmittedRanges:
@@ -25,8 +44,25 @@ class OmittedRanges:
     def __contains__(self, position):
         return bisect_right(self.edges, position) % 2 == 1
 
+    def covers(self, start, end):
+        index = bisect_right(self.edges, start)
+        return index % 2 == 1 and end <= self.edges[index]
 
-def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=()):
+
+
+def heading_extent(text, at, title):
+    if text.startswith(title, at):
+        return at + len(title)
+    # Match only complete lines while retaining the exact stored text.
+    from .document_pdf_structure import title_key
+    value = title_key(title)
+    for match in list(re.finditer(r'[^\n]+', text[at:at+256]))[:4]:
+        if title_key(text[at:at+match.end()]) == value:
+            return at+match.end()
+    return None
+
+
+def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -40,7 +76,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                     omitted |= offset + cursor in skipped
                     cursor += 1
                 if cursor == len(text) or text[cursor] != char:
-                    return marked_text(text, offset, [], [], rate, skipped, notes, headings, images)
+                    return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -48,44 +84,75 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                 cursor += 1
     # Render text once, splitting spans at both editorial and audio boundaries.
     cuts = {0, len(text)}
-    notes = sorted((max(0,a-offset), min(len(text),b-offset)) for a,b in notes
-                   if a < offset+len(text) and b > offset)
+    events = defaultdict(Counter)
+    blocks = []
+    for start, end, kind in [*((a, b, 'note_body') for a,b in notes), *annotations]:
+        a, b = max(0,start-offset), min(len(text),end-offset)
+        if b <= a:
+            continue
+        if kind == 'note_body':
+            blocks.append((a, b))
+        elif kind in STYLE_ORDER:
+            events[a][kind] += 1
+            events[b][kind] -= 1
+    merged = []
+    for a,b in sorted(blocks):
+        if merged and a < merged[-1][1]:
+            merged[-1] = merged[-1][0], max(b, merged[-1][1])
+        else:
+            merged.append((a,b))
+    block_start = dict(merged)
     titles = {}
     for position, (at, title) in enumerate(headings):
         at -= offset
-        if text.startswith(title, at):
-            titles[at] = (at+len(title), f'h{offset}-{position}')
-    for a,b,*_ in [*ranges,*notes]:
+        if end := heading_extent(text, at, title):
+            titles.setdefault(at, (end, f'h{offset}-{position}'))
+    stops = defaultdict(list)
+    for at, anchor in anchors:
+        stops[at-offset].append(anchor)
+    for a,b,*_ in [*ranges,*merged]:
         cuts.update((a,b))
     for a,(b,_) in titles.items():
         cuts.update((a,b))
-    from collections import Counter
     markers = Counter(images)
     cuts.update(markers)
+    cuts.update(events)
+    cuts.update(stops)
     cuts = sorted(cuts)
     parts = []
-    cue = note = 0
-    closing = None
+    cue = 0
+    active = Counter()
+    closing = note_end = note_tag = None
     for a,b in zip(cuts,cuts[1:]):
         if a in markers:
             parts.append(IMAGE_MARK * markers[a])
+        for anchor in stops[a]:
+            parts.append(f'<span class="book-anchor" id="{anchor}"></span>')
         if a in titles:
             closing, anchor = titles[a]
             parts.append(f'<h3 id="{anchor}">')
-        value = escape(text[a:b])
+        if a in block_start:
+            note_end = block_start[a]
+            omitted = (skipped.covers(offset+a, offset+note_end) if isinstance(skipped, OmittedRanges)
+                       else all(at in skipped for at in range(offset+a, offset+note_end)))
+            note_tag = 'details' if omitted else 'aside'
+            parts.append('<details class="note"><summary>原书注释</summary>' if omitted else
+                         '<aside class="note" aria-label="原书注释">')
+        active.update(events[a])
+        kinds = [kind for kind in STYLE_ORDER if active[kind] > 0]
+        value = escape(''.join(text[a:b].split()) if 'url' in kinds else text[a:b])
         while cue < len(ranges) and ranges[cue][1] <= a:
             cue += 1
         if cue < len(ranges) and ranges[cue][0] <= a:
             _,_,start,end = ranges[cue]
             value = f'<span tabindex="0" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}">{value}</span>'
-        while note < len(notes) and notes[note][1] <= a:
-            note += 1
-        if note < len(notes) and notes[note][0] <= a:
-            if offset+a in skipped:
-                value = '<details class="note"><summary>原书注释</summary>'+value+'</details>'
-            else:
-                value = '<small class="note">'+value+'</small>'
+        if kinds:
+            tag = 'sup' if 'note_reference' in kinds else 'span'
+            classes = ' '.join('book-'+kind for kind in kinds)
+            value = f'<{tag} class="{classes}">{value}</{tag}>'
         parts.append(value)
+        if b == note_end:
+            parts.append(f'</{note_tag}>')
         if b == closing:
             parts.append('</h3>')
     parts.append(IMAGE_MARK * markers[len(text)])
@@ -93,7 +160,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
 
 
 class Book:
-    def __init__(self, job, root, files, section_id=None):
+    def __init__(self, job, root, files, section_id=None, limits=(5_000_000, 256*1024**2)):
         self.id = job['id']
         self.title = job['request']['document']['title']
         self.text = (root/'input/document.txt').read_text(encoding='utf-8')
@@ -117,7 +184,32 @@ class Book:
                 continue
         options = self.manifest.get('narration_options')
         self.skips = OmittedRanges(skipped_ranges(self.manifest, NarrationOptions.model_validate(options)) if options else [])
-        self.notes = sorted((a['start'],a['end']) for a in self.manifest.get('annotations',[]) if a['kind']=='note_body')
+        self.headings = self.manifest.get('headings', [])
+        annotations = self.manifest.get('annotations', [])
+        self.replace_directory = False
+        if self.manifest.get('extraction_version', 0) < 5:
+            for suffix in ('.pdf', '.epub'):
+                path = root / ('input/document-source'+suffix)
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                metadata = historical_presentation(path, (stat.st_size, stat.st_mtime_ns),
+                                                   job['request']['document']['text_hash'], limits)
+                if metadata:
+                    headings, recovered = metadata
+                    self.replace_directory = (suffix == '.pdf' and job['request']['document'].get('segmentation_mode') == 'auto'
+                                              and bool(headings) and
+                                              all(h['basis'] == 'toc' for h in headings) and
+                                              not any(h['basis'] == 'toc' for h in self.headings))
+                    self.headings = headings
+                    # Presentation offsets may add information to old audio.
+                    # Reuse only the frozen skip ranges for cue alignment.
+                    annotations = [*annotations, *recovered]
+                break
+        self.annotations = sorted({(a['start'], a['end'], a['kind']) for a in annotations
+                                  if a['kind'] in KINDS})
+
 
     def html(self, sections, *, online=False, single=False, compact=False):
         title = sections[0]['title'] if single else self.title
@@ -130,11 +222,17 @@ class Book:
         for i, section in enumerate(sections):
             source = self.source[section['id']]
             low, high = source['start'], source['end']
-            subheads[i] = [(h['offset'],h['title']) for h in self.manifest.get('headings',[])
-                           if low < h['offset'] < high and self.text.startswith(h['title'], h['offset'])]
-            nav_items.append(f'<a class="section-link" href="#s{i}">{escape(section["title"])}</a>')
-            for j, (_, label) in enumerate(subheads[i]):
-                nav_items.append(f'<a class="subhead" href="#h{low}-{j}">{escape(label)}</a>')
+            candidates = sorted((h for h in self.headings if low <= h['offset'] < high),
+                                key=lambda h: (h['offset'], h['level']))
+            subheads[i] = candidates
+            if not self.replace_directory or not candidates and i == 0:
+                level = next((h['level'] for h in candidates if h['offset']==low and h['title']==section['title']), 1)
+                nav_items.append(f'<a class="section-link" data-track="{i}" data-level="{level}" href="#s{i}">{escape(section["title"])}</a>')
+            for h in candidates:
+                if not self.replace_directory and h['offset'] == low and h['title'] == section['title']:
+                    continue
+                cls = 'section-link' if self.replace_directory and h['level'] == 1 else 'subhead'
+                nav_items.append(f'<a class="{cls}" data-track="{i}" data-level="{h["level"]}" href="#p{h["offset"]}-{h["level"]}">{escape(h["title"])}</a>')
         nav = ''.join(nav_items)
         heading = '<small>'+escape(self.title)+'</small>' if single and title!=self.title else ''
         first = self.source[sections[0]['id']]
@@ -162,13 +260,16 @@ class Book:
             except (OSError, ValueError, TypeError, KeyError):
                 pass
             chapter_heading = text.split('\n',1)[0].strip() == s['title']
-            heads = list(subheads[i])
+            heads = list(dict.fromkeys((h['offset'],h['title']) for h in subheads[i] if
+                                       low < h['offset']))
+            anchors = list(dict.fromkeys((h['offset'],f'p{h["offset"]}-{h["level"]}') for h in subheads[i]))
             if chapter_heading:
                 heads.append((low + text.index(s['title']), s['title']))
             images = [image for image in self.images
                       if low <= image['offset'] < high or high == len(self.text) == image['offset']]
-            body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,self.notes,heads,
-                               [image['offset']-low for image in images])
+            body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,(),heads,
+                               [image['offset']-low for image in images],
+                               [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors)
             if chapter_heading:
                 tag = 'h1' if single else 'h2'
                 original = f'<h3 id="h{low}-{len(heads)-1}">'
@@ -176,8 +277,9 @@ class Book:
                 title_html, _, rest = after.partition('</h3>')
                 body = before + f'<{tag}>{title_html}</{tag}>' + rest.lstrip('\n')
             src = f'/api/v1/jobs/{self.id}/artifacts/{quote(name,safe="")}' if online else ''
-            subtitle = '' if single or chapter_heading else f'<h2>{escape(s["title"])}</h2>'
-            yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(s["title"])}">{subtitle}<button class="chapter">从本段听</button><article>'.encode()
+            subtitle = '' if single or chapter_heading or self.replace_directory and i != 0 else f'<h2>{escape(s["title"])}</h2>'
+            track_title = next((h['title'] for h in subheads[i] if h['level']==1), f'第{i+1}段') if self.replace_directory else s['title']
+            yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}">{subtitle}<button class="chapter">从本段听</button><article>'.encode()
             if images:
                 with zipfile.ZipFile(self.image_path) as bundle:
                     parts = body.split(IMAGE_MARK)

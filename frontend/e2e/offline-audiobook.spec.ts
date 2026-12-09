@@ -16,11 +16,14 @@ from PIL import Image
 out=Path(sys.argv[1]); root=out.parent
 (root/'input').mkdir(parents=True); (root/'reading').mkdir()
 lines=['阅读时，声音跟随文字。','第二片段。','第三片段。']
-chapter=''.join(lines)
+aux=['676','这是一条原书的脚注。','85','重复页眉','9 1','https://example.org/'+('a'*150),'来源文献','索引词条']
+chapter=''.join(lines)+'\\n'+'\\n'.join(aux)
+kinds=['note_reference','note_body','page_number','running_header_footer','toc_locator','url','bibliography','book_index']
+annotations=[dict(start=chapter.index(t),end=chapter.index(t)+len(t),kind=kind) for t,kind in zip(aux,kinds)]
 source=chapter*2
 ids=['one','two']
 (root/'input/document.txt').write_text(source,encoding='utf-8')
-(root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1])]}),encoding='utf-8')
+(root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1],level=2)],'annotations':annotations,'narration_options':{'skip_enabled':True}}),encoding='utf-8')
 with ImageBundle(root/'input/document-images.zip', 1024**2) as images:
     images.add(Image.new('RGB', (1400, 1000), 'lightblue'), len(lines[0]), '测试插图')
     images.finish(hashlib.sha256(source.encode()).hexdigest())
@@ -51,6 +54,19 @@ for(const width of [390,1440])test('offline audiobook playback and resume at '+w
  await page.setViewportSize({width,height:844})
  await page.goto(pathToFileURL(file).href)
  await expect(page).toHaveTitle('离线听读')
+ const chapter=page.locator('article').first()
+ const note=chapter.locator('details.note').first()
+ await expect(note).toHaveJSProperty('open',false)
+ await note.locator('summary').focus()
+ await page.keyboard.press('Enter')
+ await expect(note).toHaveJSProperty('open',true)
+ await expect(note).toContainText('这是一条原书的脚注。')
+ for(const kind of ['note_reference','page_number','running_header_footer','toc_locator','url','bibliography','book_index'])
+   await expect(chapter.locator('.book-'+kind)).toHaveCount(1)
+ const reference=chapter.locator('sup.book-note_reference')
+ expect(await reference.evaluate(node=>parseFloat(getComputedStyle(node).fontSize))).toBeLessThan(15)
+ const touch=await note.locator('summary').boundingBox()
+ expect(touch?.height).toBeGreaterThanOrEqual(44)
  const illustration=page.getByRole('img',{name:'测试插图'})
  await expect(illustration).toHaveCount(1)
  await expect.poll(()=>illustration.evaluate((node:HTMLImageElement)=>node.naturalWidth)).toBe(1400)

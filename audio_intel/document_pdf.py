@@ -296,34 +296,17 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None
         for index, start, end in rows:
             if index and start not in protected and sum(i in indices for i in range(index-4,index+5)) >= 3:
                 annotations.append(annotation(start, end, 'running_header_footer', 'repeated_margin_line', page=index+1))
-    # Printed contents often have no leaders. Follow consecutive pages only
-    # while a majority of rows carry nondecreasing terminal page numbers.
-    in_contents = False
-    headings = document.get('headings', [])
-    contents_pages = set()
-    for index, start in enumerate(offsets):
-        end = offsets[index+1] if index+1 < len(offsets) else len(text)
-        body = text[start:end]
-        explicit = re.search(r'(?im)^[ \t]*(?:目录|contents|table of contents)[ \t]*$', body)
-        if not (in_contents or explicit):
-            continue
-        entries = list(re.finditer(r'(?m)^([^\n]{2,120}?)[ \t]+(\d{1,4})[ \t]*$', body))
-        # OCR may split a page number (e.g. "43 7"). Keep such a
-        # row intact instead of discarding the evidence from the whole page.
-        entries = [row for row in entries if not re.search(r"\d[ \t]*$", row[1])]
-        numbers = [int(entry[2]) for entry in entries]
-        lines_count = sum(bool(line.strip()) for line in body.splitlines())
-        in_contents = len(numbers) >= 3 and len(numbers)*2 > lines_count and numbers == sorted(numbers)
-        chapter_list = explicit and len(re.findall(r'(?im)^chapter [ivxlcdm]+[ :]',body)) >= 3
-        if in_contents or chapter_list:
-            contents_pages.add(index)
-        if in_contents:
-            annotations.extend(annotation(start+row.start(2), start+row.end(2), 'toc_locator',
-                                          'ordered_contents_page_numbers', page=index+1) for row in entries)
-    if contents_pages:
-        from bisect import bisect_right
-        document['headings'] = [h for h in headings if h.get('basis') != 'heading'
-                                or bisect_right(offsets,h['offset'])-1 not in contents_pages]
+    from .document_pdf_structure import contents_pages, page_lines
+    from bisect import bisect_right
+
+    contents = contents_pages(page_lines(document), pages)
+    for index, (ordered, entries) in contents.items():
+        if ordered:
+            annotations.extend(annotation(at+match.start('number'), at+match.end('number'),
+                                          'toc_locator', 'ordered_contents_page_numbers', page=index+1)
+                               for at, _, (match, _) in entries)
+    document['headings'] = [h for h in document.get('headings', [])
+                            if h['basis'] != 'heading' or bisect_right(offsets, h['offset'])-1 not in contents]
     furniture = {(a['start'], a['end']) for a in annotations}
     previous = None
     for index, lines in enumerate(pages):

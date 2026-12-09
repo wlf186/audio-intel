@@ -41,6 +41,10 @@ def decode_text(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+NOTE_LABEL = re.compile(r"(?:\[\d{1,4}\]|〔\d{1,4}〕|[0-9]{1,4}|[*†‡]+)")
+NOTE_CLASS = re.compile(r"(?:footnote|endnote)s?[0-9]*", re.I)
+
+
 class HtmlText(HTMLParser):
     """Preserve block boundaries without splitting inline spans into paragraphs."""
     blocks = {"p", "div", "aside", "section", "article", "li", "blockquote", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
@@ -59,7 +63,9 @@ class HtmlText(HTMLParser):
         self.omitted = 0
         self.image_elements = 0
         self.annotations: list[dict[str, Any]] = []
-        self.note_stack: list[tuple[str, int, str | None]] = []
+        self.note_stack: list[tuple[str, int, str | None, str]] = []
+        self.note_styles: dict[int, tuple[int, str]] = {}
+        self.superscripts: list[tuple[int, int]] = []
         self.images: list[tuple[int, str, str]] = []
 
     def append(self, text: str) -> None:
@@ -82,8 +88,11 @@ class HtmlText(HTMLParser):
             self.boundary()
         semantic = (attributes.get('epub:type', '') + ' ' + attributes.get('role', '')).split()
         kind = 'note_body' if any(v in semantic for v in ('footnote','endnote','rearnote','doc-footnote','doc-endnote')) else 'note_reference' if any(v in semantic for v in ('noteref','doc-noteref')) else None
+        if any(v in semantic for v in ('pagebreak', 'doc-pagebreak')):
+            kind = 'page_number'
+        note_class = next((v.lower() for v in (attributes.get('class') or '').split() if NOTE_CLASS.fullmatch(v)), '')
         if tag not in {'br','img','hr','input','meta','link'}:
-            self.note_stack.append((tag, self.length, kind))
+            self.note_stack.append((tag, self.length, kind, note_class))
         if tag == "a" and attributes.get("href"):
             self.open_link = (self.length, attributes["href"])
         if tag == "br":
@@ -114,10 +123,15 @@ class HtmlText(HTMLParser):
             self.links.append((start, self.length, href))
             self.open_link = None
         if self.note_stack and self.note_stack[-1][0] == tag:
-            _, start, kind = self.note_stack.pop()
+            _, start, kind, note_class = self.note_stack.pop()
             if tag in {"p", "div", "li", "aside"} and self.length > start:
                 self.note_blocks.setdefault(start, self.length)
-            if kind and self.length > start:
+                if note_class:
+                    self.note_styles[start] = self.length, note_class
+            if tag == 'sup' and self.length > start:
+                self.superscripts.append((start, self.length))
+            if kind and self.length > start and (kind != 'page_number' or
+                    re.fullmatch(r'\s*(?:[0-9]+|[ivxlcdm]+)\s*', ''.join(self.parts)[start:self.length], re.I)):
                 self.annotations.append({'start':start,'end':self.length,'kind':kind,'reason':'semantic_html_note'})
         if self.current_heading and self.current_heading[0] == tag:
             _, start, part_index = self.current_heading
@@ -176,6 +190,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         length = 0
         links = {}
         blocks = {}
+        note_styles = {}
+        superscripts = []
         seen: set[str] = set()
         for ref in (n for n in package.iter() if n.tag.endswith("}itemref")):
             name, _ = _member(opf, manifest[ref.attrib["idref"]]["href"])
@@ -197,7 +213,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                         media.omitted += 1
             for start, end, href in parser.links:
                 label = text[start:end].strip()
-                if re.fullmatch(r"\[\d{1,4}\]|〔\d{1,4}〕", label):
+                if NOTE_LABEL.fullmatch(label):
                     try:
                         target = _member(name, href)
                     except ValueError:
@@ -205,6 +221,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                     if target[1]:
                         links[length+start] = (target, label, length+end)
             blocks.update({length+start:length+end for start,end in parser.note_blocks.items()})
+            note_styles.update({length+start:(length+end, style) for start,(end,style) in parser.note_styles.items()})
+            superscripts.extend((length+start, length+end) for start,end in parser.superscripts)
             anchors[name, ""] = length
             anchors.update({(name, key): length + offset for key, offset in parser.anchors.items()})
             if not text.strip():
@@ -223,16 +241,6 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             length += len(text) + 2
             if length > max_chars:
                 raise ValueError("Document text exceeds the configured limit")
-        for start, (target, label, end) in links.items():
-            destination = anchors.get(target)
-            if destination is None or destination <= start or destination not in blocks:
-                continue
-            back = links.get(destination)
-            if back and back[1] == label and anchors.get(back[0]) == start and blocks[destination] > back[2]:
-                annotations.extend([
-                    {"start":start,"end":end,"kind":"note_reference","reason":"reciprocal_note_links"},
-                    {"start":destination,"end":blocks[destination],"kind":"note_body","reason":"reciprocal_note_links"},
-                ])
         toc: list[dict[str, Any]] = []
         ncx = next((i for i in manifest.values() if i.get("media-type") == "application/x-dtbncx+xml"), None)
         nav = next((i for i in manifest.values() if "nav" in i.get("properties", "").split()), None)
@@ -277,7 +285,75 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                     walk_ncx(child, level)
 
             walk_ncx(_xml(archive.read(name)))
-        return {"title": title, "text": "".join(parts), "headings": toc or headings or files, "warnings": warnings, "annotations": annotations}
+        text = "".join(parts)
+        structure = toc or headings or files
+        _epub_notes(text, structure, links, anchors, blocks, note_styles, superscripts, annotations)
+        return {"title": title, "text": text, "headings": structure, "warnings": warnings, "annotations": annotations}
+
+
+
+def _epub_notes(text, headings, links, anchors, blocks, styles, superscripts, annotations):
+    note_ranges = []
+    sorted_heads = sorted(headings, key=lambda h: h['offset'])
+    for h in sorted_heads:
+        if re.fullmatch(r'(?i)(?:footnotes?|endnotes?|notes(?: and references)?|脚注|注释)', h['title'].strip()):
+            end = next((peer['offset'] for peer in sorted_heads if peer['offset'] > h['offset']
+                        and peer['level'] <= h['level']), len(text))
+            note_ranges.append((h['offset'], end))
+
+    def in_notes(at):
+        return any(start <= at < end for start, end in note_ranges)
+
+    # Some publishers put the destination ID on an inline anchor inside a
+    # styled note paragraph. Resolve that paragraph before pairing a reference.
+    style_starts = sorted(styles)
+    styled_notes = set()
+    for start, (target, label, end) in links.items():
+        at = anchors.get(target)
+        if at is None or at <= start:
+            continue
+        back = links.get(at)
+        reciprocal = back and back[1] == label and anchors.get(back[0]) == start and blocks.get(at, 0) > back[2]
+        index = bisect.bisect_right(style_starts, at)-1
+        note_start = style_starts[index] if index >= 0 else None
+        style_end = styles[note_start][0] if note_start is not None else 0
+        linked_style = note_start is not None and at < style_end and (in_notes(at) or reciprocal)
+        if reciprocal or linked_style:
+            low, high = (note_start, style_end) if linked_style else (at, blocks[at])
+            annotations.append({'start': start, 'end': end, 'kind': 'note_reference', 'reason': 'resolved_epub_note'})
+            styled_notes.add((low, high))
+
+    chapters = [(h['offset'], int(m[1])) for h in sorted_heads if not in_notes(h['offset'])
+                and (m := re.match(r'^(\d{1,2})[.:]\s+\S', h['title']))]
+    chapter_starts = [start for start, _ in chapters]
+    section_labels = {}
+    for low, high in note_ranges:
+        page_entries = [match.span() for match in re.finditer(
+            r'(?im)^[ \t]*Page (?:[0-9]+|[ivxlcdm]+)\b[^\n]*', text[low:high])]
+        if len(page_entries) >= 3:
+            styled_notes.update((low+a, low+b) for a,b in page_entries)
+        chapter = None
+        for start in style_starts[bisect.bisect_left(style_starts, low):bisect.bisect_left(style_starts, high)]:
+            end, style = styles[start]
+            value = text[start:end].strip()
+            match = re.match(r'^(\d{1,4})[.)]?[ \t]+\S', value)
+            if style == 'endnote1' and match:
+                title = next((h['title'] for h in sorted_heads if h['title'].startswith(match[1]+'. ')), '')
+                if title and ' '.join(title.split()).casefold() == ' '.join((match[1]+'. '+value[match.end(1):].strip()).split()).casefold():
+                    chapter = int(match[1])
+                    continue
+            if value:
+                styled_notes.add((start, end))
+            if chapter is not None and match:
+                section_labels.setdefault(chapter, set()).add(match[1])
+    for start, end in superscripts:
+        index = bisect.bisect_right(chapter_starts, start)-1
+        label = text[start:end]
+        if index >= 0 and not in_notes(start) and label in section_labels.get(chapters[index][1], ()):
+            if start > 0 and text[start-1] in '.!?。！？’”':
+                annotations.append({'start': start, 'end': end, 'kind': 'note_reference', 'reason': 'epub_chapter_endnote'})
+    annotations.extend({'start': start, 'end': end, 'kind': 'note_body', 'reason': 'resolved_epub_note'}
+                       for start, end in sorted(styled_notes))
 
 
 def _markdown(text: str) -> dict[str, Any]:
@@ -419,6 +495,20 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         text = "".join(pages)
         result = {"text": text, "headings": headings or _plain_headings(text, pdf=True), "warnings": warnings, "page_offsets": offsets}
         analyze(result, layouts)
+        from .document_pdf_structure import (linked_pdf_notes, linked_web_addresses, numbered_sections, recover_contents,
+                                             reject_furniture_headings, superscript_references)
+        reject_furniture_headings(result, layouts)
+        recover_contents(result, layouts, reader)
+        numbered_sections(result, layouts)
+        linked_web_addresses(result, reader)
+        if re.search(r'(?im)^[ \t]*(?:sources|notes and references|资料来源|footnotes?|脚注)[ \t]*$', text[len(text)//2:]):
+            import pypdfium2
+            try:
+                with pypdfium2.PdfDocument(path) as glyphs:
+                    superscript_references(result, glyphs)
+                    linked_pdf_notes(result, reader, glyphs)
+            except pypdfium2.PdfiumError:
+                pass
     else:
         text = decode_text(path.read_bytes())
         result = _markdown(text) if suffix in {".md", ".markdown"} else {"text": text, "headings": _plain_headings(text), "warnings": []}
@@ -427,7 +517,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    result["version"] = 4 if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
+    result["version"] = 5 if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
     if media is not None and media.omitted:
         result["warnings"].append(f"{media.omitted} images could not be included / {media.omitted} 处图片未能保留")
@@ -508,6 +598,20 @@ def segment(document: dict[str, Any], mode: str = "auto", target: int = 10000, m
     levels = sorted({h["level"] for h in headings})
     level = next((n for n in levels if sum(h["level"] == n for h in headings) > 1), levels[0] if levels else 1)
     selected = {h["offset"]: h for h in reversed(headings) if h["level"] == level and 0 <= h["offset"] < len(text)}
+    if document.get('source_format') == 'epub' and document.get('version', 0) >= 5 and level == 1:
+        nested = []
+        in_notes = False
+        for h in headings:
+            if h['level'] == 1:
+                in_notes = bool(re.fullmatch(r'(?i)(?:footnotes?|endnotes?|notes.*|bibliography|index|脚注|注释)',
+                                             h['title'].strip()))
+            elif not in_notes and h['basis'] == 'toc' and h['level'] == 2 and re.match(
+                    r'(?i)^(?:chapter\s+|\d{1,2}[.:]\s+|第[一二三四五六七八九十0-9]+章)', h['title']):
+                nested.append(h)
+        if len(nested) >= 2:
+            for h in nested:
+                if 0 <= h['offset'] < len(text):
+                    selected[h['offset']] = h
     if len(selected) < 2:
         selected = {}  # A lone document title is not a reliable chapter structure.
     pieces = []

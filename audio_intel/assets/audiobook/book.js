@@ -2,7 +2,8 @@
   const el = id => document.getElementById(id)
   const audio = document.querySelector('audio')
   const sections = [...document.querySelectorAll('main section')]
-  const links = [...document.querySelectorAll('nav .section-link')]
+  const directory = [...document.querySelectorAll('nav a[data-track]')]
+  const links = sections.map((_,i)=>directory.find(link=>Number(link.dataset.track)===i))
   const key = 'audio-intel:book:1:' + document.body.dataset.book +
     (document.body.dataset.single === '1' ? ':' + sections[0].dataset.id : '')
   let objectUrl
@@ -57,10 +58,10 @@
     Array.from(section.querySelectorAll('[data-at]'), node => Number(node.dataset.at))
   )])
   let visibleChapter = -1, pinned = false, pendingTime = 0
-  function markChapter(i) {
-    if (visibleChapter === i) return
-    links[visibleChapter]?.removeAttribute('aria-current')
-    links[i].setAttribute('aria-current','location')
+  function markChapter(i, link=links[i]) {
+    if (visibleChapter === i && link?.hasAttribute('aria-current')) return
+    el('toc').querySelector('[aria-current]')?.removeAttribute('aria-current')
+    link?.setAttribute('aria-current','location')
     visibleChapter = i
   }
   function cueIndex(times,t) {
@@ -120,7 +121,7 @@
     el('next').textContent=cues.length?'下一片段':'下一章'
     el('restart').textContent=cues.length?'重播本片段':'重播本章'
     el('restart').disabled=false
-    links[i].classList.add('listening')
+    links[i]?.classList.add('listening')
     message(sections[i].dataset.title+(cues.length?'':' · 本段支持按时间定位'))
     const embedded=el('audio'+i)
     if(objectUrl) URL.revokeObjectURL(objectUrl)
@@ -194,7 +195,7 @@
   el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;(sections[index]?.querySelector('.active')||sections[index])?.scrollIntoView({block:'center'})}
   el('undo').onclick=()=>{restore(returning);el('undo').disabled=true}
   el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden));save()}
-  function menu(show){el('toc').classList.toggle('open',show);el('menu').setAttribute('aria-expanded',String(show));if(show)(el('toc').querySelector('[aria-current]')||links[0]).focus();else el('menu').focus()}
+  function menu(show){el('toc').classList.toggle('open',show);el('menu').setAttribute('aria-expanded',String(show));if(show)(el('toc').querySelector('[aria-current]')||directory[0]).focus();else el('menu').focus()}
   el('menu').onclick=()=>menu(!el('toc').classList.contains('open'))
   document.onkeydown=e=>{if(e.key==='Escape'){if(el('toc').classList.contains('open'))menu(false);if(!el('extras').hidden)el('more').click()}}
   function browse(){following=false;el('follow').hidden=index<0}
@@ -212,7 +213,8 @@
     if(i<0)return
     pinned=true
     browse()
-    markChapter(i)
+    const link = directory.find(link=>link.hash===hash)
+    markChapter(i, link?.classList.contains('section-link') ? link : links[i])
   }
   document.querySelectorAll('nav a').forEach(link=>link.onclick=()=>{
     selectAnchor(link.hash)
@@ -235,21 +237,17 @@
   addEventListener('resize',trackScroll)
   trackScroll()
   if(location.hash)selectAnchor(location.hash)
-  const wideNotes=matchMedia('(min-width:1280px)')
-  function layoutNotes(){document.querySelectorAll('details.note').forEach(note=>{note.open=wideNotes.matches})}
-  layoutNotes()
-  wideNotes.addEventListener('change',layoutNotes)
   document.addEventListener('click',e=>{
     if(el('toc').classList.contains('open') && !e.target.closest('#toc,#menu'))menu(false)
   })
   sections.forEach((s,i)=>{
-    const heading=s.querySelector('article > :is(h1,h2):first-child')
+    const heading=s.querySelector('article > :is(h1,h2)')
     if(heading)heading.after(s.querySelector('.chapter'))
     const action=s.querySelector('.chapter')
     action.onclick=()=>jump(i,Number(s.querySelector('.picked')?.dataset.at||0))
     s.querySelector('article').onclick=e=>{
       const n=e.target.closest('[data-at]')
-      if(!n || !getSelection().isCollapsed || e.target.closest('button'))return
+      if(!n || !getSelection().isCollapsed || e.target.closest('button,summary'))return
       picked?.classList.remove('picked')
       picked=n;n.classList.add('picked')
       action.textContent='从这里听'

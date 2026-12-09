@@ -151,6 +151,12 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）、`running_header_footer`（重复页眉页脚）、`toc_locator`（目录点线与定位页码）和 `url`（可见网址）。参考书目和书末索引可选跳过。网页提供总开关和类别多选，默认类别以能力接口为准；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
 
+有声书 HTML 按相同的八类标记排版。引用号使用较小的上标。脚注正文保留在原文附近，全段跳读的注释可用「原书注释」展开。页边文字、目录定位码和网址使用次要样式，资料来源和索引采用紧凑排版。标记和脚注随阅读字号缩放。
+
+对于无书签的文本 PDF，自动分章可采用印刷目录中的可靠内部链接，或通过印刷页码与正文标题一致性核实的目录项。EPUB 目录按原书锚点定位，章节标题和目录文字允许有排版差异。旧任务可重新打开或下载有声书 HTML。服务从保留的原件恢复阅读用标记前，会校验提取正文与该任务快照的哈希。要让新规则改变实际分段或朗读，请重新分析文档并提交新的合成任务。
+
+English: Audiobook HTML styles all eight narration annotation categories. References are rendered as small superscripts, and fully skipped note bodies can be expanded in place. Reopen or download a completed audiobook to use the updated reader. When the saved source reproduces the exact task text, its verified destinations and annotations can supplement the historical rendering. Reanalyze and submit a new task to apply the new chapter and speech choices to audio.
+
 PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记需要引用关系等依据。仅有数字、方括号或较小字号不充分。普通数字、金额、日期、列表、表格及参考文献条目默认保留。不能可靠判断的内容继续朗读，可通过 API 纠正。文本 PDF 的排版折行和跨页续句连接；真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
 
 新文档默认开启自然停顿：段落增加约 350 ms，章节增加约 700 ms，标题与正文之间增加约 350 ms；长段落内普通生成块保留 180 ms 间隔。重合边界不累加，换页本身不增加段落停顿。这些是新增静音量，模型自身的停顿仍保留。关闭自然停顿恢复原有分块间隔，不关闭辅助文本过滤。跨章节音频文件的停顿写入前一文件末尾，整本最后不补停顿，完整 MP3 下载不重复添加。

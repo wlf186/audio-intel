@@ -221,7 +221,7 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
                 if options.natural_pauses:
                     pause = 700 if following["start"] != section["end"] or boundaries.get(following["start"]) == "chapter" else 350 if boundaries.get(following["start"]) == "paragraph" else 180
                 section["trailing_pause_ms"] = pause
-            manifest.update(narration_version=prepared["parsed"]["narration_version"], headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
+            manifest.update(extraction_version=prepared['parsed'].get('version', 1), narration_version=prepared["parsed"]["narration_version"], headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
                             boundaries=prepared["parsed"]["boundaries"], narration_options=options.model_dump(), plans=plans)
             manifest["plan_hash"] = narration.digest([plans, manifest["sections"], manifest["narration_options"]])
         else:
@@ -660,7 +660,8 @@ def register(app: FastAPI, api: Any) -> None:
             else:
                 from .audiobook import Book
                 try:
-                    book = await run_in_threadpool(Book, job, config.jobs_dir / job_id, files, section_id)
+                    book = await run_in_threadpool(Book, job, config.jobs_dir / job_id, files, section_id,
+                                                   (config.max_document_chars, config.document_archive_bytes))
                 except (OSError, ValueError) as exc:
                     raise HTTPException(409, "Document snapshot unavailable") from exc
                 iterator = book.archive() if zipped else book.html(book.sections, online=mode=="reader", single=bool(selected_name), compact=quality=="compact")
