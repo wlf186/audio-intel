@@ -221,7 +221,7 @@ def _column_groups(rows, x, column_bounds):
             + _baseline_groups([r for r in outside if r['y'] <= middle]))
 
 
-def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None:
+def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, reader=None) -> None:
     annotations = []; boundaries = []
     candidates = []
     offsets = document['page_offsets']
@@ -231,22 +231,32 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None
             if row.get('locator'):
                 annotations.append(annotation(offsets[index]+row['start'], offsets[index]+row['end'],
                                               'toc_locator', 'aligned_contents_locator', page=index+1))
+        fragments = {}
         for row in lines:
-            at = offsets[index] + row['start']
-            line_start = text.rfind('\n', 0, at) + 1
-            line_end = text.find('\n', at)
-            line = text[line_start:line_end if line_end >= 0 else len(text)].strip()
+            if re.fullmatch(r'\d{1,5}', row['text']):
+                start = text.rfind('\n', offsets[index], offsets[index]+row['start']) + 1
+                fragments.setdefault(max(start, offsets[index]), []).append(row)
+        others = [r for r in lines if not re.fullmatch(r'\d+', r['text'])]
+        typical_size = statistics.median(r['size'] for r in others) if others else 0
+        for at, pieces in fragments.items():
+            end = text.find('\n', at)
+            value = text[at:end if end >= 0 else len(text)].strip()
+            row = pieces[0]
+            if (not re.fullmatch(r'\d{1,5}', value) or ''.join(p['text'] for p in pieces) != value
+                    or any(not _same_line(row, p) for p in pieces)):
+                continue
             vertical = (row['y'] - row['bottom']) / row['height']
-            others = [r for r in lines if r is not row and not re.fullmatch(r'\d+', r['text'])]
-            typical_size = statistics.median([r['size'] for r in others]) if others else 0
             separated = bool(others) and min(abs(r['y']-row['y']) for r in others) > 2*typical_size
-            if 0 <= vertical <= 1 and (row['size'] < typical_size*.9 or separated) and line == row['text'] and re.fullmatch(r'\d{1,5}', line) and (vertical < .12 or vertical > .88):
-                candidates.append((index, row, int(line) - index))
+            if 0 <= vertical <= 1 and (row['size'] < typical_size*.9 or separated) and (vertical < .12 or vertical > .88):
+                candidates.append((index, {**row, 'end': pieces[-1]['end']}, int(value) - index))
     # Three nearby pages corroborate a numbering run in the same page-edge band.
+    by_delta = {}
     for index, row, delta in candidates:
-        peers = [(p, r) for p, r, d in candidates if d == delta and abs(p-index) <= 3
-                 and abs((r['y']-r['bottom'])/r['height']-(row['y']-row['bottom'])/row['height']) < .025]
-        if len({p for p, r in peers}) >= 3:
+        by_delta.setdefault(delta, {}).setdefault(index, []).append(row)
+    for index, row, delta in candidates:
+        peers = {p for p in range(index-3, index+4) for r in by_delta[delta].get(p, ())
+                 if abs((r['y']-r['bottom'])/r['height']-(row['y']-row['bottom'])/row['height']) < .025}
+        if len(peers) >= 3:
             annotations.append(annotation(offsets[index]+row['start'], offsets[index]+row['end'],
                                           'page_number', 'repeated_page_edge_sequence', page=index+1))
     # Repeated isolated margin lines, allowing alternating left/right pages.
@@ -288,23 +298,29 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]]) -> None
                 continue
             if delta is None:
                 surrounding = [abs(f['y']-row['y']) for f in lines if abs(f['y']-row['y']) > 1]
-                if not surrounding or min(surrounding) < 1.5 * row['size'] or len(value) < 12:
+                if not surrounding or min(surrounding) < 1.5 * row['size']:
                     continue
             groups.setdefault((label, delta, round(vertical * 80), round(row['size'])), []).append((index, at, at+len(value)))
     for rows in groups.values():
         indices = {index for index, _, _ in rows}
         for index, start, end in rows:
-            if index and start not in protected and sum(i in indices for i in range(index-4,index+5)) >= 3:
+            neighbors = sum(i in indices for i in range(index-4,index+5))
+            short = end-start < 12
+            if index and start not in protected and (neighbors >= (5 if short else 3)
+                                                    or short and len(indices) >= 12):
                 annotations.append(annotation(start, end, 'running_header_footer', 'repeated_margin_line', page=index+1))
-    from .document_pdf_structure import contents_pages, page_lines
+    from .document_pdf_structure import contents_pages, linked_contents_locators, page_lines
     from bisect import bisect_right
 
-    contents = contents_pages(page_lines(document), pages)
+    source_lines = page_lines(document)
+    contents = contents_pages(source_lines, pages, reader)
     for index, (ordered, entries) in contents.items():
         if ordered:
             annotations.extend(annotation(at+match.start('number'), at+match.end('number'),
                                           'toc_locator', 'ordered_contents_page_numbers', page=index+1)
                                for at, _, (match, _) in entries)
+    if reader is not None:
+        annotations.extend(linked_contents_locators(reader, contents, source_lines, pages, offsets))
     document['headings'] = [h for h in document.get('headings', [])
                             if h['basis'] != 'heading' or bisect_right(offsets, h['offset'])-1 not in contents]
     furniture = {(a['start'], a['end']) for a in annotations}

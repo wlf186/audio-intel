@@ -250,11 +250,13 @@ def chunks_for(document: dict[str, Any], section: dict[str, Any], options: Narra
 
 def preview(document: dict[str, Any], mode: str, target: int, max_sections: int,
             options: NarrationOptions | None = None) -> dict[str, Any]:
-    from .document_text import segment
+    from .document_text import BOOK_VERSION, segment
     result = segment(document, mode, target, max_sections)
     options = options_for(document, options)
     result.update(analysis_revision=document.get('analysis_revision'), narration_options=options.model_dump() if options else None,
-                  analysis_required=options is None)
+                  analysis_required=options is None,
+                  analysis_stale=document.get("source_format") in {"pdf", "epub"}
+                  and document.get("version", 0) < BOOK_VERSION)
     if options is None:
         return result
     skipped = skipped_ranges(document, options)

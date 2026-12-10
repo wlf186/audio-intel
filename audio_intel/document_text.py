@@ -19,6 +19,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 VERSION = 3
+BOOK_VERSION = 6
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig", "no", "e.g", "i.e"}
@@ -66,6 +67,7 @@ class HtmlText(HTMLParser):
         self.note_stack: list[tuple[str, int, str | None, str]] = []
         self.note_styles: dict[int, tuple[int, str]] = {}
         self.superscripts: list[tuple[int, int]] = []
+        self.inline_styles: list[dict[str, Any]] = []
         self.images: list[tuple[int, str, str]] = []
 
     def append(self, text: str) -> None:
@@ -77,6 +79,8 @@ class HtmlText(HTMLParser):
             self.append("\n\n")
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "svg:image":
+            tag = "image"
         attributes = dict(attrs)
         if tag in {"script", "style", "head", "nav", "pre"}:
             self.skip += 1
@@ -113,6 +117,8 @@ class HtmlText(HTMLParser):
             self.current_heading = tag, self.length, len(self.parts)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "svg:image":
+            tag = "image"
         if tag in {"script", "style", "head", "nav", "pre"} and self.skip:
             self.skip -= 1
             return
@@ -130,6 +136,8 @@ class HtmlText(HTMLParser):
                     self.note_styles[start] = self.length, note_class
             if tag == 'sup' and self.length > start:
                 self.superscripts.append((start, self.length))
+            if tag in {'sup', 'sub'} and self.length > start:
+                self.inline_styles.append({'start': start, 'end': self.length, 'kind': tag})
             if kind and self.length > start and (kind != 'page_number' or
                     re.fullmatch(r'\s*(?:[0-9]+|[ivxlcdm]+)\s*', ''.join(self.parts)[start:self.length], re.I)):
                 self.annotations.append({'start':start,'end':self.length,'kind':kind,'reason':'semantic_html_note'})
@@ -192,6 +200,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         blocks = {}
         note_styles = {}
         superscripts = []
+        inline_styles = []
+        embedded = set()
         seen: set[str] = set()
         for ref in (n for n in package.iter() if n.tag.endswith("}itemref")):
             name, _ = _member(opf, manifest[ref.attrib["idref"]]["href"])
@@ -208,7 +218,9 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                         info = archive.getinfo(image)
                         if info.file_size > archive_limit or media.total_bytes >= media.byte_limit:
                             raise ValueError("Image exceeds archive budget")
-                        media.raster(archive.read(info), length + (at if text.strip() else 0), alt)
+                        offset = length + (at if text.strip() else 0)
+                        if (image, offset) not in embedded and media.raster(archive.read(info), offset, alt):
+                            embedded.add((image, offset))
                     except (ValueError, KeyError, OSError, RuntimeError, zipfile.BadZipFile):
                         media.omitted += 1
             for start, end, href in parser.links:
@@ -223,6 +235,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             blocks.update({length+start:length+end for start,end in parser.note_blocks.items()})
             note_styles.update({length+start:(length+end, style) for start,(end,style) in parser.note_styles.items()})
             superscripts.extend((length+start, length+end) for start,end in parser.superscripts)
+            inline_styles.extend({**a, "start": length+a["start"], "end": length+a["end"]}
+                                 for a in parser.inline_styles)
             anchors[name, ""] = length
             anchors.update({(name, key): length + offset for key, offset in parser.anchors.items()})
             if not text.strip():
@@ -288,7 +302,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         text = "".join(parts)
         structure = toc or headings or files
         _epub_notes(text, structure, links, anchors, blocks, note_styles, superscripts, annotations)
-        return {"title": title, "text": text, "headings": structure, "warnings": warnings, "annotations": annotations}
+        return {"title": title, "text": text, "headings": structure, "warnings": warnings,
+                "annotations": annotations, "inline_styles": inline_styles}
 
 
 
@@ -339,7 +354,8 @@ def _epub_notes(text, headings, links, anchors, blocks, styles, superscripts, an
             match = re.match(r'^(\d{1,4})[.)]?[ \t]+\S', value)
             if style == 'endnote1' and match:
                 title = next((h['title'] for h in sorted_heads if h['title'].startswith(match[1]+'. ')), '')
-                if title and ' '.join(title.split()).casefold() == ' '.join((match[1]+'. '+value[match.end(1):].strip()).split()).casefold():
+                note_title = match[1]+'. '+value[match.end(1):].lstrip(' .)\t')
+                if title and ' '.join(title.split()).casefold() == ' '.join(note_title.split()).casefold():
                     chapter = int(match[1])
                     continue
             if value:
@@ -350,7 +366,8 @@ def _epub_notes(text, headings, links, anchors, blocks, styles, superscripts, an
         index = bisect.bisect_right(chapter_starts, start)-1
         label = text[start:end]
         if index >= 0 and not in_notes(start) and label in section_labels.get(chapters[index][1], ()):
-            if start > 0 and text[start-1] in '.!?。！？’”':
+            before = text[max(0, start-12):start].rstrip(' \t').rstrip(')）]】')
+            if before and before[-1] in '.!?。！？’”':
                 annotations.append({'start': start, 'end': end, 'kind': 'note_reference', 'reason': 'epub_chapter_endnote'})
     annotations.extend({'start': start, 'end': end, 'kind': 'note_body', 'reason': 'resolved_epub_note'}
                        for start, end in sorted(styled_notes))
@@ -421,7 +438,8 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
     return items if len(items) > 1 else []
 
 
-def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False) -> dict[str, Any]:
+def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False,
+            preserve_text: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
@@ -464,7 +482,8 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                         warnings.append(f"Page {number}: uncertain list layout / 此页列表顺序有待核对")
                 if rendered is not None and media is not None:
                     try:
-                        text, layout = page_images(rendered, number - 1, media, length, text, layout, legacy=legacy_text)
+                        text, layout = page_images(rendered, number - 1, media, length, text, layout,
+                                                   legacy=legacy_text, preserve_text=preserve_text)
                     except (pypdfium2.PdfiumError, ValueError, OSError, IndexError):
                         media.omitted += 1
                 layouts.append(layout)
@@ -494,11 +513,14 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         outline(reader.outline)
         text = "".join(pages)
         result = {"text": text, "headings": headings or _plain_headings(text, pdf=True), "warnings": warnings, "page_offsets": offsets}
-        analyze(result, layouts)
+        analyze(result, layouts, reader=reader)
         from .document_pdf_structure import (linked_pdf_notes, linked_web_addresses, numbered_sections, recover_contents,
-                                             reject_furniture_headings, superscript_references)
+                                             recover_layout_headings, reject_furniture_headings, superscript_references,
+                                             warn_printed_page_gaps)
         reject_furniture_headings(result, layouts)
+        recover_layout_headings(result, layouts, reader)
         recover_contents(result, layouts, reader)
+        warn_printed_page_gaps(result, layouts)
         numbered_sections(result, layouts)
         linked_web_addresses(result, reader)
         if re.search(r'(?im)^[ \t]*(?:sources|notes and references|资料来源|footnotes?|脚注)[ \t]*$', text[len(text)//2:]):
@@ -517,10 +539,13 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    result["version"] = 5 if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
+    result["version"] = BOOK_VERSION if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
     if media is not None and media.omitted:
         result["warnings"].append(f"{media.omitted} images could not be included / {media.omitted} 处图片未能保留")
+    if media is not None and getattr(media, "uncertain_pages", []):
+        pages = ', '.join(map(str, media.uncertain_pages))
+        result["warnings"].append(f"Illustrations need review on PDF pages {pages} / 这些 PDF 页的插图有待核对")
     result["warnings"] = list(dict.fromkeys(result["warnings"]))
     result["source_format"] = suffix.lstrip(".")
     from .document_narration import finish_analysis

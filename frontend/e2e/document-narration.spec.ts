@@ -19,7 +19,7 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
   const url=new URL(route.request().url()),action=url.pathname.split('/')[6]
   if(action==='preview'){
    const body=route.request().postDataJSON(),options=body.narration_options||defaults
-   return route.fulfill({json:{preview_revision:JSON.stringify(options)+revision,analysis_revision:revision,narration_options:options,title:'朗读测试',warnings:[],segmentation_mode:'auto',target_section_chars:10000,total_chars:length*2,sections:[0,1].map(i=>({id:'s'+(i+1),index:i+1,title:'朗读测试 '+(i+1),start:i*length,end:(i+1)*length,char_count:length,basis:'heading',speakable:true}))}})
+   return route.fulfill({json:{preview_revision:JSON.stringify(options)+revision,analysis_revision:revision,analysis_stale:revision==='analysis1',narration_options:options,title:'朗读测试',warnings:[],segmentation_mode:'auto',target_section_chars:10000,total_chars:length*2,sections:[0,1].map(i=>({id:'s'+(i+1),index:i+1,title:'朗读测试 '+(i+1),start:i*length,end:(i+1)*length,char_count:length,basis:'heading',speakable:true}))}})
   }
   if(action==='text'){
    const start=Number(url.searchParams.get('start'))
@@ -32,6 +32,7 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
  await page.goto('/#tts')
  await page.getByRole('tab',{name:'文档合成',exact:true}).click()
  await expect(page.locator('.document-sections li')).toHaveCount(2)
+ await expect(page.getByRole('button',{name:'用新版规则重新分析',exact:true})).toBeVisible()
  await page.getByRole('button',{name:/^朗读处理 ·/}).click()
  await expect(page.getByLabel('跳过辅助文本',{exact:true})).toBeChecked()
  await expect(page.getByLabel('自然段落与章节停顿',{exact:true})).toBeChecked()

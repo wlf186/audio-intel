@@ -665,7 +665,7 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
     with zipfile.ZipFile(source, 'w') as archive:
         archive.writestr('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfile full-path="OPS/content.opf"/></container>')
         archive.writestr('OPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="c" href="cover.xhtml"/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="c"/><itemref idref="a"/><itemref idref="b"/></spine></package>')
-        archive.writestr('OPS/cover.xhtml', '<svg><image xlink:href="picture.png"/></svg>')
+        archive.writestr('OPS/cover.xhtml', '<svg:svg><svg:image xlink:href="picture.png"/></svg:svg>')
         archive.writestr('OPS/a.xhtml', '<h1>First</h1><p>Before.</p><img src="picture.png" alt="Visual only"><p>After.</p>')
         archive.writestr('OPS/b.xhtml', '<h1>Second</h1><p>Read this.</p><img src="https://invalid.example/no.png">')
         archive.writestr('OPS/picture.png', image.getvalue())
@@ -688,6 +688,13 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
     assert client.delete(f'/api/v1/tts/document-imports/{identifier}').status_code == 204
     result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
     db.finish_job(job['id'], 'succeeded', result_json=result)
+    from scripts.backfill_document_images import backfill
+    reading = root / 'reading'
+    before = set(reading.iterdir())
+    assert backfill(root, 5000, 1024**2, dry_run=True) == 2
+    assert set(reading.iterdir()) == before
+    assert backfill(root, 5000, 1024**2, include_presentation=True) == 2
+    assert (reading / 'document-presentation.json').is_file()
     endpoint = f"/api/v1/jobs/{job['id']}/document/download"
     for mode in ('reader', 'html_complete'):
         html = client.get(endpoint, params={'mode': mode}).text

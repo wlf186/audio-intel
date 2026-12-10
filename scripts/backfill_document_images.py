@@ -9,9 +9,10 @@ import tempfile
 
 from audio_intel.document_images import ImageBundle
 from audio_intel.document_text import extract
+from audio_intel.utils import atomic_json
 
 
-def backfill(root: Path, max_chars: int, archive_limit: int) -> int:
+def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, include_presentation=False) -> int:
     source = next((root / "input" / f"document-source{suffix}" for suffix in (".epub", ".pdf")
                    if (root / "input" / f"document-source{suffix}").is_file()), None)
     if source is None:
@@ -23,16 +24,32 @@ def backfill(root: Path, max_chars: int, archive_limit: int) -> int:
     reading = root / "reading"
     if not reading.resolve().is_relative_to(root.resolve()):
         raise ValueError("Reading folder is outside its task directory")
-    reading.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=reading) as temporary:
-        pending = Path(temporary) / "images.zip"
-        with ImageBundle(pending, archive_limit) as media:
-            parsed = extract(source, max_chars, archive_limit, media=media, legacy_text=True)
-            if parsed["text_hash"] != checksum:
-                raise ValueError("Original text does not match the saved snapshot")
-            media.finish(checksum)
-        if pending.is_file():
-            os.replace(pending, reading / "document-images.zip")
+    if not dry_run:
+        reading.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=None if dry_run else reading) as temporary:
+        modes = ((False, True), (False, False), (True, True)) if source.suffix == '.pdf' else ((False, True),)
+        for legacy, preserve in modes:
+            pending = Path(temporary) / "images.zip"
+            with ImageBundle(pending, archive_limit) as media:
+                parsed = extract(source, max_chars, archive_limit, media=media, legacy_text=legacy,
+                                 preserve_text=preserve)
+                if parsed["text_hash"] == checksum:
+                    media.finish(checksum)
+            if parsed["text_hash"] == checksum:
+                break
+        else:
+            raise ValueError("Original text does not match the saved snapshot")
+        if dry_run:
+            references = sum(a['kind'] == 'note_reference' for a in parsed['annotations'])
+            print(f"{root.name}: verified source, {len(parsed['headings'])} headings, {references} note references"
+                  f" (legacy text: {legacy})", flush=True)
+        else:
+            if pending.is_file():
+                os.replace(pending, reading / "document-images.zip")
+            if include_presentation:
+                atomic_json(reading / "document-presentation.json",
+                            {"version": 1, "text_hash": checksum, "headings": parsed["headings"],
+                             "annotations": parsed["annotations"], "inline_styles": parsed.get("inline_styles", [])})
         return len(media.images)
 
 
@@ -41,11 +58,14 @@ def main() -> None:
     parser.add_argument("job_directories", nargs="+", type=Path)
     parser.add_argument("--max-chars", type=int, default=5_000_000)
     parser.add_argument("--archive-limit", type=int, default=256 * 1024**2)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--include-presentation", action="store_true")
     args = parser.parse_args()
     failed = False
     for root in args.job_directories:
         try:
-            count = backfill(root, args.max_chars, args.archive_limit)
+            count = backfill(root, args.max_chars, args.archive_limit, dry_run=args.dry_run,
+                             include_presentation=args.include_presentation)
             print(f"{root.name}: {count} images", flush=True)
         except (OSError, ValueError) as exc:
             failed = True

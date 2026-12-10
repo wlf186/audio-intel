@@ -1421,6 +1421,7 @@
       "note_body": "Footnote text",
       "pauses": "Natural paragraph and chapter pauses",
       "help": "Selected content stays visible in the preview and is skipped during synthesis.",
+      "reanalyzeOlder": "Reanalyze with updated rules",
       "reanalyze": "Reanalyze document",
       "analysisRequired": "This document uses an older parser. Reanalyze to enable annotations and natural pauses. Existing jobs and audio remain unchanged.",
       "empty": "No speakable text",

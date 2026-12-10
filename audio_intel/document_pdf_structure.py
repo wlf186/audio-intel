@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
+from difflib import SequenceMatcher
 import re
 from statistics import median
 
@@ -10,6 +11,7 @@ from .document_narration import annotation
 CONTENTS = re.compile(r'(?i)(?:目录|contents|table of contents)')
 LOCATOR = re.compile(r'(?P<gap>\s+|[.…·]{2,})(?P<number>[0-9](?:[ \t]*[0-9]){0,3})\s*$')
 PART = re.compile(r'(?i)^(?:part\s*[ivxlcdm0-9]+\b|第[一二三四五六七八九十0-9]+[部分章卷])')
+CHAPTER_LABEL = re.compile(r'(?i)^chapter\s+(?:\d+|[ivxlcdm]+)\s*[:.]\s*(\S.+)$')
 BACK = re.compile(r'(?i)^\s*(?:further reading|sources|notes|references|bibliography|index|资料来源|参考文献|脚注|索引)\s*$')
 
 
@@ -52,6 +54,8 @@ def contents_pages(lines, layouts, reader=None):
         if explicit or ordered or linked or positioned:
             selected[i] = (ordered, locators)
         active = ordered or linked or positioned or chapter_list or explicit and bool(nums)
+        if selected and not active:
+            break
     return selected
 
 
@@ -90,6 +94,54 @@ def _target(dest, reader, page_ids):
     return None
 
 
+def linked_contents_locators(reader, contents, lines, layouts, offsets):
+    """Use the row hyperlink to distinguish title digits from the locator column."""
+    if not contents:
+        return
+    last = max(contents)
+    page_ids = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages) if p.indirect_reference}
+    for index, (ordered, _) in contents.items():
+        if ordered:
+            continue
+        links = [(rect, _target(dest, reader, page_ids)) for rect, dest in local_links(reader.pages[index])]
+        links = [(rect, target) for rect, target in links if target is not None and target > last]
+        if len(links) < 3:
+            continue
+        for at, label in lines[index]:
+            match = re.search(r'(?:[ \t]{3,}|(?:[.…·][ \t]*){2,})(?:[0-9]{1,4}|[ivxlcdm]{1,8})$', label, re.I)
+            if not match or not any(ch.isalpha() for ch in label[:match.start()]):
+                continue
+            rows = [r for r in layouts[index] if at <= offsets[index]+r['start'] < at+len(label)]
+            targets = {target for rect, target in links
+                       if any(min(rect[1], rect[3])-2 <= r['y'] <= max(rect[1], rect[3])+2 for r in rows)}
+            if len(targets) == 1:
+                yield annotation(at+match.start(), at+match.end(), 'toc_locator', 'linked_contents_locator',
+                                 page=index+1)
+
+
+def chapter_destination(label, target, lines, last_toc):
+    """Allow minor OCR differences when the printed locator already narrows the page."""
+    match = CHAPTER_LABEL.fullmatch(label)
+    if match is None:
+        return None
+    key = title_key(match[1])
+    if len(key) < 12:
+        return None
+    matches = []
+    for index in range(max(last_toc+1, target-2), min(len(lines), target+3)):
+        rows = lines[index][:5]
+        for j, (at, value) in enumerate(rows[:3]):
+            if not re.fullmatch(r'chapter[ivxlcdm0-9]+', title_key(value)):
+                continue
+            words = ''
+            for _, value in rows[j+1:]:
+                words += title_key(value)
+                if SequenceMatcher(None, key, words, autojunk=False).ratio() >= .91:
+                    matches.append(at)
+                    break
+    return matches[0] if len(set(matches)) == 1 else None
+
+
 def recover_contents(document, layouts, reader):
     lines = page_lines(document)
     toc = contents_pages(lines, layouts, reader)
@@ -97,6 +149,8 @@ def recover_contents(document, layouts, reader):
     if not toc:
         return
     last_toc = max(toc)
+    front_stop = next((i for i in range(last_toc + 1, min(len(lines), last_toc + 8))
+                       if any(re.fullmatch(r'(?i)overview|list of illustrations', label) for _, label in lines[i][:3])), None)
     if any(h['basis'] == 'toc' for h in document['headings']):
         return
 
@@ -170,6 +224,9 @@ def recover_contents(document, layouts, reader):
                     target = matches[0]
             possible = targets.get(target, set())
             if len(possible) != 1:
+                at_body = chapter_destination(label, target, lines, last_toc)
+                if at_body is not None:
+                    found.append((at_body, label, 1))
                 continue
             row = next((r for r in layouts[i] if abs(physical[i] + r['start'] - at) <= 2), None)
             gutter = min((r['x'] for r in layouts[i] if r['text'].strip() and not r.get('locator')), default=0)
@@ -183,13 +240,18 @@ def recover_contents(document, layouts, reader):
         for _, label in lines[i]:
             if PART.match(label) and not locator(label):
                 target = destinations.get(title_key(label), {})
-                if len(target) == 1:
+                if len(target) == 1 and (front_stop is None or next(iter(target)) < front_stop or
+                                         len(lines[next(iter(target))]) <= 5):
                     found.append((min(next(iter(target.values()))), label, 1))
 
     accepted = {at: (label, level) for at, label, level in sorted(found, key=lambda item: -item[2])}
     if len(accepted) >= 3:
-        document['headings'] = [{'offset': at, 'title': label[:200], 'level': level, 'basis': 'toc'}
-                                for at, (label, level) in sorted(accepted.items())]
+        verified = [{'offset': at, 'title': label[:200], 'level': level, 'basis': 'toc'}
+                    for at, (label, level) in sorted(accepted.items())]
+        titles = {title_key(h['title']) for h in verified}
+        added = [h for h in document['headings'] if h.get('layout_verified')
+                 and h['offset'] not in accepted and title_key(h['title']) not in titles]
+        document['headings'] = sorted([*verified, *added], key=lambda h: h['offset'])
     else:
         document['warnings'].append('Printed directory could not be fully resolved / 印刷目录部分条目无法可靠定位')
 
@@ -214,7 +276,7 @@ def superscript_references(document, pdf):
             break
         page_end = offsets[index+1] if index+1 < len(offsets) else title.start()
         page_text = text[at:min(page_end, title.start())]
-        candidates = [m for m in re.finditer(r'(?<=[.!?。！？’”])[ \t]*(?P<label>[0-9]{1,4})(?!\w|\.\d)', page_text)
+        candidates = [m for m in re.finditer(r'(?<=[.!?。！？’”])[)）\]】]*[ \t]*(?P<label>[0-9]{1,4})(?!\w|\.\d)', page_text)
                       if int(m['label']) in labels]
         if not candidates:
             continue
@@ -235,18 +297,28 @@ def superscript_references(document, pdf):
                     if pos < 0 or compact.find(needle, pos+1) >= 0:
                         continue
                     origin = pos + len(context)
+                    def glyph(k):
+                        return raw.FPDFText_GetCharIndexFromTextIndex(glyphs, matches[k].start())
                     def box(k):
-                        char = raw.FPDFText_GetCharIndexFromTextIndex(glyphs, matches[k].start())
+                        char = glyph(k)
                         return glyphs.get_charbox(char) if char >= 0 else (0, 0, 0, 0)
-                    normal = [box(k) for k in range(origin-5 if len(context) >= 5 else pos, origin)
-                              if compact[k].isalpha()]
+                    def size(k):
+                        matrix = raw.FS_MATRIX()
+                        char = glyph(k)
+                        return (raw.FPDFText_GetFontSize(glyphs, char) * (matrix.c**2 + matrix.d**2)**.5
+                                if char >= 0 and raw.FPDFText_GetMatrix(glyphs, char, matrix) else 0)
+                    letters = [k for k in range(max(pos, origin-8), origin) if compact[k].isalpha()]
+                    normal = [box(k) for k in letters]
                     vert = [box(k) for k in range(origin, origin+len(m['label']))]
                     if len(normal) < 2:
                         continue
                     height = median(b[3]-b[1] for b in normal)
                     baseline = median(b[1] for b in normal)
+                    em = median(size(k) for k in letters)
                     if (height > 0 and vert[0][0] - box(origin-1)[2] < .8*height and
-                            all(0 < b[3]-b[1] < .89*height and b[1] > baseline+.21*height for b in vert)):
+                            all(b[1] > baseline+.21*height and
+                                (0 < size(origin+i) < .85*em if em else 0 < b[3]-b[1] < .89*height)
+                                for i, b in enumerate(vert))):
                         document['annotations'].append(annotation(at+m.start('label'), at+m.end('label'), 'note_reference',
                                                                   'raised_digits_with_source', page=index+1))
         except (PdfiumError, ValueError, IndexError):
@@ -299,6 +371,87 @@ def reject_furniture_headings(document, layouts):
                             h['offset'] >= dividers.get(m[0], 0)]
     if not document['headings']:
         document['warnings'].append('No reliable body chapter boundaries / 未能可靠定位正文标题，将按字数分段')
+
+
+def recover_layout_headings(document, layouts, reader):
+    """Recognize consistent chapter openings even when the PDF has no outline."""
+    if any(h['basis'] == 'toc' for h in document['headings']):
+        return
+    lines = page_lines(document)
+    contents = contents_pages(lines, layouts, reader)
+    first_body = max(contents, default=-1)+1
+    chapter = re.compile(r'(?i)chapter\s+([0-9]+|[ivxlcdm]+)(?:\s*[:.]\s*.*)?$')
+    openings = {}
+    essays = []
+    for i in range(first_body, len(lines)):
+        geometry = {r['start']: r for r in layouts[i]}
+        page_start = document['page_offsets'][i]
+        for pos, (at, label) in enumerate(lines[i][:5]):
+            row = geometry.get(at-page_start)
+            if row is None or len(lines[i]) <= pos+2:
+                continue
+            y = (row['y']-row['bottom']) / row['height']
+            if not .58 < y < .98:
+                continue
+            if (match := chapter.fullmatch(label)) and len(label) <= 120:
+                if not label.endswith((':', '.')) or len(lines[i][pos+1][1].split()) <= 6:
+                    openings.setdefault(match[1].casefold(), []).append((at, label))
+            if pos == 0 and re.fullmatch(r'\d{1,2}', label) and .82 < y < .93:
+                (_, author), (title_at, title) = lines[i][1:3]
+                title_row = geometry.get(title_at-page_start)
+                if (title_row and 2 <= len(author.split()) <= 6 and 3 <= len(title) <= 90
+                        and not author.endswith(('.', ':')) and not title.endswith(('.', ',', ';'))
+                        and .06 < (row['y']-title_row['y']) / row['height'] < .23):
+                    previous = title_row
+                    for more_at, continuation in lines[i][3:7]:
+                        more = geometry.get(more_at-page_start)
+                        gap = (previous['y']-more['y'])/row['height'] if more else 0
+                        if (len(title)+len(continuation) >= 120 or len(continuation) > 48
+                                or not .01 <= gap <= (.055 if title.endswith(':') else .033)):
+                            break
+                        title += ' '+continuation
+                        previous = more
+                    essays.append((int(label), title_at, title))
+    found = [items[0] for items in openings.values() if len(items) == 1]
+    sequence = []
+    for number, at, title in essays:
+        prior = sequence[-1][0] if sequence else 0
+        if number == prior+1 or (len(sequence) >= 4 and prior < number <= prior+3):
+            sequence.append((number, at, title))
+    if len(sequence) >= 4:
+        found.extend((at, title) for _, at, title in sequence)
+    if len(found) < 3:
+        return
+    validated = {at: dict(offset=at, title=title, level=1, basis='heading', layout_verified=True) for at, title in found}
+    for h in document['headings']:
+        if h['offset'] not in validated and not re.match(r'(?i)^chapter\s+(?:\d+|[ivxlcdm]+)\b', h['title']):
+            validated[h['offset']] = h
+    document['headings'] = sorted(validated.values(), key=lambda h: h['offset'])
+    document['warnings'] = [w for w in document['warnings'] if not w.startswith('No reliable body chapter boundaries')]
+
+
+def warn_printed_page_gaps(document, layouts):
+    """Report jumps bracketed by consistent printed page numbers on both sides."""
+    pages = {}
+    for index, rows in enumerate(layouts):
+        numbers = set()
+        for row in rows:
+            value = row['text'].strip()
+            if (row['y']-row['bottom']) / row['height'] >= .09:
+                continue
+            match = re.fullmatch(r'(?:(\d{1,4})\s+\D.{5,}|\D.{5,}\s+(\d{1,4})|(\d{1,4}))', value)
+            if match:
+                numbers.add(int(next(n for n in match.groups() if n is not None)))
+        if len(numbers) == 1:
+            pages[index] = numbers.pop()
+    for index, number in pages.items():
+        following = pages.get(index+1)
+        if (following is None or following <= number+4 or following > 2*number
+                or sum(pages.get(index-i) == number-i for i in range(1, 5)) < 2
+                or sum(pages.get(index+1+i) == following+i for i in range(1, 5)) < 2):
+            continue
+        document['warnings'].append(f"Printed page numbers jump from {number} to {following} at PDF pages "
+                                    f"{index+1}–{index+2} / 原件印刷页码跳号，请核对原件")
 
 
 def linked_web_addresses(document, reader):
@@ -381,9 +534,10 @@ def linked_pdf_notes(document, reader, pdf):
         except (PdfiumError, ValueError, IndexError):
             return None
         key = title_key(row)
-        if len(key) < 4:
+        if not key:
             return None
-        marks = [at + m.start() for at,value in lines[index] if key in title_key(value) or title_key(value) in key
+        marks = [at + m.start() for at,value in lines[index]
+                 if (key == title_key(value) or len(key) >= 4 and (key in title_key(value) or title_key(value) in key))
                  for m in re.finditer(re.escape(symbol[0]), value)
                  if not definition or m.start() == 0]
         return marks[0] if len(marks) == 1 else None

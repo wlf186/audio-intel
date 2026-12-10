@@ -242,3 +242,59 @@ def test_pdf_contents_continuation_resolves_body_headings(tmp_path):
         (6, 'Chapter 4: Morning'), (7, 'Chapter 5: Noon'), (8, 'Chapter 6: Night'),
     ]
     assert sum(a['kind']=='toc_locator' for a in parsed['annotations']) == 6
+
+
+def test_pdf_page_counter_joins_glyph_fragments():
+    from audio_intel.document_pdf import analyze
+
+    pages = [f'Body preserves 85.\n{n}\n\n' for n in range(81, 85)]
+    offsets = [sum(map(len, pages[:i])) for i in range(len(pages))]
+    layouts = []
+    for page, number in zip(pages, range(81, 85)):
+        at = page.index('\n') + 1
+        layouts.append([
+            dict(text='Body preserves 85.', x=35, y=380, size=12, start=0, end=18, height=600, bottom=0),
+            *(dict(text=digit, x=185+i*6, y=26, size=10, start=at+i, end=at+i+1,
+                   height=600, bottom=0) for i, digit in enumerate(str(number))),
+        ])
+    parsed = dict(text=''.join(pages), page_offsets=offsets, headings=[])
+    analyze(parsed, layouts)
+    assert [parsed['text'][a['start']:a['end']] for a in parsed['annotations'] if a['kind']=='page_number'] == [
+        '81', '82', '83', '84',
+    ]
+
+
+def test_epub_chapter_note_after_parenthesis_and_formula_superscript():
+    from audio_intel.audiobook import OmittedRanges, marked_text
+    from audio_intel.document_text import HtmlText, _epub_notes
+
+    parser = HtmlText()
+    parser.feed('<h1>20. Last Chapter</h1><p>Mass scales as mc<sup>2</sup>. '
+                'It grew (by 14 per cent.)<sup>11</sup></p><h1>Notes</h1>'
+                '<p class="endnote1">20. Last Chapter</p><p class="endnote">11 A source.</p>')
+    text = ''.join(parser.parts)
+    annotations = []
+    _epub_notes(text, parser.headings, {}, {}, {}, parser.note_styles, parser.superscripts, annotations)
+    refs = [a for a in annotations if a['kind']=='note_reference']
+    assert [text[a['start']:a['end']] for a in refs] == ['11']
+    display = [(a['start'],a['end'],a['kind']) for a in [*annotations, *parser.inline_styles]]
+    html = marked_text(text,0,[],[],1,OmittedRanges([]),annotations=display)
+    assert 'mc<sup>2</sup>' in html
+    assert '<sup class="book-note_reference">11</sup>' in html
+
+
+def test_pdf_numbered_essays_keep_wrapped_titles_after_missing_number():
+    from audio_intel.document_pdf_structure import recover_layout_headings
+
+    rows = [
+        [str(number), 'A. Writer', 'A Long Title:', 'Its Second Line', 'The actual prose begins here.']
+        for number in (1, 2, 3, 4, 6, 7)
+    ]
+    pages = ['\n'.join(lines)+'\n\n' for lines in rows]
+    layouts = [[dict(start=page.index(line), y=y, height=1000, bottom=0)
+                for line, y in zip(lines, (890, 835, 735, 690, 605))]
+               for page, lines in zip(pages, rows)]
+    parsed = dict(text=''.join(pages), page_offsets=[sum(map(len, pages[:i])) for i in range(len(pages))],
+                  headings=[], warnings=[])
+    recover_layout_headings(parsed, layouts, None)
+    assert [h['title'] for h in parsed['headings']] == ['A Long Title: Its Second Line']*6

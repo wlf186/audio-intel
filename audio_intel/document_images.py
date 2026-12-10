@@ -26,6 +26,7 @@ class ImageBundle:
         self.assets = set()
         self.total_bytes = 0
         self.omitted = 0
+        self.uncertain_pages: list[int] = []
 
     def __enter__(self):
         self.archive = zipfile.ZipFile(self.path, "w")

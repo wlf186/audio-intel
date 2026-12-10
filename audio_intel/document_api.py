@@ -75,6 +75,7 @@ class DocumentSection(BaseModel):
 class DocumentPreview(BaseModel):
     analysis_revision: str | None = None
     analysis_required: bool = False
+    analysis_stale: bool = False
     narration_options: narration.NarrationOptions | None = None
     spoken_chars: int | None = None
     annotation_counts: dict[str, int] = Field(default_factory=dict)
@@ -222,6 +223,7 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
                     pause = 700 if following["start"] != section["end"] or boundaries.get(following["start"]) == "chapter" else 350 if boundaries.get(following["start"]) == "paragraph" else 180
                 section["trailing_pause_ms"] = pause
             manifest.update(extraction_version=prepared['parsed'].get('version', 1), narration_version=prepared["parsed"]["narration_version"], headings=prepared['parsed'].get('headings', []), annotations=prepared["parsed"]["annotations"],
+                            inline_styles=prepared["parsed"].get("inline_styles", []),
                             boundaries=prepared["parsed"]["boundaries"], narration_options=options.model_dump(), plans=plans)
             manifest["plan_hash"] = narration.digest([plans, manifest["sections"], manifest["narration_options"]])
         else:

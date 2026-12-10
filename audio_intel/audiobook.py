@@ -23,6 +23,7 @@ ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
 IMAGE_MARK = '<!--document-image-->'
 STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
                'toc_locator', 'bibliography', 'book_index')
+INLINE_TAGS = ('sup', 'sub')
 
 
 @lru_cache(maxsize=8)
@@ -92,7 +93,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             continue
         if kind == 'note_body':
             blocks.append((a, b))
-        elif kind in STYLE_ORDER:
+        elif kind in (*STYLE_ORDER, *INLINE_TAGS):
             events[a][kind] += 1
             events[b][kind] -= 1
     merged = []
@@ -150,6 +151,8 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             tag = 'sup' if 'note_reference' in kinds else 'span'
             classes = ' '.join('book-'+kind for kind in kinds)
             value = f'<{tag} class="{classes}">{value}</{tag}>'
+        if 'note_reference' not in kinds and (tag := next((t for t in INLINE_TAGS if active[t] > 0), None)):
+            value = f'<{tag}>{value}</{tag}>'
         parts.append(value)
         if b == note_end:
             parts.append(f'</{note_tag}>')
@@ -174,7 +177,7 @@ class Book:
         self.index_dir = root / 'reading'
         self.images = []
         self.image_path = None
-        for candidate in (root / 'input/document-images.zip', self.index_dir / 'document-images.zip'):
+        for candidate in (self.index_dir / 'document-images.zip', root / 'input/document-images.zip'):
             try:
                 with zipfile.ZipFile(candidate) as bundle:
                     self.images = placements(bundle, job['request']['document']['text_hash'], len(self.text))
@@ -186,8 +189,27 @@ class Book:
         self.skips = OmittedRanges(skipped_ranges(self.manifest, NarrationOptions.model_validate(options)) if options else [])
         self.headings = self.manifest.get('headings', [])
         annotations = self.manifest.get('annotations', [])
+        inline_styles = self.manifest.get('inline_styles', [])
         self.replace_directory = False
-        if self.manifest.get('extraction_version', 0) < 5:
+        recovered_path = self.index_dir / 'document-presentation.json'
+        recovered = None
+        try:
+            if recovered_path.stat().st_size <= 32*1024**2:
+                metadata = json.loads(recovered_path.read_text(encoding='utf-8'))
+                if (metadata.get('version') == 1 and metadata.get('text_hash') == job['request']['document']['text_hash']
+                        and all(isinstance(metadata.get(key), list) for key in ('headings', 'annotations', 'inline_styles'))):
+                    recovered = metadata
+        except (OSError, ValueError, AttributeError):
+            pass
+        if recovered is not None:
+            headings = recovered['headings']
+            self.replace_directory = (job['request']['document'].get('segmentation_mode') == 'auto'
+                                      and bool(headings) and all(h['basis'] == 'toc' for h in headings)
+                                      and not any(h['basis'] == 'toc' for h in self.headings))
+            self.headings = headings
+            annotations = recovered['annotations']
+            inline_styles = recovered['inline_styles']
+        elif self.manifest.get('extraction_version', 0) < 5:
             for suffix in ('.pdf', '.epub'):
                 path = root / ('input/document-source'+suffix)
                 try:
@@ -207,8 +229,8 @@ class Book:
                     # Reuse only the frozen skip ranges for cue alignment.
                     annotations = [*annotations, *recovered]
                 break
-        self.annotations = sorted({(a['start'], a['end'], a['kind']) for a in annotations
-                                  if a['kind'] in KINDS})
+        self.annotations = sorted({(a['start'], a['end'], a['kind']) for a in [*annotations, *inline_styles]
+                                  if a['kind'] in (*KINDS, *INLINE_TAGS)})
 
 
     def html(self, sections, *, online=False, single=False, compact=False):

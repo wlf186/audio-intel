@@ -6,6 +6,12 @@
 
 Before migrating, stop the service and take a consistent SQLite snapshot. The migration clears legacy expression-optimization drafts and pending requests when it first creates guide storage. Upgrading from early flat guides clears those guides and their checkpoints. Original transcripts, media, jobs and external-model profiles are preserved. Generate new guides in the results workspace and verify history and export before removing the temporary snapshot.
 
+## 书籍解析、补图与注释 / Book analysis, images and annotations
+
+本次使用现有 API 依赖和数据格式，无 SQLite 迁移。PDF 和 EPUB 旧解析在预览中提示「用新版规则重新分析」。重新分析生成新版目录、辅助文本和图片，现有任务音频继续使用提交时的朗读计划。完成任务可按[有声书指南](DOCUMENT_TTS.md#有声书-html)对选定任务试跑和补图；准备覆盖阅读附件时，只备份有关附件。
+
+The upgrade uses the existing API dependencies and SQLite schema. Reanalyze a retained import to update its navigation, annotations and images. A selected completed job can gain reading updates through the offline backfill, with its original audio and timing preserved.
+
 ## 文档阅读顺序与插图 / Document reading order and illustrations
 
 停服后使用 `./service.sh setup api`（原生 Windows 为 `service.cmd setup api`）同步 PDFium 依赖并重建前端。此项不改写现有导入和已生成音频。旧导入如需修正阅读顺序，重新分析原件并创建新的文档合成任务。选择为历史任务补图时，先备份已有的图片包（如存在），再按[有声书指南](DOCUMENT_TTS.md#有声书-html)执行离线工具。此项本身无需 SQLite 迁移；跨版本时仍需完成上面的导读迁移备份。

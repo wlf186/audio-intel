@@ -180,6 +180,8 @@ PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记�
 
 旧导入显示 `analysis_required`，仍能按旧规则合成。点击“重新分析文档”，或发送带 `Idempotency-Key` 的 `POST /api/v1/tts/document-imports/{id}/reanalyze`，复用保留的源文件生成新解析；首次接受 202，同键重放 200，活动解析冲突 409，准入受限 429。分析期间不能新建该文档任务。失败保留上次成功解析，`metadata.reanalysis_error` 提供可重试错误；源文件缺失需重新上传。成功后须重新预览。
 
+已有朗读规则但解析较旧的 PDF 和 EPUB，预览会返回 `analysis_stale: true` 并提供「用新版规则重新分析」。新版保留 EPUB 的上下标展示。印刷页码跳号和暂时无法可靠裁出的扫描图表会在预览中标示原书 PDF 页。
+
 新任务保存 v2 内部快照，包括原文、标记、设置和确定的生成块／停顿计划；现有结果契约保持兼容。重试使用任务快照及已完成章节，不重新读取文档库，不将新规则应用到历史任务或音频。网页文档草稿增加朗读选项并升级到 v3，仍使用同一 `sessionStorage` 键与原有保存／清理期限；不新增长期浏览器偏好。
 
 ```bash
@@ -203,13 +205,15 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
 
-EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的内嵌插图、独立矢量图和公式，在在线和离线 HTML 中随正文显示。PDF 整页扫描底图省略。朗读使用正文和普通图题，图片本身无需朗读。选段 HTML 只包含对应分段的图片。浏览器离线时仍可显示图片。
+EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。扫描正文页可按图题和文字布局裁出可核实的插图。朗读使用正文和普通图题。选段 HTML 只包含对应分段的图片，离线也可查看。
 
 对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。要为旧任务补图，停服并备份目标任务已有的 `reading/document-images.zip`（如存在），然后使用下列命令。传入配置数据目录下的实际任务路径。工具校验保留的 EPUB/PDF 是否能复现历史正文，匹配后才写入图片包。完成后重新下载 HTML。
 
 ```bash
 .runtime/api/bin/python -m scripts.backfill_document_images data/jobs/JOB_ID
 ```
+
+加 `--dry-run` 可核对原件、图片数量、目录和引用识别结果。正式补图加 `--include-presentation` 会同时保存通过原文哈希校验的目录、注释和上下标。覆盖前备份选定任务已有的 `reading/document-images.zip` 和 `reading/document-presentation.json`。已有音频中的引用号仍须重新合成受影响的分段才能去掉。
 
 English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their reading positions. Images are separate from narration. Reanalyze a retained import and submit a new job to apply reading-order corrections to audio. For image backfill, stop the service, back up any existing image bundle for the selected job, and point the command at the job in your configured data directory. Use `.runtime\api\Scripts\python.exe` on Windows. Backfill requires the saved source to reproduce the historical text. Download the HTML again to see the illustrations.
 

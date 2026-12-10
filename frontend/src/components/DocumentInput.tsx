@@ -187,6 +187,7 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
   {record?.state==='queued'||record?.state==='running'?<p role="status">{t('document.parsing')}</p>:null}
   {record?.state==='ready'?<section className="document-segmentation">
    <button type="button" className="document-split-toggle" aria-haspopup="dialog" onClick={()=>{setMode(preview?.segmentation_mode||mode);setTarget(preview?.target_section_chars||target);setSplitOpen(true)}}>{t('document.adjust')} · {t(preview?.segmentation_mode==='length'?'document.length':'document.auto')}</button>
+   {preview?.analysis_stale?<button type="button" disabled={busy} onClick={()=>void reanalyze()}>{t('document.narration.reanalyzeOlder')}</button>:null}
    {preview&&(preview.analysis_required||preview.narration_options)?<button type="button" aria-haspopup="dialog" onClick={()=>setNarrationDialog(true)}>{t(preview.analysis_required?'document.narration.enable':'document.narration.settings')}{preview.narration_options?' · '+(preview.narration_options.skip_enabled&&preview.narration_options.skip_kinds.length?t('document.narration.rules',{count:preview.narration_options.skip_kinds.length}):t('document.narration.keep')):''}</button>:null}
    <Modal title={t('document.adjust')} open={splitOpen} closeLabel={t('common.dialog.closeNamed',{title:t('document.adjust')})} onClose={()=>setSplitOpen(false)}>
    {summary?<p className="document-split-summary" role="status">{t(`document.segmentationSummary.${summary}`,{count:preview!.target_section_chars})}</p>:null}
