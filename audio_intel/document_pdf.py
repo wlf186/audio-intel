@@ -300,6 +300,7 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, read
                 surrounding = [abs(f['y']-row['y']) for f in lines if abs(f['y']-row['y']) > 1]
                 if not surrounding or min(surrounding) < 1.5 * row['size']:
                     continue
+            label = ' '.join(label.split())
             groups.setdefault((label, delta, round(vertical * 80), round(row['size'])), []).append((index, at, at+len(value)))
     for rows in groups.values():
         indices = {index for index, _, _ in rows}

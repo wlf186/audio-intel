@@ -12,6 +12,10 @@ Before migrating, stop the service and take a consistent SQLite snapshot. The mi
 
 The upgrade uses the existing API dependencies and SQLite schema. Reanalyze a retained import to update its navigation, annotations and images. A selected completed job can gain reading updates through the offline backfill, with its original audio and timing preserved.
 
+本次 PDF 解析更新覆盖图中文字的裁切、扫描图与图题的归属，以及上标引用号。旧 PDF 导入可在预览中重新分析。选定历史任务补图前，先核对 `--dry-run` 的原文匹配结果，再备份该任务已有的两个阅读附件。日志、音频、朗读计划和时间索引沿用历史任务记录。新规则通过重新分析和发起新合成应用到音频。
+
+This PDF analysis update recovers illustration lettering, preserves regular captions, and recognizes raised citation numbers. For selected completed jobs, confirm the source match with `--dry-run` and back up the existing reading attachments before publishing a backfill. Reanalyze the source and synthesize affected sections to update their audio.
+
 ## 文档阅读顺序与插图 / Document reading order and illustrations
 
 停服后使用 `./service.sh setup api`（原生 Windows 为 `service.cmd setup api`）同步 PDFium 依赖并重建前端。此项不改写现有导入和已生成音频。旧导入如需修正阅读顺序，重新分析原件并创建新的文档合成任务。选择为历史任务补图时，先备份已有的图片包（如存在），再按[有声书指南](DOCUMENT_TTS.md#有声书-html)执行离线工具。此项本身无需 SQLite 迁移；跨版本时仍需完成上面的导读迁移备份。

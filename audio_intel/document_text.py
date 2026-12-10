@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 VERSION = 3
 BOOK_VERSION = 6
+PDF_BOOK_VERSION = 7
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig", "no", "e.g", "i.e"}
@@ -439,7 +440,7 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
 
 
 def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False,
-            preserve_text: bool = False) -> dict[str, Any]:
+            preserve_text: bool = False, legacy_figure_text: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
@@ -483,7 +484,8 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                 if rendered is not None and media is not None:
                     try:
                         text, layout = page_images(rendered, number - 1, media, length, text, layout,
-                                                   legacy=legacy_text, preserve_text=preserve_text)
+                                                   legacy=legacy_text, preserve_text=preserve_text,
+                                                   legacy_figure_text=legacy_figure_text)
                     except (pypdfium2.PdfiumError, ValueError, OSError, IndexError):
                         media.omitted += 1
                 layouts.append(layout)
@@ -516,7 +518,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         analyze(result, layouts, reader=reader)
         from .document_pdf_structure import (linked_pdf_notes, linked_web_addresses, numbered_sections, recover_contents,
                                              recover_layout_headings, reject_furniture_headings, superscript_references,
-                                             warn_printed_page_gaps)
+                                             warn_printed_page_gaps, warn_unlinked_chapter_notes)
         reject_furniture_headings(result, layouts)
         recover_layout_headings(result, layouts, reader)
         recover_contents(result, layouts, reader)
@@ -531,6 +533,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                     linked_pdf_notes(result, reader, glyphs)
             except pypdfium2.PdfiumError:
                 pass
+        warn_unlinked_chapter_notes(result)
     else:
         text = decode_text(path.read_bytes())
         result = _markdown(text) if suffix in {".md", ".markdown"} else {"text": text, "headings": _plain_headings(text), "warnings": []}
@@ -539,7 +542,8 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    result["version"] = BOOK_VERSION if suffix in {".epub", ".pdf"} and not legacy_text else VERSION
+    book_versions = {".pdf": PDF_BOOK_VERSION, ".epub": BOOK_VERSION}
+    result["version"] = book_versions.get(suffix, VERSION) if not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
     if media is not None and media.omitted:
         result["warnings"].append(f"{media.omitted} images could not be included / {media.omitted} 处图片未能保留")

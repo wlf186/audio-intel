@@ -256,9 +256,68 @@ def recover_contents(document, layouts, reader):
         document['warnings'].append('Printed directory could not be fully resolved / 印刷目录部分条目无法可靠定位')
 
 
+_LAYOUT_MARKS = frozenset('\u0002\u00ad\u200b\ufeff\ufffe\ufe0e\ufe0f')
+_REFERENCE_PUNCTUATION = frozenset('.!?。！？’”\'"…,)）]】')
+_REFERENCE_NUMBER = re.compile(r'(?<![0-9])[0-9]{1,4}(?![0-9])')
+_FORMULA_END = re.compile(r'[=+×÷^√∑∫]\w{0,6}$')
+
+
+def _reference_chars(text):
+    """Return comparable characters, retaining their offsets in the input."""
+    breaks = {m.start() for m in re.finditer(r'-[ \t]*\r?\n(?=[ \t]*[A-Za-z])', text)}
+    return [(i, c) for i, c in enumerate(text) if i not in breaks and c not in _LAYOUT_MARKS and not c.isspace()]
+
+
+def _reference_offset(raw_text, start, end, canonical):
+    for radius in (18, 12, 8, 5):
+        lo, hi = max(0, start-radius), min(len(raw_text), end+radius)
+        key = raw_text[lo:hi]
+        if len(key) < end-start+4:
+            continue
+        pos = canonical.find(key)
+        if pos >= 0 and canonical.find(key, pos+1) < 0:
+            return pos+start-lo
+    return None
+
+
+def _raised_reference_glyphs(glyphs, text, compact, chars):
+    from bisect import bisect_left
+    from ctypes import byref, c_double
+    from functools import lru_cache
+
+    from pypdfium2 import raw
+
+    @lru_cache(maxsize=None)
+    def glyph(k):
+        ix = raw.FPDFText_GetCharIndexFromTextIndex(glyphs, chars[k][0])
+        x, y, matrix = c_double(), c_double(), raw.FS_MATRIX()
+        if (ix < 0 or not raw.FPDFText_GetCharOrigin(glyphs, ix, byref(x), byref(y))
+                or not raw.FPDFText_GetMatrix(glyphs, ix, matrix)):
+            return None
+        em = raw.FPDFText_GetFontSize(glyphs, ix) * (matrix.c**2 + matrix.d**2)**.5
+        left, _, right, _ = glyphs.get_charbox(ix)
+        return x.value, y.value, em, left, right
+
+    offsets = [at for at, _ in chars]
+    for match in _REFERENCE_NUMBER.finditer(text):
+        start = bisect_left(offsets, match.start())
+        end = start + len(match[0])
+        if not start or _FORMULA_END.search(compact[max(0, start-9):start]):
+            continue
+        preceding = glyph(start-1)
+        if not preceding or preceding[2] <= 0:
+            continue
+        baseline, em, right = preceding[1], preceding[2], preceding[4]
+        nums = [glyph(k) for k in range(start, end)]
+        if (any(g is None or not .16*em <= g[1]-baseline <= .85*em or not 0 < g[2] < .85*em
+                for g in nums) or not -.13*em <= nums[0][3]-right <= .8*em):
+            continue
+        yield start, end, int(match[0]), compact[start-1] in _REFERENCE_PUNCTUATION
+
+
 def superscript_references(document, pdf):
-    """Bare PDF digits need both smaller, raised glyphs and a matching source number."""
-    from pypdfium2 import PdfiumError, raw
+    """Corroborate small, raised glyphs with reference numbering and exact source offsets."""
+    from pypdfium2 import PdfiumError
 
     text = document['text']
     for title in re.finditer(r'(?im)^[ \t]*(?:sources|notes and references|资料来源)[ \t]*$', text):
@@ -271,59 +330,56 @@ def superscript_references(document, pdf):
     else:
         return
     offsets = document['page_offsets']
+    offered = {}
     for index, at in enumerate(offsets):
         if at >= title.start():
             break
         page_end = offsets[index+1] if index+1 < len(offsets) else title.start()
         page_text = text[at:min(page_end, title.start())]
-        candidates = [m for m in re.finditer(r'(?<=[.!?。！？’”])[)）\]】]*[ \t]*(?P<label>[0-9]{1,4})(?!\w|\.\d)', page_text)
-                      if int(m['label']) in labels]
-        if not candidates:
+        if not re.search(r'[0-9]', page_text):
             continue
+        source = _reference_chars(page_text)
+        canonical = ''.join(c for _, c in source)
         try:
             with closing(pdf[index]) as page, closing(page.get_textpage()) as glyphs:
                 raw_text = glyphs.get_text_range()
-                matches = list(re.finditer(r'\S', raw_text))
-                compact = ''.join(m[0] for m in matches)
-                for m in candidates:
-                    before = page_text[max(0, m.start()-36):m.start()]
-                    if re.search(r'\d[.,]$', before):
+                chars = _reference_chars(raw_text)
+                compact = ''.join(c for _, c in chars)
+                for start, end, number, punctuated in _raised_reference_glyphs(glyphs, raw_text, compact, chars):
+                    if number not in labels:
                         continue
-                    context = ''.join(before.split())[-18:]
-                    if len(context) < 4:
+                    pos = _reference_offset(compact, start, end, canonical)
+                    if pos is None:
                         continue
-                    needle = context + m['label']
-                    pos = compact.find(needle)
-                    if pos < 0 or compact.find(needle, pos+1) >= 0:
+                    low = source[pos][0]
+                    high = source[pos+end-start-1][0]+1
+                    if not re.fullmatch(r'[0-9]+', page_text[low:high]):
                         continue
-                    origin = pos + len(context)
-                    def glyph(k):
-                        return raw.FPDFText_GetCharIndexFromTextIndex(glyphs, matches[k].start())
-                    def box(k):
-                        char = glyph(k)
-                        return glyphs.get_charbox(char) if char >= 0 else (0, 0, 0, 0)
-                    def size(k):
-                        matrix = raw.FS_MATRIX()
-                        char = glyph(k)
-                        return (raw.FPDFText_GetFontSize(glyphs, char) * (matrix.c**2 + matrix.d**2)**.5
-                                if char >= 0 and raw.FPDFText_GetMatrix(glyphs, char, matrix) else 0)
-                    letters = [k for k in range(max(pos, origin-8), origin) if compact[k].isalpha()]
-                    normal = [box(k) for k in letters]
-                    vert = [box(k) for k in range(origin, origin+len(m['label']))]
-                    if len(normal) < 2:
-                        continue
-                    height = median(b[3]-b[1] for b in normal)
-                    baseline = median(b[1] for b in normal)
-                    em = median(size(k) for k in letters)
-                    if (height > 0 and vert[0][0] - box(origin-1)[2] < .8*height and
-                            all(b[1] > baseline+.21*height and
-                                (0 < size(origin+i) < .85*em if em else 0 < b[3]-b[1] < .89*height)
-                                for i, b in enumerate(vert))):
-                        document['annotations'].append(annotation(at+m.start('label'), at+m.end('label'), 'note_reference',
-                                                                  'raised_digits_with_source', page=index+1))
+                    offered[at+low] = (at+high, index+1, number, punctuated)
         except (PdfiumError, ValueError, IndexError):
             continue
+    confirmed = {number: at for at, (_,_,number,punctuated) in offered.items() if punctuated}
+    for at, (end, page, number, punctuated) in sorted(offered.items()):
+        if not punctuated:
+            left, right = confirmed.get(number-1), confirmed.get(number+1)
+            if not (number not in confirmed and (
+                    left is not None and right is not None and left < at < right
+                    or number == 1 and right is not None and at < right
+                    or number == max(labels) and left is not None and left < at)):
+                continue
+        document['annotations'].append(annotation(at, end, 'note_reference', 'raised_digits_with_source', page=page))
 
+
+def warn_unlinked_chapter_notes(document):
+    if any(a['kind'] == 'note_reference' for a in document['annotations']):
+        return
+    text = document['text']
+    for title in re.compile(r'(?im)^[ \t]*no[ \t]*tes[ \t]*$').finditer(text, len(text)//2):
+        tail = text[title.end():title.end()+12000]
+        starts = re.findall(r'(?m)^1[. \t]+[^\d\n][^\n]*\n(?:(?!^1[. \t]).*\n){0,8}?^2[. \t]+[^\d\n]', tail)
+        if len(starts) >= 2:
+            document['warnings'].append('Chapter endnote links need review / 分章尾注的正文引用需核对')
+            break
 
 def reject_furniture_headings(document, layouts):
     """Remove fallback headings in proven running heads or in book back matter."""

@@ -50,6 +50,7 @@
   }
   const message = value => { el('status').textContent = value }
   function reveal(node) {
+    node = el(node.dataset.picture) || node
     const box = node.getBoundingClientRect()
     if (box.top < 50 || box.bottom > document.querySelector('footer').getBoundingClientRect().top)
       node.scrollIntoView({block:'center'})
@@ -192,7 +193,7 @@
   el('prev').onclick=()=>move(-1)
   el('restart').onclick=()=>move(0)
   el('next').onclick=()=>move(1)
-  el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;(sections[index]?.querySelector('.active')||sections[index])?.scrollIntoView({block:'center'})}
+  el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;const node=sections[index]?.querySelector('.active')||sections[index];(el(node?.dataset.picture)||node)?.scrollIntoView({block:'center'})}
   el('undo').onclick=()=>{restore(returning);el('undo').disabled=true}
   el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden));save()}
   function menu(show){el('toc').classList.toggle('open',show);el('menu').setAttribute('aria-expanded',String(show));if(show)(el('toc').querySelector('[aria-current]')||directory[0]).focus();else el('menu').focus()}

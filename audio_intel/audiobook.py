@@ -63,7 +63,8 @@ def heading_extent(text, at, title):
     return None
 
 
-def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=()):
+def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=(),
+                image_text=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -77,7 +78,8 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                     omitted |= offset + cursor in skipped
                     cursor += 1
                 if cursor == len(text) or text[cursor] != char:
-                    return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors)
+                    return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors,
+                                       image_text)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -119,9 +121,16 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     cuts.update(markers)
     cuts.update(events)
     cuts.update(stops)
+    covered = sorted((max(0,a-offset), min(len(text),b-offset), identifier)
+                     for a,b,identifier in image_text if a < offset+len(text) and offset < b)
+    for a,b,_ in covered:
+        cuts.update((a,b))
     cuts = sorted(cuts)
     parts = []
     cue = 0
+    figure = 0
+    figure_cues = {}
+    visible_cues = set()
     active = Counter()
     closing = note_end = note_tag = None
     for a,b in zip(cuts,cuts[1:]):
@@ -141,17 +150,26 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                          '<aside class="note" aria-label="原书注释">')
         active.update(events[a])
         kinds = [kind for kind in STYLE_ORDER if active[kind] > 0]
-        value = escape(''.join(text[a:b].split()) if 'url' in kinds else text[a:b])
+        while figure < len(covered) and covered[figure][1] <= a:
+            figure += 1
+        hidden = figure < len(covered) and covered[figure][0] <= a < covered[figure][1]
         while cue < len(ranges) and ranges[cue][1] <= a:
             cue += 1
-        if cue < len(ranges) and ranges[cue][0] <= a:
+        at_cue = cue < len(ranges) and ranges[cue][0] <= a
+        value = '' if hidden else escape(''.join(text[a:b].split()) if 'url' in kinds else text[a:b])
+        if at_cue:
             _,_,start,end = ranges[cue]
-            value = f'<span tabindex="0" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}">{value}</span>'
-        if kinds:
+            timing = f'tabindex="0" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}"'
+            if hidden:
+                figure_cues.setdefault(start, (len(parts), timing, covered[figure][2]))
+            elif value.strip():
+                visible_cues.add(start)
+                value = f'<span {timing}>{value}</span>'
+        if kinds and value:
             tag = 'sup' if 'note_reference' in kinds else 'span'
             classes = ' '.join('book-'+kind for kind in kinds)
             value = f'<{tag} class="{classes}">{value}</{tag}>'
-        if 'note_reference' not in kinds and (tag := next((t for t in INLINE_TAGS if active[t] > 0), None)):
+        if value and 'note_reference' not in kinds and (tag := next((t for t in INLINE_TAGS if active[t] > 0), None)):
             value = f'<{tag}>{value}</{tag}>'
         parts.append(value)
         if b == note_end:
@@ -159,6 +177,10 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         if b == closing:
             parts.append('</h3>')
     parts.append(IMAGE_MARK * markers[len(text)])
+    for start, (part, timing, identifier) in figure_cues.items():
+        if start not in visible_cues:
+            parts[part] = (f'<span class="book-image-cue" {timing} data-picture="{identifier}" '
+                           f'aria-label="原图朗读位置"></span>')
     return ''.join(parts)
 
 
@@ -289,9 +311,11 @@ class Book:
                 heads.append((low + text.index(s['title']), s['title']))
             images = [image for image in self.images
                       if low <= image['offset'] < high or high == len(self.text) == image['offset']]
+            image_text = [(a,b,f'image-{i}-{j}') for j,image in enumerate(images)
+                          for a,b in image.get('text_ranges', [])]
             body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,(),heads,
                                [image['offset']-low for image in images],
-                               [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors)
+                               [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text)
             if chapter_heading:
                 tag = 'h1' if single else 'h2'
                 original = f'<h3 id="h{low}-{len(heads)-1}">'
@@ -305,10 +329,10 @@ class Book:
             if images:
                 with zipfile.ZipFile(self.image_path) as bundle:
                     parts = body.split(IMAGE_MARK)
-                    for part, item in zip(parts, images):
+                    for j, (part, item) in enumerate(zip(parts, images)):
                         yield part.encode()
                         mime = 'png' if item['name'].endswith('.png') else 'jpeg'
-                        yield (f'<img class="book-image" decoding="async" alt="{escape(item["alt"])}" '
+                        yield (f'<img class="book-image" id="image-{i}-{j}" decoding="async" alt="{escape(item["alt"])}" '
                                f'width="{item["width"]}" height="{item["height"]}" src="data:image/{mime};base64,').encode()
                         with bundle.open(item['name']) as image:
                             while block := image.read(3 * 65536):

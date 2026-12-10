@@ -91,6 +91,12 @@ def placements(archive: zipfile.ZipFile, text_hash: str, length: int) -> list[di
                 and all(type(image[k]) is int and 0 < image[k] <= MAX_SIDE for k in ("width", "height"))
                 and 0 < archive.getinfo(image["name"]).file_size <= MAX_SIDE**2 * 5):
             raise ValueError("Invalid image placement")
+        ranges = image.get("text_ranges", [])
+        if (not isinstance(ranges, list) or len(ranges) > 5000 or
+                any(not isinstance(pair, list) or len(pair) != 2 or
+                    any(type(at) is not int for at in pair) or not 0 <= pair[0] < pair[1] <= length
+                    for pair in ranges)):
+            raise ValueError("Invalid image text ranges")
     return images
 
 

@@ -244,6 +244,58 @@ def test_pdf_contents_continuation_resolves_body_headings(tmp_path):
     assert sum(a['kind']=='toc_locator' for a in parsed['annotations']) == 6
 
 
+def test_pdf_raised_reference_on_short_line_keeps_formula_and_adjacent_number(tmp_path):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    from audio_intel.document_text import extract
+
+    writer = PdfWriter()
+    body = [
+        'BT /F1 12 Tf 45 550 Td (The first observation.) Tj 4 Ts /F1 7 Tf (1) Tj 0 Ts ET',
+        'BT /F1 12 Tf 45 500 Td (Energy=mc) Tj 4 Ts /F1 7 Tf (2) Tj 0 Ts ET',
+        'BT /F1 12 Tf 45 450 Td (A final argument wraps onto a short line) Tj ET',
+        'BT /F1 12 Tf 45 435 Td (it.) Tj 4 Ts /F1 7 Tf (323) Tj 0 Ts ET',
+        'BT /F1 12 Tf 45 385 Td (The ordinary value is 85.323.) Tj ET',
+    ]
+    sources = [f'BT /F1 12 Tf 45 {540-18*i} Td ({value}) Tj ET' for i,value in enumerate((
+        'Sources', '1 First source.', '2 Second source.', '323 Later source.'))]
+    ns = NameObject
+    for commands in (body, sources):
+        page = writer.add_blank_page(400, 600)
+        font = DictionaryObject({ns('/Type'): ns('/Font'), ns('/Subtype'): ns('/Type1'), ns('/BaseFont'): ns('/Helvetica')})
+        page[ns('/Resources')] = DictionaryObject({ns('/Font'): DictionaryObject({ns('/F1'): font})})
+        stream = DecodedStreamObject()
+        stream.set_data(' '.join(commands).encode())
+        page[ns('/Contents')] = writer._add_object(stream)
+    source = tmp_path / 'raised.pdf'
+    writer.write(source)
+    parsed = extract(source, 5000, 10000)
+    text = parsed['text']
+    ranges = skipped_ranges(parsed, NarrationOptions())
+    assert [text[a:b] for a,b in ranges] == ['1', '323']
+    spoken = spoken_slice(text, 0, parsed['page_offsets'][1], ranges, reflow=False)
+    assert 'Energy=mc2' in spoken and 'it.323' not in spoken and '85.323' in spoken
+
+
+def test_figure_text_keeps_historical_cue_and_only_hides_present_picture():
+    from audio_intel.audiobook import OmittedRanges, marked_text
+
+    text = 'Narrated title.\nPrinted into the picture.\nAn ordinary caption.'
+    low = text.index('Printed')
+    high = text.index('\n', low)
+    chunks = ['Narrated title.', text[low:high], 'An ordinary caption.']
+    times = [[0, 100], [110, 200], [210, 300]]
+    text_html = marked_text(text, 0, chunks, times, 100, OmittedRanges([]))
+    assert 'Printed into the picture.' in text_html
+    picture_html = marked_text(text, 0, chunks, times, 100, OmittedRanges([]), images=[low],
+                               image_text=[(low, high, 'image-0-0')])
+    assert 'Printed into the picture.' not in picture_html and 'An ordinary caption.' in picture_html
+    assert 'data-at="1.100000" data-end="2.000000" data-picture="image-0-0"' in picture_html
+    combined = marked_text(text, 0, [text], [[0, 300]], 100, OmittedRanges([]), images=[low],
+                           image_text=[(low, high, 'image-0-0')])
+    assert 'class="book-image-cue"' not in combined and 'data-at="0.000000"' in combined
+
+
 def test_pdf_page_counter_joins_glyph_fragments():
     from audio_intel.document_pdf import analyze
 
@@ -262,6 +314,40 @@ def test_pdf_page_counter_joins_glyph_fragments():
     assert [parsed['text'][a['start']:a['end']] for a in parsed['annotations'] if a['kind']=='page_number'] == [
         '81', '82', '83', '84',
     ]
+
+
+def test_pdf_running_footer_spacing_variants_preserve_offsets():
+    from audio_intel.document_pdf import analyze
+
+    footers = ['ANOTHER  CHAPTER ·  127', 'THE BOOK · 128', 'ANOTHER CHAPTER · 129',
+               'THE BOOK · 130', 'ANOTHER  CHAPTER ·  131']
+    body = 'Ordinary body and page 129 in a sentence.'
+    pages = [f'{body}\n{footer}\n\n' for footer in footers]
+    offsets = [sum(map(len, pages[:i])) for i in range(len(pages))]
+    rows = [[dict(text=body, x=40, y=315, size=12, start=0, end=len(body), height=600, bottom=0),
+             dict(text=footer, x=50, y=28, size=8, start=len(body)+1, end=len(body)+1+len(footer), height=600, bottom=0)]
+            for footer in footers]
+    parsed = dict(text=''.join(pages), page_offsets=offsets, headings=[])
+    analyze(parsed, rows)
+    assert [parsed['text'][a['start']:a['end']] for a in parsed['annotations']
+            if a['kind']=='running_header_footer'] == footers[2::2]
+
+
+def test_scan_crop_preserves_prose_and_skewed_multiline_caption():
+    from audio_intel.document_pdf_images import _scan_captions, _scan_crop
+
+    box = (80, 120, 480, 500)
+    rows = [
+        dict(text='This paragraph introduces the following diagram and stays in the narration.', start=0, x=82, y=488, size=10),
+        dict(text='FIGURE 20. The beginning', start=100, x=300, y=230, size=9),
+        dict(text='of the caption,', start=130, x=405, y=228, size=9),
+        dict(text='with a continuation', start=150, x=300, y=216, size=9),
+        dict(text='Garbled graphic label', start=180, x=200, y=210, size=9),
+        dict(text='on the last line.', start=210, x=301, y=203, size=9),
+    ]
+    captions = _scan_captions(rows, box)
+    assert captions == {100, 130, 150, 210}
+    assert _scan_crop(box, [(rows[0], (82, 487, 460, 494))], captions) == (80, 120, 480, 486)
 
 
 def test_epub_chapter_note_after_parenthesis_and_formula_superscript():

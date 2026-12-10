@@ -205,7 +205,7 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
 
-EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。扫描正文页可按图题和文字布局裁出可核实的插图。朗读使用正文和普通图题。选段 HTML 只包含对应分段的图片，离线也可查看。
+EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。PDF 已绘入插图的字样随原图显示，能确认属于插图的文字层或 OCR 不再重复进入正文和朗读。普通图题及邻近段落仍进入朗读。引用号按字形及来源编号识别。扫描原件缺少可靠的脚注标记时，系统保留提取文本，并在能识别分章尾注时提示核对。选段 HTML 只包含对应分段的图片，离线也可查看。
 
 对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。要为旧任务补图，停服并备份目标任务已有的 `reading/document-images.zip`（如存在），然后使用下列命令。传入配置数据目录下的实际任务路径。工具校验保留的 EPUB/PDF 是否能复现历史正文，匹配后才写入图片包。完成后重新下载 HTML。
 
@@ -213,9 +213,9 @@ EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独�
 .runtime/api/bin/python -m scripts.backfill_document_images data/jobs/JOB_ID
 ```
 
-加 `--dry-run` 可核对原件、图片数量、目录和引用识别结果。正式补图加 `--include-presentation` 会同时保存通过原文哈希校验的目录、注释和上下标。覆盖前备份选定任务已有的 `reading/document-images.zip` 和 `reading/document-presentation.json`。已有音频中的引用号仍须重新合成受影响的分段才能去掉。
+加 `--dry-run` 可核对原件、图片数量、目录和引用识别结果。正式补图加 `--include-presentation` 会同时保存通过原文哈希校验的目录、注释和上下标。覆盖前备份选定任务已有的 `reading/document-images.zip` 和 `reading/document-presentation.json`。补图后，原图内的字样仅显示在图片中，历史朗读位置仍可跳转。重新分析并合成受影响的分段才能更新已录入的引用号或图中文字。
 
-English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their reading positions. Images are separate from narration. Reanalyze a retained import and submit a new job to apply reading-order corrections to audio. For image backfill, stop the service, back up any existing image bundle for the selected job, and point the command at the job in your configured data directory. Use `.runtime\api\Scripts\python.exe` on Windows. Backfill requires the saved source to reproduce the historical text. Download the HTML again to see the illustrations.
+English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their reading positions. PDF lettering printed as part of an illustration stays in the image. Narration includes regular captions and paragraphs. PDF reference numbers are identified using glyph geometry and corroborating source numbering. Reanalyze a retained import and submit a new job to apply these corrections to audio. For image backfill, stop the service, back up the selected job's reading attachments, and point the command at the job in your configured data directory. Use `.runtime\api\Scripts\python.exe` on Windows. Backfill matches the historical text hash, preserves recorded audio and cue times, and updates newly opened or downloaded HTML.
 
 ### 英文句间空白 / English sentence spacing
 

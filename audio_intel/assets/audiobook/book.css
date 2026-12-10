@@ -20,6 +20,8 @@ article :is(.book-bibliography,.book-book_index){font-size:.92em}
 [data-at]{cursor:pointer}
 [data-at].active{background:var(--reader-mark);box-shadow:-3px 0 var(--green);border-radius:2px}
 [data-at].picked{outline:1px dashed var(--green)}
+.book-image-cue:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.book-image-cue:focus::before{content:attr(aria-label);display:inline-block;padding:.15em .55em;color:var(--green)}
 button,select,input{font:inherit;color:inherit}
 button,select{cursor:pointer;border:0;background:var(--reader-paper);min-height:44px;padding:0 10px}
 button:hover,nav a:hover{text-decoration:underline}

@@ -1,7 +1,10 @@
 """Place and rasterize independently bounded illustrations from PDF pages."""
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import closing
+from difflib import SequenceMatcher
+from itertools import islice
 import math
 import re
 
@@ -10,8 +13,10 @@ from pypdfium2 import raw
 
 from .document_images import MAX_SIDE
 from .document_pdf import _baseline_groups, _edit_rows
+from .document_pdf_structure import title_key
 
-CAPTION = re.compile(r'^\s*(?:图\s*\d|fig(?:ure)?\.?\s+(?:\d|[IVXLCDM]+[-–]|[A-Z]-))', re.I)
+CAPTION = re.compile(r'^\s*(?:[图圖]\s*\d|fig(?:ure)?\.?\s+(?:\d|[IVXLCDM]+[.\-–]|[A-Z]-))', re.I)
+SCAN_CAPTION = re.compile(r'^f[i1l][glc][ul][r][a-z]?\d', re.I)
 OBJECT_TYPES = [raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM, raw.FPDF_PAGEOBJ_PATH]
 MAX_OBJECTS = 5000
 
@@ -82,8 +87,6 @@ def _artwork_regions(bbox, rows, paths, scanned, *, first_page):
 
 
 def _regions(page, bbox, rows, *, first_page=False):
-    from itertools import islice
-
     objects = list(islice(page.get_objects(OBJECT_TYPES, max_depth=8), MAX_OBJECTS + 1))
     if len(objects) > MAX_OBJECTS:
         raise ValueError("Too many PDF graphics objects")
@@ -166,7 +169,157 @@ def text_bounds(document, index, rows):
     return result
 
 
-def page_images(document, index, writer, offset, text, rows, *, legacy, preserve_text=False):
+def _scan_text_bounds(tokens, row):
+    """Match a pypdf run that PDFium may expose as several OCR objects."""
+    key = ''.join(row['text'].split())
+    matches = []
+    for index, (_, box) in enumerate(tokens):
+        if abs(box[0]-row['x']) > 4 or not box[1]-5 <= row['y'] <= box[3]+5:
+            continue
+        consumed = 0
+        boxes = []
+        for value, bounds in islice(tokens, index, None):
+            if (not bounds[1]-5 <= row['y'] <= bounds[3]+5 or
+                    not key.startswith(value, consumed)):
+                break
+            boxes.append(bounds)
+            consumed += len(value)
+            if consumed == len(key):
+                matches.append(_union(boxes))
+                break
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def _contains_text(region, bounds):
+    left, bottom, right, top = bounds
+    # An invisible OCR glyph can have advance width without a painted height.
+    bounds = (left, bottom, right, max(bottom+.01, top))
+    return _area(bounds) and _area(_intersection(bounds, region)) >= .98*_area(bounds)
+
+
+def _scan_captions(rows, box):
+    x0, y0, x1, y1 = box
+    lines = _baseline_groups([r for r in rows if x0-5 <= r['x'] < x1 and y0-2 <= r['y'] <= y1])
+    found = set()
+    for index, group in enumerate(lines):
+        for first in group:
+            label = first['text']
+            rest = ' '.join(row['text'] for row in group if row['x'] >= first['x'])
+            if not (CAPTION.match(rest) or label.casefold().rstrip('.') == 'figure' or
+                    SCAN_CAPTION.match(title_key(rest))):
+                continue
+            x, y = first['x'], first['y']
+            step = 1.85 * max(8, first['size'])
+            for lower in lines[index+1:]:
+                if y - lower[0]['y'] > step or first['y'] - lower[0]['y'] > 8*step:
+                    break
+                follow = next((r for r in lower if x-14 <= r['x'] and
+                               (r['x'] <= x+38 or re.match(r'^\(.\)', r['text']))), None)
+                if follow is not None:
+                    y = follow['y']
+            slant = max(3., .55*first['size'])
+            found.update(r['start'] for r in rows if x-14 <= r['x'] < x1 and
+                         y-slant <= r['y'] <= first['y']+slant)
+            break
+    return found
+
+
+def _scan_crop(box, pairs, captions):
+    """Keep normal page prose that crosses the padded edge of a segmented scan image."""
+    x0, y0, x1, y1 = box
+    for row, bounds in pairs:
+        if (row['start'] in captions or bounds[0] > x0 + .13*(x1-x0) or
+                bounds[2]-bounds[0] < .65*(x1-x0) or len(re.findall(r'[^\W\d_]{2,}', row['text'])) < 8):
+            continue
+        if 0 < y1-bounds[1] <= 1.8*row['size']:
+            y1 = min(y1, bounds[1]-1)
+        if 0 < bounds[3]-y0 <= 1.8*row['size']:
+            y0 = max(y0, bounds[3]+1)
+    return (x0, y0, x1, y1) if y1-y0 >= 15 else box
+
+
+def _figure_text(page, bbox, rows, regions):
+    """Identify the text layer of printed artwork and separately positioned scan images."""
+    objects = list(islice(page.get_objects(OBJECT_TYPES, max_depth=2), MAX_OBJECTS+1))
+    if len(objects) > MAX_OBJECTS:
+        return {}
+    raster = [_intersection(_bounds(o), bbox) for o in objects if o.type == raw.FPDF_PAGEOBJ_IMAGE
+              and min(o.get_px_size()) >= 12]
+    scanned = any(_area(rect) >= .8*_area(bbox) for rect in raster)
+    outlines = [_bounds(o) for o in objects if o.type == raw.FPDF_PAGEOBJ_PATH and o.level == 0
+                and raw.FPDFPath_CountSegments(o) >= 15]
+    if not (scanned or outlines):
+        return {}
+    with closing(page.get_textpage()) as tp:
+        tokens = [(o.extract().strip(), _bounds(o)) for o in
+                  islice(page.get_objects([raw.FPDF_PAGEOBJ_TEXT], max_depth=2, textpage=tp), MAX_OBJECTS+1)]
+    if len(tokens) > MAX_OBJECTS:
+        return {}
+    exact_tokens = defaultdict(list)
+    flat_tokens = []
+    for value, box in tokens:
+        if value and _area(box):
+            exact_tokens[value].append(box)
+            if box[3]-box[1] < .35:
+                flat_tokens.append((title_key(value), box))
+    scan_tokens = [(''.join(value.split()), box) for value, box in tokens if value] if scanned else []
+    height = bbox[3]-bbox[1]
+    body = [r for r in rows if bbox[1]+.13*height < r['y'] < bbox[3]-.13*height]
+    illustration_page = (len(regions) == 1 and len(body) <= 8
+                         and sum(len(r['text']) for r in body) <= 240)
+    pairs = []
+    for row in rows:
+        if not scanned and not bbox[1]+.13*height < row['y'] < bbox[3]-.13*height:
+            continue
+        exact = [b for b in exact_tokens.get(row['text'], ())
+                 if abs(b[0]-row['x']) <= 4 and b[1]-5 <= row['y'] <= b[3]+5]
+        if not exact and scanned and (bounds := _scan_text_bounds(scan_tokens, row)) is not None:
+            exact = [bounds]
+        elif not exact and flat_tokens and len(key := title_key(row['text'])) >= 6:
+            # An accessible text layer can corrupt individual letters even
+            # while its nearly flat glyph box still uniquely locates the row.
+            exact = [b for value,b in flat_tokens
+                     if abs(b[0]-row['x']) < 1 and abs(b[1]-row['y']) < 1
+                     and SequenceMatcher(None, key, value).ratio() >= .87]
+        if len(exact) == 1:
+            pairs.append((row, exact[0]))
+    result = {}
+    for index, (box, form) in enumerate(regions):
+        if form:
+            continue  # Keep the established Form extraction path below.
+        owned = []
+        captions_in_image = []
+        artwork = []
+        isolated_raster = scanned and any(
+            _area(rect) < .8*_area(bbox) and _area(_intersection(rect, box)) >= .99*max(_area(box), _area(rect))
+            for rect in raster)
+        captions = _scan_captions(rows, box) if isolated_raster else set()
+        if isolated_raster:
+            box = _scan_crop(box, pairs, captions)
+        x0, y0, x1, y1 = box
+        for row, bounds in pairs:
+            if isolated_raster and _contains_text(box, bounds):
+                (captions_in_image if row['start'] in captions else owned).append(row)
+            elif not scanned and not CAPTION.match(row['text']) and 0 < bounds[3]-bounds[1] < .35 and (
+                    (illustration_page or x0-35 <= bounds[0] < x1+35)
+                    and bounds[3] >= y0-.24*height and bounds[1] <= y1+.10*height):
+                drawing = [b for b in outlines if b[1]-1 <= bounds[1] <= b[3]+1
+                           and b[0]-6 <= bounds[0] and bounds[2] <= b[2]+6 and b[3]-b[1] < .12*height]
+                if drawing or _area(_intersection(bounds, box)) >= .98*_area(bounds):
+                    owned.append(row)
+                    artwork.extend(drawing)
+        if owned or captions_in_image or box != regions[index][0]:
+            if artwork:
+                x0,y0,x1,y1 = _union([box,*artwork])
+                box = _intersection((x0-2,y0-2,x1+2,y1+2),bbox)
+            result[index] = box, owned, captions_in_image
+    return result
+
+
+def page_images(document, index, writer, offset, text, rows, *, legacy, preserve_text=False,
+                legacy_figure_text=False):
     """Use page and text geometry in the same unrotated coordinate space."""
     with closing(document.get_page(index)) as page:
         if page.get_rotation():
@@ -182,14 +335,27 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
                 if hasattr(writer, 'uncertain_pages'):
                     writer.uncertain_pages.append(index+1)
             return text, rows
+        groups = _figure_text(page, bbox, rows, regions)
         written = []
-        for box, vector in regions:
+        for position, (box, vector) in enumerate(regions):
+            box, owned, baked_captions = groups.get(position, (box, (), ()))
             x0, y0, x1, y1 = box
             below = [r for r in rows if r['y'] <= y0 + 1 and r['x'] < x1 + 4]
             caption = next((r['text'] for r in below if CAPTION.match(r['text'])
                             and 0 <= y0 - r['y'] <= 2.7 * r['size'] and r['x'] >= x0 - 48), '')
             following = min(below, key=lambda r: (-r['y'], r['x']), default=None)
             at = text.rfind('\n', 0, following['start']) + 1 if following else len(text)
+            if owned:
+                at = min(at, min(r['start'] for r in owned))
+                # An illustration page may store its physically lower footer
+                # first in the PDF content stream. Anchor the picture before it.
+                owned_starts = {r['start'] for r in owned}
+                margin = bbox[1] + .13*(bbox[3]-bbox[1])
+                if all(r['start'] in owned_starts or r['y'] < margin for r in rows):
+                    at = min(at, *(r['start'] for r in rows))
+                at = text.rfind('\n', 0, at)+1
+                if not caption and not any('\ufffd' in r['text'] for r in owned):
+                    caption = ' '.join(r['text'] for r in sorted(owned, key=lambda r: r['start']))
             if index == 0 and _area(box) >= .80*_area(bbox):
                 at = 0
             scale = min(2., MAX_SIDE / max(x1-x0, y1-y0))
@@ -198,15 +364,23 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
                 image = bitmap.to_pil()
                 lo, hi = image.convert('L').resize((48, 48)).getextrema()
                 if hi-lo >= 20 and writer.add(image, offset + at, caption, photo=not vector):
-                    written.append((box, vector))
-        if not legacy and not preserve_text and any(vector for _, vector in written):
+                    written.append((writer.images[-1], box, vector, owned, baked_captions))
+        removed = set()
+        if not legacy and not preserve_text and any(vector for _,_,vector,_,_ in written):
             # Captions and body text stay in the narration. In a vector figure
             # only text with a reliable full-object match is display-only.
-            removed = _inside_rows(page, [box for box, vector in written if vector], rows)
-            edits = [(r['start'], r['end'], '', None) for r in rows if r['start'] in removed]
-            if edits:
-                for image in writer.images[-len(written):]:
-                    local = image['offset'] - offset
-                    image['offset'] -= sum(max(0, min(local, end)-start) for start, end, _, _ in edits)
-                text, rows = _edit_rows(text, rows, edits, removed)
+            removed = _inside_rows(page, [box for _,box,vector,_,_ in written if vector], rows)
+        if not legacy and not preserve_text and not legacy_figure_text:
+            removed.update(r['start'] for _,_,_,owned,_ in written for r in owned)
+        edits = [(r['start'], r['end'], '', None) for r in rows if r['start'] in removed]
+        def mapped(at):
+            return offset + at - sum(max(0, min(at, end)-start) for start,end,_,_ in edits)
+        for image,_,_,owned,baked_captions in written:
+            image['offset'] = mapped(image['offset']-offset)
+            hidden = sorted({(mapped(r['start']), mapped(r['end'])) for r in (*owned,*baked_captions)
+                             if r['start'] not in removed})
+            if hidden:
+                image['text_ranges'] = hidden
+        if edits:
+            text, rows = _edit_rows(text, rows, edits, removed)
         return text, rows

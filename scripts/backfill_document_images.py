@@ -27,12 +27,14 @@ def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, i
     if not dry_run:
         reading.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=None if dry_run else reading) as temporary:
-        modes = ((False, True), (False, False), (True, True)) if source.suffix == '.pdf' else ((False, True),)
-        for legacy, preserve in modes:
+        modes = ((False, True, False), (False, False, True), (False, False, False), (True, True, False))
+        if source.suffix != '.pdf':
+            modes = modes[:1]
+        for legacy, preserve, legacy_figures in modes:
             pending = Path(temporary) / "images.zip"
             with ImageBundle(pending, archive_limit) as media:
                 parsed = extract(source, max_chars, archive_limit, media=media, legacy_text=legacy,
-                                 preserve_text=preserve)
+                                 preserve_text=preserve, legacy_figure_text=legacy_figures)
                 if parsed["text_hash"] == checksum:
                     media.finish(checksum)
             if parsed["text_hash"] == checksum:
