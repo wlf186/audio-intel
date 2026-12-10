@@ -21,9 +21,16 @@ chapter=''.join(lines)+'\\n'+'\\n'.join(aux)
 kinds=['note_reference','note_body','page_number','running_header_footer','toc_locator','url','bibliography','book_index']
 annotations=[dict(start=chapter.index(t),end=chapter.index(t)+len(t),kind=kind) for t,kind in zip(aux,kinds)]
 source=chapter*2
+reference_start=len(source)
+read_only=[]
+if len(sys.argv)>2:
+    reference='参考书目\\n\\n原书资料条目。'
+    source+=reference
+    read_only.append(dict(id='reference',start=reference_start,end=len(source),title='参考书目'))
+    annotations.append(dict(start=reference_start,end=len(source),kind='bibliography'))
 ids=['one','two']
 (root/'input/document.txt').write_text(source,encoding='utf-8')
-(root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1],level=2)],'annotations':annotations,'narration_options':{'skip_enabled':True}}),encoding='utf-8')
+(root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1],level=2)],'annotations':annotations,'narration_options':{'skip_enabled':True},'read_only_sections':read_only}),encoding='utf-8')
 with ImageBundle(root/'input/document-images.zip', 1024**2) as images:
     images.add(Image.new('RGB', (1400, 1000), 'lightblue'), len(lines[0]), '测试插图')
     images.finish(hashlib.sha256(source.encode()).hexdigest())
@@ -139,6 +146,36 @@ for(const width of [390,1440])test('offline audiobook playback and resume at '+w
    expect(box!.height).toBeGreaterThanOrEqual(44)
  }
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+ expect(errors).toEqual([])
+})
+
+for(const width of [390,1280])test('read-only references stay searchable without a playback track at '+width,async({page,context},info)=>{
+ const file=info.outputPath('book-with-references.html')
+ execFileSync(python,['-c',fixture,file,'references'],{cwd:root})
+ const errors:string[]=[]
+ page.on('pageerror',error=>errors.push(error.message))
+ page.on('console',message=>{if(message.type()==='error')errors.push(message.text())})
+ await context.setOffline(true)
+ await page.setViewportSize({width,height:844})
+ await page.goto(pathToFileURL(file).href)
+ const material=page.locator('main section:not([data-id])')
+ await expect(material).toContainText('原书资料条目。')
+ await expect(material.locator('.chapter,[data-at]')).toHaveCount(0)
+ await expect(page.locator('main section[data-id]')).toHaveCount(2)
+ if(width===390)await page.locator('#menu').click()
+ await page.getByRole('link',{name:'参考书目 · 仅阅读'}).click()
+ await expect(page.locator('#toc [aria-current]')).toHaveText('参考书目 · 仅阅读')
+ await expect(page.locator('#toc .listening')).toHaveCount(0)
+ await expect(page.locator('audio')).toHaveJSProperty('paused',true)
+ await page.getByRole('button',{name:'全文搜索',exact:true}).click()
+ await page.locator('#search-query').fill('原书资料条目')
+ await expect(page.locator('#search-results li')).toHaveCount(1)
+ await page.locator('#search-results button').click()
+ await expect(page.locator('#toc [aria-current]')).toHaveText('参考书目 · 仅阅读')
+ await expect(page.locator('audio')).toHaveJSProperty('paused',true)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ await page.emulateMedia({media:'print'})
+ await expect(material).toBeVisible()
  expect(errors).toEqual([])
 })
 

@@ -151,7 +151,7 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 ## 辅助文本与自然停顿 / Narration annotations and pauses
 
-新解析保留完整提取正文，并记录辅助文本和语义边界；不从预览原文中删除字符。默认跳过 `page_number`（页码）、`note_reference`（脚注／引用标记）、`note_body`（脚注正文）、`running_header_footer`（重复页眉页脚）、`toc_locator`（目录点线与定位页码）和 `url`（可见网址）。参考书目和书末索引可选跳过。网页提供总开关和类别多选，默认类别以能力接口为准；不提供逐项编辑。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式仍保留原位置，以辅助样式标明不朗读内容。
+新解析保留完整提取正文，并记录辅助文本和语义边界。当前朗读规则默认跳过八类已识别的辅助文本：页码、脚注／引用标记、脚注正文、重复页眉页脚、目录点线与定位页码、可见网址、参考书目和书末索引。可在「朗读处理」里取消勾选想听的类别。浏览器预览和 HTML 保留所选分段的文字。连续阅读把页码移至段后辅助标记，引用显示为上标，脚注正文显示为注释。原文换行模式在原有位置标明不朗读内容。
 
 有声书 HTML 按相同的八类标记排版。引用号使用较小的上标。脚注正文保留在原文附近，全段跳读的注释可用「原书注释」展开。页边文字、目录定位码和网址使用次要样式，资料来源和索引采用紧凑排版。标记和脚注随阅读字号缩放。
 
@@ -161,7 +161,7 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 English: Audiobook HTML styles all eight narration annotation categories. References appear as small superscripts, and fully skipped note bodies can be expanded in place. Verified EPUB references link to their notes, including in standalone chapter HTML. PDF layout evidence guides the reading order of margins, columns and illustrations. Verified formula scripts are rendered as superscripts or subscripts and included in narration plans.
 
-PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记需要引用关系等依据。仅有数字、方括号或较小字号不充分。普通数字、金额、日期、列表、表格及参考文献条目默认保留。不能可靠判断的内容继续朗读，可通过 API 纠正。文本 PDF 的排版折行和跨页续句连接；真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
+PDF 页码需要页边位置和相邻页面编号规律等证据。引用标记需要引用关系等依据。默认朗读普通数字、金额、日期、列表、表格和无法可靠分类的参考文献条目。可通过 API 纠正识别结果。文本 PDF 的排版折行和跨页续句连接。真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
 
 新文档默认开启自然停顿：段落增加约 350 ms，章节增加约 700 ms，标题与正文之间增加约 350 ms；长段落内普通生成块保留 180 ms 间隔。重合边界不累加，换页本身不增加段落停顿。这些是新增静音量，模型自身的停顿仍保留。关闭自然停顿恢复原有分块间隔，不关闭辅助文本过滤。跨章节音频文件的停顿写入前一文件末尾，整本最后不补停顿，完整 MP3 下载不重复添加。
 
@@ -184,7 +184,7 @@ PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记�
 
 旧导入显示 `analysis_required`，仍能按旧规则合成。点击“重新分析文档”，或发送带 `Idempotency-Key` 的 `POST /api/v1/tts/document-imports/{id}/reanalyze`，复用保留的源文件生成新解析；首次接受 202，同键重放 200，活动解析冲突 409，准入受限 429。分析期间不能新建该文档任务。失败保留上次成功解析，`metadata.reanalysis_error` 提供可重试错误；源文件缺失需重新上传。成功后须重新预览。
 
-已有朗读规则但解析较旧的 PDF 和 EPUB，预览会返回 `analysis_stale: true` 并提供「用新版规则重新分析」。新版保留 EPUB 的上下标展示。印刷页码跳号和暂时无法可靠裁出的扫描图表会在预览中标示原书 PDF 页。
+已有朗读规则但解析较旧的 PDF 和 EPUB，预览会返回 `analysis_stale: true` 并提示解析版本。需要更新时，在「朗读处理」里选择「重新分析文档」。新版保留 EPUB 的上下标展示。印刷页码跳号和暂时无法可靠裁出的扫描图表会在预览中标示原书 PDF 页。
 
 新任务保存 v2 内部快照，包括原文、标记、设置和确定的生成块／停顿计划；现有结果契约保持兼容。重试使用任务快照及已完成章节，不重新读取文档库，不将新规则应用到历史任务或音频。网页文档草稿增加朗读选项并升级到 v3，仍使用同一 `sessionStorage` 键与原有保存／清理期限；不新增长期浏览器偏好。
 
@@ -197,7 +197,7 @@ PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记�
 .runtime/api/bin/python scripts/tts_document.py book.pdf --no-skip --no-natural-pauses --device gpu
 ```
 
-English: New imports retain the complete extracted source and annotate high-confidence page numbers, note/citation markers, note bodies, recurring headers/footers and table-of-contents locators, skipped by default. Ordinary numeric content and bibliography entries remain spoken. The browser offers category checkboxes and a natural-pause toggle; source-range overrides are API-only and bound to the analysis revision. PDF layout wraps and page continuations are distinct from paragraph breaks. Natural pauses add 350 ms at paragraphs and 700 ms at chapters; ordinary chunk gaps stay 180 ms. Reanalysis is explicit and uses the retained source, preserves the previous successful parse on failure, and never rewrites historical jobs/audio. Snapshot v2 freezes the narration plan for retries. Draft storage remains session-scoped. See the JSON and CLI examples above for request shape, offset units and opt-outs.
+English: New imports retain the complete extracted source and skip all eight recognized auxiliary categories by default, including bibliography and index. Clear a category to read it aloud. Ordinary numbers and material without a reliable classification remain in the narration. The browser offers category checkboxes and a natural-pause toggle. Source-range overrides are API-only and bound to the analysis revision. PDF layout wraps and page continuations are distinct from paragraph breaks. Natural pauses add 350 ms at paragraphs and 700 ms at chapters, with ordinary chunk gaps of 180 ms. Reanalysis uses the retained source and preserves the last successful parse on failure. Snapshot v2 freezes the narration plan for playback and retries. Draft storage remains session-scoped.
 
 在文档工作区，「调整分段」与「朗读处理」并排显示。已解析文档可在朗读设置底部重新分析，旧版文档可通过「启用朗读处理」进入。设置中显示整份文档识别到的数量；选段栏与提交区显示所选片段的原文及朗读字符数。连续阅读中的「原书第 … 页」指文档页码，预览翻页按当前分段的文本窗口计算。
 
@@ -210,10 +210,12 @@ The document toolbar opens segmentation and narration settings in separate dialo
 阅读器支持全文搜索、插图放大、目录定位和打印。使用 Tab 可跳到播放器或进入每章的朗读片段，再用方向键在片段间移动。选择目录中的一章后，可从所选位置开始播放。听完整本后，播放器提供「重听」。整本 HTML 和分章 ZIP 的预计大小包含文字、图片和内嵌音频。
 
 - **使用新版阅读器**。重新打开已完成任务的有声书，或重新下载 HTML。播放器使用任务已有的音频和时间索引，旧录音中读过的注号仍会听到。
-- **更新已导入的原件解析**。选择「用新版规则重新分析」或在朗读处理里选择「重新分析文档」。解析完成后查看正文和辅助文本，核对并确认选段。
+- **更新已导入的原件解析**。在「朗读处理」里选择「重新分析文档」。解析完成后查看正文和辅助文本，核对并确认选段。
 - **更新朗读音频**。用确认后的选段和新版朗读设置提交新的文档合成任务。新任务按当前预览生成音频。
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
+
+选择全部可朗读分段时，独占分段且整段跳读的参考书目和索引会作为仅阅读章节按原书顺序呈现在整书 HTML 的正文和目录中，也可以搜索和打印。整书分章 ZIP 会额外附上 `reference-material.html`。单章和只选部分章节的 HTML 保留所选章节范围内的资料。仅阅读章节不生成音轨，文件大小估算包含这些资料。
 
 EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。PDF 已绘入插图的字样随原图显示，能确认属于插图的文字层或 OCR 不再重复进入正文和朗读。普通图题及邻近段落仍进入朗读。引用号按字形及来源编号识别。扫描原件缺少可靠的脚注标记时，系统保留提取文本，并在能识别分章尾注时提示核对。选段 HTML 只包含对应分段的图片，离线也可查看。
 
@@ -236,7 +238,7 @@ New jobs preserve whitespace between sentences packed into the same chunk. To ap
 
 ### 朗读规则 v2 与重复文档
 
-新解析默认跳过可靠识别的页码、注号、脚注、重复页眉页脚以及目录条目的点线与定位页码。参考书目和书末索引可单独选择跳过。新增类别分别为 `running_header_footer`、`toc_locator`、`bibliography`、`book_index`。跳读仅作用于朗读计划；预览保留提取原文。PDF 可直接打开且允许文本提取或辅助读取时可导入。
+朗读规则 v2 增加了 `running_header_footer`、`toc_locator`、`bibliography` 和 `book_index` 四类识别。当前默认勾选以能力接口为准。PDF 可直接打开且允许文本提取或辅助读取时可导入。
 
 上传前按文件字节计算 SHA-256。文件改名后仍可复用已有记录，重新解析只访问服务器保留的原件。CLI 示例：`python scripts/tts_document.py manuscript.epub --reanalyze --preview-only`。
 

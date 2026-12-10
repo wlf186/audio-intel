@@ -618,7 +618,7 @@ Verified PDF contents destinations and EPUB chapter links can supply automatic s
 
 The typed section response is stable before and after executor initialization: `index` is the original document section number, `position` is the selected job order, and `start/end` and their `start_offset/end_offset` aliases address the canonical text. The response includes `char_count`, `basis`, optional page bounds, `state`, `retries`, `artifact` and `updated_at`. A section with recorded gaps includes their one-based chunk positions in `missing_chunks`. Retry reuses its verified chunks. Completed chapters support authenticated `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio` byte ranges (206), even before the full job succeeds.
 
-Document narration accepts `narration_options` as a JSON object in segmentation preview and a JSON form string in document submission. New v3 analyses skip visible URLs by default alongside the other configured categories. For older imports, explicitly reanalyze with an `Idempotency-Key` to use the URL category. See [narration options and examples](DOCUMENT_TTS.md#辅助文本与自然停顿--narration-annotations-and-pauses).
+Document narration accepts `narration_options` as a JSON object in segmentation preview and a JSON form string in document submission. For current v3 analyses, the default skips all eight recognized categories, including `bibliography` and `book_index`. Supply explicit `skip_kinds` to customize which categories are skipped. For older imports, reanalyze with an `Idempotency-Key` to use the current defaults. See [narration options and examples](DOCUMENT_TTS.md#辅助文本与自然停顿--narration-annotations-and-pauses).
 
 New document jobs persist server-owned `request.document.audio_metadata`; callers cannot supply it. All section downloads and the complete MP3 share the album, using the saved document title, voice/person name and UTC creation minute; selected section order supplies track numbers. Historical jobs are not automatically retagged. See [album rules and the offline single-job tool](DOCUMENT_TTS.md#下载音频的专辑标签--downloaded-audio-album-tags).
 
@@ -636,6 +636,8 @@ HTML readers accept `locale=zh-CN` (default) or `locale=en` for the controls. Bo
 | `html_complete` | Standalone HTML with all selected chapters and their audio |
 | `html_sections` | ZIP containing independent chapter HTML files with embedded audio |
 | `html_section` | Standalone chapter HTML. Supply `section_id` from `result.document.sections[].id` |
+
+When a new job includes all speakable sections, `reader` and `html_complete` keep fully skipped bibliography and index sections as read-only material in source order. `html_sections` includes that material in a separate `reference-material.html` entry when present. Partial-book and single-chapter exports retain the content within their selected ranges. Read-only material contributes to the HTML size estimates. The audio section IDs and MP3 archive continue to describe the synthesized tracks.
 
 整本文档下载支持 `quality=original`（默认）和 `quality=compact`。轻量版仅用于 `mode=complete` 和 `mode=html_complete`，下载时从已有章节流式编码为 32 kbps 单声道 MP3。每次下载独立转码，服务器无需存储副本。历史任务也可使用。
 

@@ -16,11 +16,12 @@ from urllib.parse import quote
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
 from .document_images import placements
-from .document_narration import KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges
+from .document_narration import KINDS, PREVIOUS_DEFAULT_KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
 IMAGE_MARK = '<!--document-image-->'
+REFERENCE_FILENAME = 'reference-material.html'
 STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
                'toc_locator', 'bibliography', 'book_index')
 INLINE_TAGS = ('sup', 'sub')
@@ -31,6 +32,7 @@ ENGLISH = {
     '放大字号': 'Increase text size', ' 段 · ': ' sections · ', '解析版本 ': 'Extraction version ',
     '历史解析': 'Historical extraction', '音频采用任务创建时的解析': 'Audio uses the original job snapshot',
     '已修复阅读排版': 'Reading layout updated', '原书注释': 'Source note',
+    '仅阅读': 'Read only', '参考资料': 'Reference material',
     '从本段听': 'Listen to this section', '放大插图': 'Zoom illustration', '插图预览': 'Illustration preview',
     '回到正在朗读': 'Follow narration', '播放位置': 'Playback position', '开始听': 'Play',
     '回听 10 秒': 'Back 10 seconds', '播放倍速': 'Playback speed', '倍速 ': 'Speed ',
@@ -287,6 +289,7 @@ class Book:
         self.sections = [s for s in job['result']['document']['sections'] if not section_id or s['id']==section_id]
         self.paths = dict(files)
         self.source = {s['id']:s for s in self.manifest['sections']}
+        self.read_only_sections = [] if section_id else self.manifest.get('read_only_sections', [])
         self.index_dir = root / 'reading'
         self.images = []
         self.image_path = None
@@ -299,7 +302,9 @@ class Book:
             except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
                 continue
         options = self.manifest.get('narration_options')
-        self.skips = OmittedRanges(skipped_ranges(self.manifest, NarrationOptions.model_validate(options)) if options else [])
+        if options:
+            options = NarrationOptions.model_validate({'skip_kinds': PREVIOUS_DEFAULT_KINDS, **options})
+        self.skips = OmittedRanges(skipped_ranges(self.manifest, options) if options else [])
         self.headings = self.manifest.get('headings', [])
         annotations = self.manifest.get('annotations', [])
         inline_styles = self.manifest.get('inline_styles', [])
@@ -358,22 +363,32 @@ class Book:
                                   if a['kind'] in (*KINDS, *INLINE_TAGS)})
 
 
-    def html(self, sections, *, online=False, single=False, compact=False, locale='zh-CN', metadata_only=False):
+    def html(self, sections, *, online=False, single=False, compact=False, locale='zh-CN', metadata_only=False,
+             reading_only=False):
         title = sections[0]['title'] if single else self.title
+        if reading_only:
+            title += ' · ' + localize('参考资料', locale)
         js = (ASSETS/'book.js').read_text(encoding='utf-8')
         css = stylesheet() + (ASSETS/'book.css').read_text(encoding='utf-8')
         digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
         media = "'self'" if online else "data: blob:"
+        entries = [(self.source[s['id']], i, s) for i, s in enumerate(sections)]
+        if not single and self.read_only_sections:
+            entries.extend((s, None, s) for s in self.read_only_sections)
+            entries.sort(key=lambda entry: entry[0]['start'])
         nav_items = []
         subheads = {}
-        names = Counter(s['title'] for s in sections)
+        names = Counter(s['title'] for _, _, s in entries)
         heading_names = Counter(h['title'] for h in self.headings)
-        for i, section in enumerate(sections):
-            source = self.source[section['id']]
+        for source, i, section in entries:
             low, high = source['start'], source['end']
             candidates = sorted((h for h in self.headings if low <= h['offset'] < high),
                                 key=lambda h: (h['offset'], h['level']))
-            subheads[i] = candidates
+            subheads[low] = candidates
+            if i is None:
+                suffix = ' · ' + localize('仅阅读', locale)
+                nav_items.append(f'<a class="section-link" data-level="1" href="#r{low}">{escape(section["title"] + suffix)}</a>')
+                continue
             if not self.replace_directory or not any(h['level'] == 1 for h in candidates):
                 level = next((h['level'] for h in candidates if h['offset']==low and h['title']==section['title']), 1)
                 suffix = self.nav_context(i, source, locale) if names[section['title']] > 1 else ''
@@ -386,8 +401,7 @@ class Book:
                 nav_items.append(f'<a class="{cls}" data-track="{i}" data-level="{h["level"]}" href="#p{h["offset"]}-{h["level"]}">{escape(h["title"] + suffix)}</a>')
         nav = ''.join(nav_items)
         heading = '<small>'+escape(self.title)+'</small>' if single and title!=self.title else ''
-        first = self.source[sections[0]['id']]
-        show_title = not single or self.text[first['start']:first['end']].split('\n',1)[0].strip() != title
+        show_title = not single or self.text[entries[0][0]['start']:entries[0][0]['end']].split('\n',1)[0].strip() != title
         masthead = f'<h1>{escape(title)}</h1>' if show_title else ''
         seconds = round(sum(s['duration'] for s in sections))
         version = self.manifest.get('extraction_version')
@@ -410,47 +424,46 @@ class Book:
 <nav id="toc" aria-label="章节目录"><strong>目录</strong><button id="close-toc" aria-label="关闭">×</button>""", locale)
         info = localize(f'<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'
                         f'<small class="book-provenance" title="{escape(revision or "")}">{detail}</small>', locale)
+        reference_class = ' class="reference-material"' if reading_only else ''
+        if reading_only:
+            header = f'<nav aria-label="{localize("章节目录", locale)}">'
+            info = ''
         yield (f'<!doctype html><html lang="{locale}"><meta charset="utf-8">'
                '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
                f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
                f'<title>{escape(title)}</title><style>{css}</style>'
-               f'<body data-book="{escape(self.id)}" data-single="{int(single)}">'
+               f'<body{reference_class} data-book="{escape(self.id)}" data-single="{int(single)}">'
                f'{header}{nav}</nav><main>{heading}{masthead}{info}').encode()
-        published = [(self.source[s['id']]['start'], self.source[s['id']]['end']) for s in sections]
+        published = [(source['start'], source['end']) for source, _, _ in entries]
         external_notes = set()
-        for i,s in enumerate(sections):
-            name = s['artifact_name']
-            source = self.source[s['id']]
+        for source, i, s in entries:
+            playable = i is not None
             low, high = source['start'], source['end']
+            part_id = f's{i}' if playable else f'r{low}'
+            picture_key = str(i) if playable else part_id
             text = self.text[low:high]
-            plan = self.manifest.get('plans',{}).get(s['id'])
-            split = split_text if self.manifest.get('chunking_version') == 2 else legacy_split_text
-            chunks = [c['text'] for c in plan] if plan is not None else split(text)
+            name = s.get('artifact_name')
+            chunks = []
             times = None
-            try:
-                checkpoint = json.loads((self.index_dir / (s['id']+'.json')).read_text(encoding='utf-8'))
-                if checkpoint['version']==1 and checkpoint['sha256']==self.artifacts[name].get('sha256'):
-                    samples = checkpoint['samples']
-                    if isinstance(samples,list) and all(isinstance(pair,list) and len(pair)==2 and
-                            all(type(n) is int for n in pair) and 0<=pair[0]<pair[1] for pair in samples):
-                        if all(b <= c for (_, b), (c, _) in zip(samples,samples[1:])) and (not samples or samples[-1][1] <= (s['duration']+.001)*s['sample_rate']):
-                            times = samples
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
+            if playable:
+                plan = self.manifest.get('plans', {}).get(s['id'])
+                split = split_text if self.manifest.get('chunking_version') == 2 else legacy_split_text
+                chunks = [c['text'] for c in plan] if plan is not None else split(text)
+                times = self.cue_times(s)
             chapter_heading = text.split('\n',1)[0].strip() == s['title']
-            heads = list(dict.fromkeys((h['offset'],h['title']) for h in subheads[i] if
+            heads = list(dict.fromkeys((h['offset'],h['title']) for h in subheads[low] if
                                        low < h['offset']))
-            anchors = list(dict.fromkeys((h['offset'],f'p{h["offset"]}-{h["level"]}') for h in subheads[i]))
+            anchors = list(dict.fromkeys((h['offset'],f'p{h["offset"]}-{h["level"]}') for h in subheads[low]))
             if chapter_heading:
                 heads.append((low + text.index(s['title']), s['title']))
             images = [image for image in self.images
                       if low <= image['offset'] < high or high == len(self.text) == image['offset']]
-            image_text = [(a,b,f'image-{i}-{j}') for j,image in enumerate(images)
+            image_text = [(a,b,f'image-{picture_key}-{j}') for j,image in enumerate(images)
                           for a,b in image.get('text_ranges', [])]
             links = [(a,b,c,d) for a,b,c,d in self.note_links if low <= a < b <= high]
             anchors.extend((c, f'note-{c}') for c in {c for _,_,c,_ in self.note_links if low <= c < high}
                            if not any(a == c and k == 'note_body' for a,_,k in self.annotations))
-            body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,(),heads,
+            body = marked_text(text,low,chunks,times,s.get('sample_rate', 1),self.skips,(),heads,
                                [image['offset']-low for image in images],
                                [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text,
                                [(a,b,c) for a,b,c,_ in links], self.display_moves,
@@ -470,11 +483,17 @@ class Book:
                 before, _, after = body.partition(original)
                 title_html, _, rest = after.partition('</h3>')
                 body = before + f'<{tag}>{title_html}</{tag}>' + rest.lstrip('\n')
-            src = f'/api/v1/jobs/{self.id}/artifacts/{quote(name,safe="")}' if online else ''
-            subtitle = '' if single or chapter_heading or self.replace_directory and i != 0 else f'<h2>{escape(s["title"])}</h2>'
-            track_title = next((h['title'] for h in subheads[i] if h['level']==1), f'第{i+1}段') if self.replace_directory else s['title']
-            yield (f'<section id="s{i}" lang="{escape(self.language)}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}">{subtitle}'
-                   f'<button class="chapter" lang="{locale}">{localize("从本段听",locale)}</button><article>').encode()
+            if playable:
+                src = f'/api/v1/jobs/{self.id}/artifacts/{quote(name,safe="")}' if online else ''
+                subtitle = '' if single or chapter_heading or self.replace_directory and i != 0 else f'<h2>{escape(s["title"])}</h2>'
+                track_title = next((h['title'] for h in subheads[low] if h['level']==1), f'第{i+1}段') if self.replace_directory else s['title']
+                attributes = f'data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}"'
+                action = f'<button class="chapter" lang="{locale}">{localize("从本段听",locale)}</button>'
+            else:
+                subtitle = '' if chapter_heading else f'<h2>{escape(s["title"])}</h2>'
+                attributes = f'data-title="{escape(s["title"])}"'
+                action = ''
+            yield f'<section id="{part_id}" lang="{escape(self.language)}" {attributes}>{subtitle}{action}<article>'.encode()
             if images:
                 with zipfile.ZipFile(self.image_path) as bundle:
                     parts = body.split(IMAGE_MARK)
@@ -483,18 +502,19 @@ class Book:
                         mime = 'png' if item['name'].endswith('.png') else 'jpeg'
                         alt = item['alt']
                         label = f'{localize("放大插图",locale)}{": " + alt if alt else ""}'
-                        yield (f'<button class="image-zoom" lang="{locale}" aria-label="{escape(label)}"><img class="book-image" id="image-{i}-{j}" loading="lazy" decoding="async" alt="{escape(alt)}" '
+                        opener = '' if reading_only else f'<button class="image-zoom" lang="{locale}" aria-label="{escape(label)}">'
+                        yield (opener + f'<img class="book-image" id="image-{picture_key}-{j}" loading="lazy" decoding="async" alt="{escape(alt)}" '
                                f'width="{item["width"]}" height="{item["height"]}" src="data:image/{mime};base64,').encode()
                         if not metadata_only:
                             with bundle.open(item['name']) as image:
                                 while block := image.read(3 * 65536):
                                     yield base64.b64encode(block)
-                        yield b'"></button>'
+                        yield b'">' if reading_only else b'"></button>'
                     yield parts[-1].encode()
             else:
                 yield body.encode()
             yield b'</article></section>'
-            if not online and not metadata_only:
+            if playable and not online and not metadata_only:
                 yield b'<script type="application/octet-stream" id="audio'+str(i).encode()+b'">'
                 if compact:
                     remainder = b''
@@ -510,6 +530,9 @@ class Book:
                         while block := audio.read(3*65536):
                             yield base64.b64encode(block)
                 yield b'</script>'
+        if reading_only:
+            yield b'</main></body></html>'
+            return
         controls = localize("""</main>
 <footer>
 <div class="now">
@@ -562,6 +585,21 @@ class Book:
 <script>""", locale)
         yield (controls + js + "</script></body></html>").encode()
 
+    def cue_times(self, section):
+        try:
+            checkpoint = json.loads((self.index_dir / (section['id']+'.json')).read_text(encoding='utf-8'))
+            if checkpoint['version'] != 1 or checkpoint['sha256'] != self.artifacts[section['artifact_name']].get('sha256'):
+                return None
+            samples = checkpoint['samples']
+            if (isinstance(samples, list) and all(isinstance(pair, list) and len(pair) == 2
+                    and all(type(n) is int for n in pair) and 0 <= pair[0] < pair[1] for pair in samples)
+                    and all(b <= c for (_, b), (c, _) in zip(samples, samples[1:]))
+                    and (not samples or samples[-1][1] <= (section['duration']+.001)*section['sample_rate'])):
+                return samples
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return None
+
     def archive(self, *, locale='zh-CN'):
         sink = Sink()
         with zipfile.ZipFile(sink,'w',allowZip64=True) as archive:
@@ -569,6 +607,12 @@ class Book:
                 name = Path(section['artifact_name']).with_suffix('.html').name
                 with archive.open(name,'w',force_zip64=True) as entry:
                     for chunk in self.html([section],single=True,locale=locale):
+                        entry.write(chunk)
+                        yield sink.drain()
+                yield sink.drain()
+            if self.read_only_sections:
+                with archive.open(REFERENCE_FILENAME, 'w', force_zip64=True) as entry:
+                    for chunk in self.html([], locale=locale, reading_only=True):
                         entry.write(chunk)
                         yield sink.drain()
                 yield sink.drain()
@@ -586,18 +630,22 @@ class Book:
         def b64(size):
             return (size + 2)//3*4
 
-        def images(sections):
+        def images(sources):
             if not self.images:
                 return 0
-            ranges = [(self.source[s['id']]['start'], self.source[s['id']]['end']) for s in sections]
+            ranges = [(s['start'], s['end']) for s in sources]
             with zipfile.ZipFile(self.image_path) as archive:
                 return sum(b64(archive.getinfo(image['name']).file_size) for image in self.images
                            if any(a <= image['offset'] < b or b == len(self.text) == image['offset'] for a,b in ranges))
 
         original = sum(b64(path.stat().st_size) + 84 for path in self.paths.values())
         compact = sum(b64(round(s['duration']*4000) + 1024) + 84 for s in self.sections)
-        overhead = images(self.sections) + sum(len(chunk) for chunk in self.html(self.sections, locale=locale, metadata_only=True))
+        sources = [self.source[s['id']] for s in self.sections]
+        overhead = images(sources + self.read_only_sections) + sum(len(chunk) for chunk in self.html(self.sections, locale=locale, metadata_only=True))
         zip_overhead = sum(sum(len(chunk) for chunk in self.html([s], single=True, locale=locale, metadata_only=True))
-                           + images([s]) + 240 + 2*len(s['artifact_name'].encode()) for s in self.sections)
+                           + images([self.source[s['id']]]) + 240 + 2*len(s['artifact_name'].encode()) for s in self.sections)
+        if self.read_only_sections:
+            zip_overhead += (sum(len(chunk) for chunk in self.html([], locale=locale, metadata_only=True, reading_only=True))
+                             + images(self.read_only_sections) + 240 + 2*len(REFERENCE_FILENAME))
         return {'original_bytes': original+overhead, 'compact_bytes': compact+overhead,
                 'chapters_bytes': original+zip_overhead}

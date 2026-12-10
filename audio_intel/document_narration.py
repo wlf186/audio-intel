@@ -17,8 +17,10 @@ from .document_urls import addresses
 VERSION = 3
 LEGACY_KINDS = ('page_number', 'note_reference', 'note_body')
 V2_KINDS = (*LEGACY_KINDS, 'running_header_footer', 'toc_locator')
-DEFAULT_KINDS = (*V2_KINDS, 'url')
-KINDS = (*DEFAULT_KINDS, 'bibliography', 'book_index')
+PREVIOUS_DEFAULT_KINDS = (*V2_KINDS, 'url')
+REFERENCE_KINDS = ('bibliography', 'book_index')
+KINDS = (*PREVIOUS_DEFAULT_KINDS, *REFERENCE_KINDS)
+DEFAULT_KINDS = KINDS
 SCRIPT_DIGITS = {'sup': str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹'),
                  'sub': str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')}
 

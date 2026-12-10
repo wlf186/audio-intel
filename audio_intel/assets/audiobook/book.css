@@ -29,6 +29,7 @@ button:hover,nav a:hover{text-decoration:underline}
 header{position:sticky;top:0;background:var(--reader-paper);border-bottom:1px solid var(--line);z-index:2}
 nav{display:none;position:fixed;top:45px;bottom:0;width:min(82vw,320px);background:var(--reader-paper);overflow:auto;padding:16px;z-index:3}
 nav.open{display:block;box-shadow:0 0 0 100vw color-mix(in srgb, var(--reader-ink) 27%, transparent)}
+.reference-material nav{display:block;position:static;width:min(690px,100% - 44px);margin:auto}
 nav a{display:block;color:var(--ink);text-decoration:none;padding:8px;min-height:44px;border-left:2px solid transparent;overflow-wrap:anywhere}
 nav a[aria-current="location"]{border-color:var(--ink)}
 nav a.listening::before{content:'♪ ';color:var(--green)}

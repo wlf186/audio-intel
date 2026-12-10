@@ -17,7 +17,7 @@ def document(text, **extra):
     return value
 
 
-def test_numeric_citations_need_evidence_and_bibliography_stays_spoken():
+def test_numeric_citations_need_evidence_and_unclassified_source_entries_stay_spoken():
     text = '收入 2026 元，增长 85%，数组 a[1]，区间 [11]。正文。[11]\n\n[11] Author. Book.\n[12] Another book.'
     d = document(text)
     ranges = skipped_ranges(d, NarrationOptions())
@@ -200,7 +200,7 @@ def test_audiobook_auxiliary_kinds_share_source_offsets_and_preserve_timing():
     annotations = [(source.index(words[k]), source.index(words[k])+len(words[k]), k) for k in KINDS]
     doc = document(source, annotations=[annotation(a,b,k,'test') for a,b,k in annotations])
     default = skipped_ranges(doc,NarrationOptions())
-    assert [source[a:b] for a,b in default] == list(words.values())[:6]
+    assert [source[a:b] for a,b in default] == list(words.values())
     html = marked_text(source,0,[],[],1,OmittedRanges(default),annotations=annotations)
     for kind in words.keys()-{'note_body'}:
         assert 'book-'+kind in html

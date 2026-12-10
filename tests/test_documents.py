@@ -110,6 +110,91 @@ def submit_document(client,identifier,preview,**kwargs):
     return response.json(),data
 
 
+def test_reference_sections_skip_audio_and_remain_in_full_book_exports(document_client):
+    from audio_intel import db
+    from audio_intel.document_narration import KINDS, REFERENCE_KINDS
+    from audio_intel.worker import JobContext
+    import tts.pipeline as pipeline
+
+    client, config = document_client
+    bibliographic_entry = 'A source detail.'
+    index_entry = 'Appendix topic, 56'
+    text = ('# First\n\nThe first chapter begins with an example for the reader.\n\n'
+            '# Second\n\nThe second chapter expands on the previous example.\n\n'
+            f'# References\n\n[1] {bibliographic_entry}\n\n[2] Second work.\n\n[3] Third work.\n\n'
+            f'# Index\n\n{index_entry}\n\nBooks, 16\n\nChapters, 23\n\nDates, 41\n\nEvents, 70\n')
+    identifier, preview = import_document(client, text)
+    assert set(preview['narration_options']['skip_kinds']) == set(KINDS)
+    playable = [s for s in preview['sections'] if s['speakable']]
+    assert [s['title'] for s in playable] == ['First', 'Second']
+    assert all(not s['spoken_chars'] for s in preview['sections'][2:])
+    restored = client.post(f'/api/v1/tts/document-imports/{identifier}/preview', json={
+        'narration_options': {'skip_kinds': list(set(KINDS) - set(REFERENCE_KINDS))}
+    }).json()
+    assert all(s['speakable'] for s in restored['sections'])
+
+    def complete(sections):
+        job, _ = submit_document(client, identifier, preview, section_ids=[s['id'] for s in sections])
+        assert job['request']['document']['section_count'] == len(sections)
+        root = config.jobs_dir / job['id']
+        manifest = json.loads((root/'input/document.json').read_text(encoding='utf-8'))
+        assert [s['id'] for s in manifest['sections']] == [s['id'] for s in sections]
+        assert set(manifest['plans']) == {s['id'] for s in sections}
+        assert bibliographic_entry not in json.dumps(manifest['plans'])
+        assert index_entry not in json.dumps(manifest['plans'])
+        result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
+        db.finish_job(job['id'], 'succeeded', result_json=result)
+        assert len(result['artifacts']) == len(sections)
+        return f"/api/v1/jobs/{job['id']}/document", manifest
+
+    url, manifest = complete(playable)
+    assert [s['title'] for s in manifest['read_only_sections']] == ['References', 'Index']
+    estimate = client.get(url+'/estimate').json()
+    for mode in ('reader', 'html_complete'):
+        response = client.get(url+'/download', params={'mode': mode})
+        assert response.status_code == 200
+        assert response.text.index('The second chapter') < response.text.index(bibliographic_entry) < response.text.index(index_entry)
+        assert response.text.count(' · 仅阅读</a>') == 2
+        assert response.text.count('data-src="') == 2
+    assert abs(estimate['original_bytes'] - len(response.content)) < 512
+
+    archived = client.get(url+'/download', params={'mode': 'html_sections'})
+    assert abs(estimate['chapters_bytes'] - len(archived.content)) < 4096
+    with zipfile.ZipFile(io.BytesIO(archived.content)) as files:
+        assert len(files.namelist()) == 3
+        reference = files.read('reference-material.html').decode()
+        assert bibliographic_entry in reference and index_entry in reference
+        assert '<audio' not in reference
+    chapter = client.get(url+'/download', params={'mode': 'html_section', 'section_id': playable[-1]['id']})
+    assert bibliographic_entry not in chapter.text
+
+    partial, manifest = complete(playable[:1])
+    assert 'read_only_sections' not in manifest
+    response = client.get(partial+'/download', params={'mode': 'html_complete'})
+    assert bibliographic_entry not in response.text and index_entry not in response.text
+
+
+def test_length_segmentation_preserves_multiple_read_only_sections(monkeypatch):
+    from types import SimpleNamespace
+    from audio_intel import document_api, document_narration
+
+    body = 'Read this. ' * 91 + '\n\n' + 'More text. ' * 91 + '\n\n'
+    references = 'References\n\n' + ('Work reference. ' * 61 + '\n\n') * 3
+    source = body + references
+    parsed = {'text': source, 'text_hash': hashlib.sha256(source.encode()).hexdigest(),
+              'version': 3, 'title': 'Book', 'headings': [],
+              'annotations': [document_narration.annotation(len(body), len(source), 'bibliography', 'test')]}
+    document_narration.finish_analysis(parsed)
+    monkeypatch.setattr(document_api, 'load_document', lambda *_: ({}, parsed))
+    config = SimpleNamespace(max_document_chars=10_000, max_document_sections=20)
+    preview = document_narration.preview(parsed, 'length', 1000, config.max_document_sections)
+    chosen = [s['id'] for s in preview['sections'] if s['speakable']]
+    result = document_api.prepare(config, 'book', preview['preview_revision'], chosen, 'length', 1000)
+    assert len(result['sections']) == 2
+    assert len(result['read_only_sections']) == 3
+    assert ''.join(source[s['start']:s['end']] for s in result['read_only_sections']) == references
+
+
 def test_document_contract_checkpoint_resume_streams_and_purge(document_client,monkeypatch):
     import os
     real_sync = os.fsync

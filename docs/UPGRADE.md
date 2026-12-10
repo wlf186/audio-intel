@@ -8,9 +8,11 @@ Before migrating, stop the service and take a consistent SQLite snapshot. The mi
 
 ## 书籍解析、补图与注释 / Book analysis, images and annotations
 
-本次书籍更新沿用现有 API 依赖和 SQLite 表结构。已安装 PDFium 的实例按[本地维护流程](#local-development-and-deployment)重建前端并恢复原有服务。跨旧版本升级时，按起始版本执行适用的依赖同步和数据库备份。PDF 和 EPUB 旧解析在预览中提示「用新版规则重新分析」。新解析更新目录、图片、图题归属、页内顺序、引用号及公式样式。
+本次书籍更新沿用现有 API 依赖和 SQLite 表结构。已安装 PDFium 的实例按[本地维护流程](#local-development-and-deployment)重建前端并恢复原有服务。跨旧版本升级时，按起始版本执行适用的依赖同步和数据库备份。PDF 和 EPUB 旧解析在预览中提示版本，可通过「朗读处理 → 重新分析文档」更新。新解析更新目录、图片、图题归属、页内顺序、引用号及公式样式。
 
 重新打开有声书或重新下载 HTML 即可使用新版阅读器。历史任务使用已有音频和时间索引播放。要让新的分段和跳读规则应用到音频，请重新分析原件，点击「确认选段」，再提交新的合成任务。
+
+当前朗读规则的默认设置覆盖八类辅助文本。参考书目和索引默认跳读，独占分段的资料仍可在新任务的整书 HTML 中查阅。已保存的朗读设置和历史任务使用各自的选项。
 
 给选定的完成任务补充阅读附件时，停服后用 `--dry-run` 核对原件能否复现任务正文的 SHA-256。选择 `--presentation-only` 时，备份已有的 `reading/document-presentation.json` 再更新排版。需要补图时，备份已有的 `reading/document-images.zip`。同时使用 `--include-presentation` 补图和更新排版时，备份两份已有附件。恢复服务后重新下载 HTML 并验证目录、图片和历史播放。命令见[有声书指南](DOCUMENT_TTS.md#有声书-html)。
 

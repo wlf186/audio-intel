@@ -276,7 +276,14 @@ def prepare(config: Any, identifier: str, revision: str, section_ids: list[str],
     total = sum(p["char_count"] for p in sections)
     if not 0 < total <= config.max_document_chars:
         raise HTTPException(422, "Document text exceeds the configured limit")
-    return {"record": record, "parsed": parsed, "sections": sections, "request": {
+    read_only_sections = []
+    if all(p["id"] in chosen for p in preview["sections"] if p.get("speakable", True)):
+        references = [(a["start"], a["end"]) for a in parsed.get("annotations", [])
+                      if a["kind"] in narration.REFERENCE_KINDS]
+        read_only_sections = [p for p in preview["sections"]
+                              if not p.get("speakable", True)
+                              and any(a < p["end"] and p["start"] < b for a, b in references)]
+    return {"record": record, "parsed": parsed, "sections": sections, "read_only_sections": read_only_sections, "request": {
         "contract_version": 2 if preview.get("narration_options") else 1,
         "narration_options": preview.get("narration_options"), "analysis_revision": parsed.get("analysis_revision"),
         "import_id": identifier, "preview_revision": revision,
@@ -291,6 +298,8 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
         root.mkdir(parents=True, exist_ok=True)
         (root / "document.txt").write_text(prepared["parsed"]["text"], encoding="utf-8")
         manifest = {"contract_version": prepared["request"]["contract_version"], "sections": prepared["sections"]}
+        if read_only_sections := prepared.get("read_only_sections"):
+            manifest["read_only_sections"] = read_only_sections
         if manifest["contract_version"] == 2:
             from .tts_text import split_text
             options = narration.NarrationOptions.model_validate(prepared["request"]["narration_options"])

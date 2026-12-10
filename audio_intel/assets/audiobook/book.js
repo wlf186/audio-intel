@@ -5,9 +5,11 @@
   const label = (zh, en) => english ? en : zh
   const book = document.querySelector('main')
   const bars = [document.querySelector('header'),book,document.querySelector('footer')]
-  const sections = [...document.querySelectorAll('main section')]
-  const directory = [...document.querySelectorAll('nav a[data-track]')]
+  const readingSections = [...book.querySelectorAll('section')]
+  const sections = readingSections.filter(section=>section.hasAttribute('data-id'))
+  const directory = [...document.querySelectorAll('nav a')]
   const links = sections.map((_,i)=>directory.find(link=>Number(link.dataset.track)===i))
+  const anchors = new Map(directory.map(link=>[link.hash,link]))
   const key = 'audio-intel:book:1:' + document.body.dataset.book +
     (document.body.dataset.single === '1' ? ':' + sections[0].dataset.id : '')
   let objectUrl
@@ -245,10 +247,13 @@
   addEventListener('keydown',e=>{if(['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key))manualScroll(e)})
   function selectAnchor(hash){
     const target=document.getElementById(hash.slice(1))
-    const i=sections.indexOf(target?.closest('section'))
-    if(i<0)return
+    const section=target?.closest('section')
+    if(!section || !readingSections.includes(section))return
+    const i=sections.indexOf(section)
     pinned=true
     browse()
+    const link = anchors.get(hash)
+    if(i<0){markChapter(i,anchors.get('#'+section.id));return}
     if(index<0){
       const cues=[...sections[i].querySelectorAll('[data-at]')]
       const cue=target.closest('[data-at]') || cues.find(node=>target.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING)
@@ -257,7 +262,6 @@
       el('play').textContent=chosenStart ? label('从这里听','Listen here') : label('继续 ','Resume ')+clock(resume.time)
       message(sections[i].dataset.title)
     }
-    const link = directory.find(link=>link.hash===hash)
     markChapter(i, link?.classList.contains('section-link') ? link : links[i])
   }
   directory.forEach(link=>link.onclick=e=>{
@@ -274,14 +278,16 @@
   function trackScroll(){
     if(pinned)return
     const line=document.querySelector('header').getBoundingClientRect().bottom+24
-    let low=0, high=sections.length
+    let low=0, high=readingSections.length
     while(low<high){
       const mid=Math.floor((low+high)/2)
-      if(sections[mid].getBoundingClientRect().top<=line)low=mid+1
+      if(readingSections[mid].getBoundingClientRect().top<=line)low=mid+1
       else high=mid
     }
     const atEnd=scrollY>0 && Math.ceil(scrollY+innerHeight)>=document.documentElement.scrollHeight
-    markChapter(atEnd?sections.length-1:Math.max(0,low-1))
+    const section=readingSections[atEnd?readingSections.length-1:Math.max(0,low-1)]
+    const i=sections.indexOf(section)
+    markChapter(i,i<0?anchors.get('#'+section.id):links[i])
   }
   addEventListener('scroll',trackScroll,{passive:true})
   addEventListener('resize',trackScroll)
@@ -369,7 +375,7 @@
     const value=query.value.trim()
     if(!value){el('search-status').textContent='';return}
     if(!searchIndex){
-      searchIndex=sections.map(section=>{
+      searchIndex=readingSections.map(section=>{
         const walker=document.createTreeWalker(section,NodeFilter.SHOW_TEXT)
         let current, text=''
         const locations=[]
@@ -379,7 +385,7 @@
           locations.push({start:text.length,node:current})
           text+=current.data
         }
-        return {text,locations}
+        return {section,text,locations}
       })
     }
     let count=0
@@ -393,7 +399,7 @@
       }
       return locations[Math.max(0,low-1)]
     }
-    for(const [i,entry] of searchIndex.entries()){
+    for(const entry of searchIndex){
       for(const match of entry.text.matchAll(pattern)){
         if(++count>60)break
         const at=match.index,end=at+match[0].length
@@ -401,13 +407,14 @@
         const node=first?.node.parentElement
         if(!node)continue
         const button=document.createElement('button')
-        button.textContent=sections[i].dataset.title+' · '+entry.text.slice(Math.max(0,at-35),end+55).trim()
+        button.textContent=entry.section.dataset.title+' · '+entry.text.slice(Math.max(0,at-35),end+55).trim()
         button.onclick=()=>{
           search.close()
           pinned=true
           browse()
-          markChapter(i)
-          if(index<0)chosenStart={index:i,time:Number(node.closest('[data-at]')?.dataset.at||0)}
+          const i=sections.indexOf(entry.section)
+          markChapter(i,i<0?anchors.get('#'+entry.section.id):links[i])
+          if(i>=0&&index<0)chosenStart={index:i,time:Number(node.closest('[data-at]')?.dataset.at||0)}
           const note=node.closest('details')
           if(note)note.open=true
           node.setAttribute('tabindex',node.getAttribute('tabindex')||'-1')
