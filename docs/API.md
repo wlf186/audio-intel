@@ -618,6 +618,13 @@ Verified PDF contents destinations and EPUB chapter links can supply automatic s
 
 The typed section response is stable before and after executor initialization: `index` is the original document section number, `position` is the selected job order, and `start/end` and their `start_offset/end_offset` aliases address the canonical text. The response includes `char_count`, `basis`, optional page bounds, `state`, `retries`, `artifact` and `updated_at`. A section with recorded gaps includes their one-based chunk positions in `missing_chunks`. Retry reuses its verified chunks. Completed chapters support authenticated `GET /api/v1/jobs/{job_id}/document/sections/{section_id}/audio` byte ranges (206), even before the full job succeeds.
 
+For live playback selectors, the authenticated `GET /api/v1/jobs/{job_id}/document/section-summary` returns the submitted section count (`total`), the current `generating_position` when known, all `completed` sections in job order, and recorded gaps in `missing`. Each completed entry contains its `id`, `position`, and `title`. `selected_audio` supplies duration and stored waveform peaks for an optional `section_id`, or for the first playable section by default. Older sections may lack durations or peaks. Audio uses the existing authenticated section audio endpoint.
+
+```sh
+curl --fail --silent --show-error -H "Authorization: Bearer ${AUDIO_INTEL_API_KEY}" \
+  "http://127.0.0.1:20810/api/v1/jobs/${JOB_ID}/document/section-summary"
+```
+
 Document narration accepts `narration_options` as a JSON object in segmentation preview and a JSON form string in document submission. For current v3 analyses, the default skips all eight recognized categories, including `bibliography` and `book_index`. Supply explicit `skip_kinds` to customize which categories are skipped. For older imports, reanalyze with an `Idempotency-Key` to use the current defaults. See [narration options and examples](DOCUMENT_TTS.md#辅助文本与自然停顿--narration-annotations-and-pauses).
 
 New document jobs persist server-owned `request.document.audio_metadata`; callers cannot supply it. All section downloads and the complete MP3 share the album, using the saved document title, voice/person name and UTC creation minute; selected section order supplies track numbers. Historical jobs are not automatically retagged. See [album rules and the offline single-job tool](DOCUMENT_TTS.md#下载音频的专辑标签--downloaded-audio-album-tags).

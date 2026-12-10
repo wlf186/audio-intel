@@ -107,6 +107,47 @@ def sections(job_id: str) -> list[dict[str, Any]]:
         return [_decode(r) for r in db.execute("SELECT * FROM document_sections WHERE job_id=? ORDER BY position", (job_id,))]  # type: ignore[misc]
 
 
+def section_summary(job_id: str, section_id: str | None) -> dict[str, Any] | None:
+    from .db import connect
+    with connect() as db:
+        db.execute("BEGIN")
+        job = db.execute(
+            """SELECT state, stage_code, json_extract(request_json, '$.document.section_count') AS total
+               FROM jobs WHERE id=? AND kind='tts' AND json_extract(request_json, '$.purpose')='tts_document'""",
+            (job_id,),
+        ).fetchone()
+        if job is None:
+            return None
+        rows = db.execute(
+            """SELECT id, position, title, state, artifact_json IS NOT NULL AS has_audio
+               FROM document_sections WHERE job_id=? ORDER BY position""",
+            (job_id,),
+        ).fetchall()
+        completed = [
+            {"id": row["id"], "position": row["position"], "title": row["title"]}
+            for row in rows if row["state"] == "complete" and row["has_audio"]
+        ]
+        selected_audio = None
+        if completed:
+            selected = next((item for item in completed if item["id"] == section_id), completed[0])
+            artifact = db.execute(
+                "SELECT artifact_json FROM document_sections WHERE job_id=? AND id=?",
+                (job_id, selected["id"]),
+            ).fetchone()
+            audio = json.loads(artifact["artifact_json"])
+            selected_audio = {
+                "id": selected["id"], "duration": audio.get("duration"), "waveform": audio.get("waveform"),
+            }
+        generating_position = None
+        if job["state"] == "running" and job["stage_code"] == "document_synthesis":
+            generating_position = next((row["position"] for row in rows if row["state"] == "generating"), None)
+        return {
+            "total": job["total"] or len(rows), "generating_position": generating_position,
+            "completed": completed, "selected_audio": selected_audio,
+            "incomplete": [row for row in rows if row["state"] != "complete"],
+        }
+
+
 def ensure_sections(job_id: str, items: list[dict[str, Any]]) -> None:
     from .db import connect, utcnow
     with connect() as db:

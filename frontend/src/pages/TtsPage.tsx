@@ -1,4 +1,4 @@
-import {DocumentCheckpoints} from '../components/DocumentCheckpoints'
+import {TtsTaskStatus} from '../components/TtsTaskStatus'
 import {ConfirmDialog} from '../components/ConfirmDialog'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
 import {SettingToggleRow} from '../components/SettingToggleRow'
@@ -209,6 +209,7 @@ export function TtsPage({
     () => visibleWorkspaceJobs(ttsJobs, selectedSummary?.id),
     [ttsJobs, selectedSummary?.id],
   )
+  const [resultSections,setResultSections]=useState<Record<string,string>>({})
   const [confirmCancel,setConfirmCancel]=useState<JobSummary>()
   const [pendingAction,setPendingAction]=useState('')
   const [actionError,setActionError]=useState({id:'',message:''})
@@ -1275,13 +1276,21 @@ export function TtsPage({
         </aside>
         <div className="tts-result-detail" hidden={!jobsReady&&!selectedSummary}>
         {confirmCancel&&<ConfirmDialog title={t('document.cancelPrompt')} description={confirmCancel.display_name} confirmLabel={t('jobs.history.cancelTask')} danger busy={!!pendingAction} onClose={()=>setConfirmCancel(undefined)} onConfirm={()=>void actOnTask(confirmCancel,true)}/>}
-        {selectedSummary&&selectedSummary.state!=='succeeded'?<div className="tts-task-status" role="status">
-          <JobMini job={selectedSummary} onOpen={onManageJobs}/>
-          {selectedSummary.purpose==='tts_document'&&<DocumentCheckpoints key={selectedSummary.id} jobId={selectedSummary.id} running={selectedSummary.state==='running'||selectedSummary.state==='queued'}/>}
-          {selectedSummary.error_message?<p className="error">{selectedSummary.error_message}</p>:null}
-          {['queued','running'].includes(selectedSummary.state)?<button disabled={!!pendingAction||selectedSummary.stage==='cancelling'} onClick={()=>setConfirmCancel(selectedSummary)}>{t('jobs.history.cancelTask')}</button>:<button disabled={!!pendingAction} onClick={()=>void actOnTask(selectedSummary,false)}>{t('common.actions.retry')}</button>}
-          {actionError.id===selectedSummary.id&&<p role="alert">{actionError.message}</p>}
-        </div>:selectedJobId&&!selectedSummary&&jobsReady?<p role="status">{t('tts.workspace.taskUnavailable')}</p>:!jobsReady&&!selectedSummary?<ResourceStatePanel state={jobsError?'error':'loading'} loadingLabel={t('tts.workspace.loadingTasks')} errorLabel={jobsError} retry={()=>void refreshJobs()}/>:
+        {selectedSummary&&selectedSummary.state!=='succeeded'?<TtsTaskStatus
+          key={selectedSummary.id}
+          job={selectedSummary}
+          active={workspaceView==='results'}
+          sectionId={resultSections[selectedSummary.id]||''}
+          onSelectSection={id=>setResultSections(current=>({...current,[selectedSummary.id]:id}))}
+          actionError={actionError.id===selectedSummary.id?actionError.message:undefined}
+          action={['queued','running'].includes(selectedSummary.state)?
+            <button type="button" className="button tts-cancel-task" disabled={!!pendingAction||selectedSummary.stage==='cancelling'} onClick={()=>setConfirmCancel(selectedSummary)}>
+              <CircleStop size={16} aria-hidden="true"/>{t('jobs.history.cancelTask')}
+            </button>:
+            <button type="button" className="button" disabled={!!pendingAction} onClick={()=>void actOnTask(selectedSummary,false)}>
+              <RotateCcw size={16} aria-hidden="true"/>{t('tts.results.retryTask')}
+            </button>}
+        />:selectedJobId&&!selectedSummary&&jobsReady?<p role="status">{t('tts.workspace.taskUnavailable')}</p>:!jobsReady&&!selectedSummary?<ResourceStatePanel state={jobsError?'error':'loading'} loadingLabel={t('tts.workspace.loadingTasks')} errorLabel={jobsError} retry={()=>void refreshJobs()}/>:
         selectedSummary && (!jobDetails[selectedSummary.id] || jobDetails[selectedSummary.id]?.state === 'loading') ? (
           <div className="empty small" role="status">
             <Sparkles />
@@ -1291,12 +1300,12 @@ export function TtsPage({
           <div className="empty small" role="alert">
             <Sparkles />
             <p>{jobDetails[selectedSummary.id]?.error || t('tts.results.loadFailed')}</p>
-            <button onClick={() => loadJobDetail(selectedSummary, true)}>{t('common.actions.reload')}</button>
+            <button type="button" className="button" onClick={() => loadJobDetail(selectedSummary, true)}>{t('common.actions.reload')}</button>
           </div>
         ) : selected?.result ? (
-          <div className="audio-card">
-            <header className="tts-result-head"><div><h2>{selected.display_name}</h2>
-              <small>{t('jobs.states.succeeded')} · {selected.result.document?`${selected.result.document.sections.length} ${t('document.chapters')} · `:''}{typeof selected.result.duration==='number'?formatTime(selected.result.duration,false):''}</small></div>
+          <div className="audio-card tts-succeeded-result">
+            <header className="tts-result-head"><div><div className="tts-result-identity"><h2>{selected.display_name}</h2><span className="tts-result-state succeeded">{t('jobs.states.succeeded')}</span></div>
+              <small>{[selected.result.document?t('document.allParts',{count:selected.result.document.sections.length}):'',typeof selected.result.duration==='number'?formatTime(selected.result.duration,false):''].filter(Boolean).join(' · ')}</small></div>
               {selected.result.document&&<a className="button primary" href={`/api/v1/jobs/${selected.id}/document/download?mode=reader&locale=${i18n.language.startsWith('en')?'en':'zh-CN'}`} target="_blank" rel="noreferrer">{t('document.openBook')}</a>}</header>
             <details className="tts-synthesis-info"><summary>{t('document.synthesisDetails')}</summary>
               <span>
@@ -1320,7 +1329,7 @@ export function TtsPage({
                 <small className="tts-result-instruction">{t('tts.results.instruction',{value:selected.result.instruct})}</small>
               ) : null}
             </details>
-            {selected.result.document ? <DocumentResults key={selected.id} jobId={selected.id} result={selected.result.document} artifacts={selected.result.artifacts} active={workspaceView==='results'}/> : selected.result.sequence ? (
+            {selected.result.document ? <DocumentResults key={selected.id} jobId={selected.id} result={selected.result.document} artifacts={selected.result.artifacts} active={workspaceView==='results'} selectedSectionId={resultSections[selected.id]} onSelectSection={id=>setResultSections(current=>({...current,[selected.id]:id}))}/> : selected.result.sequence ? (
               <ol className="tts-sequence-results">
                 {selected.result.sequence.items.map(item => (
                   <li key={item.id}>

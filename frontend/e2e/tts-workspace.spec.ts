@@ -1,8 +1,8 @@
-import {capabilitiesFor,expect,test,type Page} from './fixtures'
+import {capabilitiesFor,expect,systemFor,test,type Page} from './fixtures'
 import type {Job,JobSummary} from '../src/lib/types'
 
-function wave(){
- const data=Buffer.alloc(32044)
+function wave(seconds=1){
+ const data=Buffer.alloc(44+32000*seconds)
  data.write('RIFF');data.writeUInt32LE(data.length-8,4);data.write('WAVEfmt ',8);data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);data.writeUInt32LE(16000,24);data.writeUInt32LE(32000,28);data.writeUInt16LE(2,32);data.writeUInt16LE(16,34);data.write('data',36);data.writeUInt32LE(data.length-44,40)
  return data
 }
@@ -26,9 +26,10 @@ async function fixture(page:Page){
    state.submitted=job;state.jobs.unshift(job)
    return route.fulfill({status:202,json:job})
   }
+  if(path.endsWith('/document/estimate'))return route.fulfill({json:{original_bytes:32000,compact_bytes:15000,chapters_bytes:34000}})
   if(path.endsWith('/waveform')){state.waveformReads.push(path);return state.failWaveform?route.fulfill({status:503,json:{detail:'waveform temporarily unavailable'}}):route.fulfill({json:{artifact_name:'audio',duration:1,waveform:Array.from({length:240},(_,i)=>.1+(i%20)/25)}})}
-  if(path.includes('/artifacts/')){
-   const audio=wave()
+  if(path.includes('/artifacts/')||path.endsWith('/audio')){
+   const audio=wave(path.endsWith('/audio')?20:1)
    const range=route.request().headers()['range']?.match(/bytes=(\d+)-(\d*)/)
    const start=range?Number(range[1]):0
    const end=range&&range[2]?Math.min(Number(range[2]),audio.length-1):audio.length-1
@@ -138,7 +139,7 @@ test('submitted task is selected across queue updates without replacing a delibe
  await expect(page.getByRole('tab',{name:'文本合成',exact:true})).toHaveAttribute('aria-selected','true')
  await page.getByRole('button',{name:'查看本次任务',exact:true}).click()
  await expect(page.locator('.tts-task-status')).toContainText('本次文本任务')
- await expect(page.locator('.audio-card')).toHaveCount(0)
+ await expect(page.locator('.tts-succeeded-result')).toHaveCount(0)
  state.submitted!.state='running';state.submitted!.stage='synthesis';state.submitted!.progress=.4;state.submitted!.updated_at=new Date(Date.now()+1000).toISOString()
  await expect(page.locator('.tts-task-status')).toContainText('40%',{timeout:10000})
  await page.locator('.tts-recent-jobs').getByRole('button').filter({hasText:'文档任务'}).click()
@@ -151,7 +152,7 @@ test('submitted task is selected across queue updates without replacing a delibe
  state.submitted!.state='cancelled';state.submitted!.stage='cancelled';state.submitted!.updated_at=new Date(Date.now()+3000).toISOString()
  await expect(page.locator('.tts-task-status')).toContainText('已取消',{timeout:10000})
  state.submitted!.state='succeeded';state.submitted!.stage='completed';state.submitted!.progress=1;state.submitted!.result={duration:1,format:'wav',artifacts:[{name:'speech.wav',path:'speech.wav',mime_type:'audio/wav',size_bytes:32044}]};state.submitted!.updated_at=new Date(Date.now()+4000).toISOString()
- await expect(page.locator('.audio-card')).toContainText('本次文本任务',{timeout:10000})
+ await expect(page.locator('.tts-succeeded-result')).toContainText('本次文本任务',{timeout:10000})
  await expect(page.locator('.audio-card audio')).toHaveAttribute('src','/api/v1/jobs/new-job/artifacts/speech.wav')
  await page.getByRole('tab',{name:'文本合成',exact:true}).click()
  await expect(page.locator('.text-editor textarea')).toHaveValue('新任务')
@@ -223,9 +224,9 @@ for(const width of [1440,390]){
    for(let i=0;i<data.length;i+=4)if(data[i+1]>100&&data[i+3])colored++
    return colored
   })).toBeGreaterThan(500)
-  await page.getByRole('button',{name:'播放当前合成结果'}).click()
-  await expect(page.getByRole('button',{name:'暂停当前合成结果'})).toBeVisible()
-  await page.getByRole('button',{name:'暂停当前合成结果'}).click()
+  await page.getByRole('button',{name:'播放',exact:true}).click()
+  await expect(page.getByRole('button',{name:'暂停',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'暂停',exact:true}).click()
   await canvas.focus()
   await page.keyboard.press('End')
   await expect(canvas).toHaveAttribute('aria-valuenow','1')
@@ -237,10 +238,10 @@ for(const width of [1440,390]){
   const parts=page.locator('.book-extra')
   const current=parts.getByRole('group',{name:'当前分段 · 第 2 段《章节 2》'})
   await expect(current.getByRole('link',{name:/下载音频/})).toHaveAttribute('href',/artifacts\/part-1\.mp3$/)
-  await expect(current.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_section&section_id=part-1$/)
+  await expect(current.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_section&locale=zh-CN&section_id=part-1$/)
   const all=parts.getByRole('group',{name:'本次合成的全部 2 段'})
-  await expect(all.getByRole('link',{name:/下载音频/})).toHaveAttribute('href',/mode=sections$/)
-  await expect(all.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_sections$/)
+  await expect(all.getByRole('link',{name:/下载音频/})).toHaveAttribute('href',/mode=sections&locale=zh-CN$/)
+  await expect(all.getByRole('link',{name:/下载听读网页/})).toHaveAttribute('href',/mode=html_sections&locale=zh-CN$/)
   for(const link of await parts.getByRole('link').all()){
    await expect(link).toBeVisible()
    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
@@ -268,8 +269,8 @@ test('waveform failure allows playback and recovers with retry',async({page})=>{
  await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
  const retry=page.getByRole('button',{name:'重试波形'})
  await expect(retry).toBeVisible()
- await page.getByRole('button',{name:'播放当前合成结果'}).click()
- await expect(page.getByRole('button',{name:'暂停当前合成结果'})).toBeVisible()
+ await page.getByRole('button',{name:'播放',exact:true}).click()
+ await expect(page.getByRole('button',{name:'暂停',exact:true})).toBeVisible()
  state.failWaveform=false
  await retry.click()
  await expect(page.locator('.document-results canvas')).not.toHaveClass(/waveform-empty/)
@@ -333,8 +334,8 @@ test('cancel and retry the selected task in place',async({page})=>{
  const job=state.jobs[0]
  job.state='running'
  job.stage='synthesis'
- await page.route(url=>url.pathname===`/api/v1/jobs/${job.id}/document/sections`,route=>
-  route.fulfill({json:{items:[],total:0,offset:0,limit:20}}))
+ await page.route(url=>url.pathname===`/api/v1/jobs/${job.id}/document/section-summary`,route=>
+  route.fulfill({json:{total:2,generating_position:null,completed:[],selected_audio:null,missing:[]}}))
  const calls:string[]=[]
  for(const action of ['cancel','retry']){
   await page.route(`**/jobs/${job.id}/${action}`,async route=>{
@@ -348,11 +349,100 @@ test('cancel and retry the selected task in place',async({page})=>{
  await page.reload()
  await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
  const status=page.locator('.tts-task-status')
+ await expect(status.getByText('分段生成后即可试听')).toBeVisible()
+ await status.getByRole('button',{name:'取消任务',exact:true}).click()
+ await page.keyboard.press('Escape')
+ await expect(status.getByRole('button',{name:'取消任务',exact:true})).toBeFocused()
+ await expect.poll(()=>calls).toEqual([])
  await status.getByRole('button',{name:'取消任务',exact:true}).click()
  await page.getByRole('dialog').getByRole('button',{name:'取消任务',exact:true}).click()
  await expect(status).toContainText('已取消')
- await status.getByRole('button',{name:'重试',exact:true}).click()
+ await status.getByRole('button',{name:'重试任务',exact:true}).click()
  await expect(status).toContainText('等待处理')
  expect(calls).toEqual(['cancel','retry'])
  expect(errors).toEqual([])
+})
+
+for(const [width,height] of [[1440,900],[390,844]])test(`in-progress document playback at ${width}px`,async({page},info)=>{
+ await page.setViewportSize({width,height})
+ test.setTimeout(45000)
+ await page.emulateMedia({reducedMotion:'reduce'})
+ const {state,errors}=await fixture(page)
+ const job=state.jobs[0]
+ job.display_name='产品使用指南'
+ job.state='running'
+ job.stage='document_synthesis'
+ job.progress=.23
+ state.jobs[1].display_name='访谈开场白'
+ const sections=Array.from({length:29},(_,index)=>({id:`part-${index}`,position:index+1,title:index===0?'使用前须知':`操作指南 ${index+1}`}))
+ let completed=sections.slice(0,5)
+ let failed=false
+ const system=await systemFor(page)
+ await page.route('**/api/v1/system',route=>route.fulfill({json:{...system,bind:'127.0.0.1:20810',offline:true,services:['asr','tts']}}))
+ await page.route(url=>url.pathname===`/api/v1/jobs/${job.id}/document/section-summary`,route=>{
+  if(failed)return route.fulfill({status:503,json:{detail:'分段列表暂时不可用'}})
+  const id=new URL(route.request().url()).searchParams.get('section_id')
+  const item=completed.find(section=>section.id===id)||completed[0]
+  const waveform=Array.from({length:155},(_,i)=>.12+.62*Math.pow(Math.abs(Math.sin(i*.165)*Math.sin(i*1.73)),1.4))
+  return route.fulfill({json:{total:29,generating_position:6,completed,selected_audio:{id:item.id,duration:20,waveform},missing:[]}})
+ })
+ await page.reload()
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ const status=page.locator('.tts-task-status')
+ const chooser=status.getByRole('combobox',{name:'选择试听分段'})
+ await expect(status).toContainText('正在生成第 6 段')
+ await expect(status).toContainText('已完成 5 段，共 29 段')
+ await expect(chooser.locator('option')).toHaveCount(5)
+ await expect(status.locator('canvas')).not.toHaveClass(/waveform-empty/)
+ await page.evaluate(()=>document.fonts.ready)
+ const snapshot=`tts-running-${width}.png`
+ if(process.env.AUDIO_INTEL_VISUAL_BASELINE==='1'){
+  await expect(page).toHaveScreenshot(snapshot,{animations:'disabled',maxDiffPixelRatio:.002})
+ }else await page.screenshot({animations:'disabled',path:info.outputPath(snapshot)})
+ await chooser.selectOption('part-1')
+ const audio=status.locator('audio')
+ await status.getByRole('button',{name:'播放',exact:true}).click()
+ await expect.poll(()=>audio.evaluate((player:HTMLAudioElement)=>player.currentTime)).toBeGreaterThan(0)
+ completed=[...completed,sections[20]]
+ await expect(chooser.locator('option')).toHaveCount(6,{timeout:12000})
+ await expect(chooser).toHaveValue('part-1')
+ await expect.poll(()=>audio.evaluate((player:HTMLAudioElement)=>player.paused)).toBe(false)
+ await expect(status.getByRole('link',{name:'下载此段 MP3'})).toHaveAttribute('href',/part-1\/audio$/)
+ failed=true
+ await expect(status.getByText('分段列表暂时不可用')).toBeVisible({timeout:12000})
+ await expect(chooser).toHaveValue('part-1')
+ failed=false
+ await status.getByRole('button',{name:'重试',exact:true}).click()
+ await expect(status.getByText('分段列表暂时不可用')).toHaveCount(0)
+ await chooser.selectOption('part-20')
+ const download=status.getByRole('link',{name:'下载此段 MP3'})
+ await expect(download).toHaveAttribute('href',/part-20\/audio$/)
+ const downloaded=page.waitForEvent('download')
+ await download.click()
+ expect((await downloaded).url()).toMatch(/part-20\/audio$/)
+ for(const control of [chooser,status.getByRole('button',{name:'播放',exact:true}),status.getByRole('button',{name:'取消任务'}),status.getByRole('link',{name:'下载此段 MP3'})]){
+  const box=await control.boundingBox()
+  expect(Math.min(box!.width,box!.height)).toBeGreaterThanOrEqual(44)
+ }
+ await status.getByRole('button',{name:'播放',exact:true}).click()
+ await expect(status.getByRole('button',{name:'暂停',exact:true})).toBeVisible()
+ await page.getByRole('tab',{name:'文本合成',exact:true}).click()
+ await expect.poll(()=>audio.evaluate((player:HTMLAudioElement)=>player.paused)).toBe(true)
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ await expect(chooser).toHaveValue('part-20')
+ await page.locator('.language-switcher select:visible').first().selectOption('en-US')
+ await expect(status.getByRole('combobox',{name:'Choose a section to play'})).toHaveValue('part-20')
+ job.display_name='A long document title repeated across a narrow result detail '.repeat(4).trim()
+ job.updated_at=new Date().toISOString()
+ await expect(status.getByRole('heading',{name:job.display_name,exact:true})).toBeVisible({timeout:12000})
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ await expect.poll(()=>status.evaluate(panel=>panel.scrollWidth-panel.clientWidth)).toBeLessThanOrEqual(1)
+ job.state='succeeded'
+ job.stage='completed'
+ job.progress=1
+ job.updated_at=new Date().toISOString()
+ job.result!.document!.sections=sections.map(section=>({id:section.id,index:section.position,title:section.title,sample_rate:16000,artifact_name:`${section.id}.mp3`,duration:20}))
+ await expect(page.getByRole('link',{name:'Open audiobook',exact:true})).toBeVisible({timeout:12000})
+ await expect(page.getByRole('combobox',{name:'Choose a section to play'})).toHaveValue('20')
+ expect(errors.filter(error=>!error.includes('503'))).toEqual([])
 })

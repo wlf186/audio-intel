@@ -154,6 +154,9 @@ def test_openapi_documents_current_manuscript_and_document_recovery(tmp_path, mo
     assert 'profile_id' in models['EstimateRequest']['properties']
     assert 'hard_limit' in models['CallEstimate']['properties']
     assert {'chapters', 'topics'} <= models['OptimizedResult']['properties'].keys()
+    summary = schema['paths'][jobs_path + '/document/section-summary']['get']
+    assert summary['operationId'] == 'getDocumentSectionSummary'
+    assert {param['name'] for param in summary['parameters']} == {'job_id', 'section_id'}
     section_audio = schema['paths'][jobs_path + '/document/sections/{section_id}/audio']['get']
     assert '206' in section_audio['responses']
     assert '转写导读 / Transcript guide' in description and 'retained EPUB and PDF illustrations' in description
@@ -229,7 +232,7 @@ def test_openapi_is_complete_bilingual_and_sdk_ready(tmp_path, monkeypatch) -> N
         for method, operation in methods.items()
         if method in HTTP_METHODS
     ]
-    assert len(operations) == 134
+    assert len(operations) == 135
     assert len({operation["operationId"] for operation in operations}) == len(operations)
     assert all(operation.get("tags") for operation in operations)
     assert all("**English:**" in operation.get("description", "") for operation in operations)

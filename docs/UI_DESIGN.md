@@ -8,6 +8,7 @@ Sandevistan-Audio 的工作台沿用深色黄青工业风。切角用于导航�
 | --- | --- | --- | --- |
 | 阅读转写 | [视频结果](../frontend/e2e/design-reference.spec.ts-snapshots/reader-1440-linux.png) | [视频结果](../frontend/e2e/design-reference.spec.ts-snapshots/reader-390-linux.png) | 播放与搜索保持可达；诊断、导出选项进入现有工具栏或弹层。 |
 | 编辑与提交 | [合成编辑](../frontend/e2e/design-reference.spec.ts-snapshots/editor-1440-linux.png) | [合成编辑](../frontend/e2e/design-reference.spec.ts-snapshots/editor-390-linux.png) | 输入和设置各自成组；窄屏折叠设置，保持草稿、参考区间与预览播放器。 |
+| 跟踪合成与试听 | [生成中的文档](../frontend/e2e/tts-workspace.spec.ts-snapshots/tts-running-1440-linux.png) | [生成中的文档](../frontend/e2e/tts-workspace.spec.ts-snapshots/tts-running-390-linux.png) | 任务状态及取消、重试跟随标题。已完成分段集中在试听区，播放和下载始终标明操作。 |
 | 列表与详情 | [人员与样本](../frontend/e2e/design-reference.spec.ts-snapshots/library-1440-linux.png) | [人员列表](../frontend/e2e/design-reference.spec.ts-snapshots/library-390-linux.png) | 筛选跟随列表，编辑跟随详情，批量操作仅在选中后出现。返回恢复列表位置。 |
 
 运行 `corepack pnpm@10.34.5 --dir frontend design`，在本机 5174 端口查看三组样板的 390、1024 和 1440 px 图，并操作真实的设置行、确认框、菜单和错误重试控件。预览入口只在开发服务器提供。
@@ -35,6 +36,6 @@ corepack pnpm@10.34.5 --dir frontend build
 corepack pnpm@10.34.5 --dir frontend test:e2e
 ```
 
-`design-system.spec.ts` 验证窄桌面断点两侧的实际正文高度，以及任务记录首次失败后的恢复。`design-reference.spec.ts` 在各平台生成三类样板截图。基准来自 Debian 13、仓库锁定的 Playwright 1.62.1 Chromium 构建 1234、DejaVu 与 Noto CJK 系统字体、设备像素比 1。在相同渲染环境中，设置 `AUDIO_INTEL_VISUAL_BASELINE=1` 执行该用例做像素比较；仅在评审确认有意变更后使用 `--update-snapshots`。Windows 运行交互和几何断言。
+`design-system.spec.ts` 验证窄桌面断点两侧的实际正文高度，以及任务记录首次失败后的恢复。`design-reference.spec.ts` 在各平台生成三类样板截图。基准来自 Debian 13、仓库锁定的 Playwright 1.62.1 Chromium 构建 1234、DejaVu 与 Noto CJK 系统字体、设备像素比 1。在相同渲染环境中，设置 `AUDIO_INTEL_VISUAL_BASELINE=1` 执行该用例做像素比较；仅在评审确认有意变更后使用 `--update-snapshots`。TTS 文档生成中的结果页由 `tts-workspace.spec.ts` 同时验证交互和视觉基准。Windows 运行交互和几何断言。
 
 UI 变更说明使用哪个样板、动作放在哪里、变窄时如何收纳。附桌面和手机前后图，并检查键盘操作、控制台、中英文长标签、警告与恢复状态。涉及导出时同时检查离线打开和打印。

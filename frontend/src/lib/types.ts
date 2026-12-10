@@ -69,8 +69,15 @@ export type DocumentPreview={analysis_revision?:string|null;analysis_required?:b
 export type DocumentSelection={narration_options?:NarrationOptions;selected_chars?:number;spoken_chars?:number;importId:string;name:string;preview_revision:string;segmentation_mode:'auto'|'length';target_section_chars:number;section_ids:string[]}
 export type DocumentResult={contract_version:1;title:string;sections:Array<{id:string;index:number;title:string;artifact_name:string;duration:number;sample_rate:number}>;downloads:{sections:string;complete:string}}
 
-export type DocumentJobSection=DocumentSection&{job_id:string;position:number;start_offset:number;end_offset:number;state:'pending'|'generating'|'complete';retries:number;missing_chunks?:number[]|null;artifact:Artifact|null;updated_at:string}
-export type DocumentSectionPage={items:DocumentJobSection[];total:number;offset:number;limit:number}
+
+export type DocumentSectionSummaryItem={id:string;position:number;title:string}
+export type DocumentSectionSummary={
+  total:number
+  generating_position:number|null
+  completed:DocumentSectionSummaryItem[]
+  selected_audio:{id:string;duration:number|null;waveform:number[]|null}|null
+  missing:(DocumentSectionSummaryItem&{missing_chunks:number[]})[]
+}
 
 export type JobStorageItem={id:string;status:'ready'|'error'|'not_found';bytes:number|null;checked_at:string;basis:'allocated'|'logical'|null}
 export type JobWaveform={track:'original'|'enhanced';duration:number;start:number;end:number;waveform:number[]}

@@ -378,6 +378,42 @@ def test_import_failure_conflict_and_auth(document_client):
     assert client.post(route+'/'+identifier+'/preview',json={}).status_code==409
 
 
+def test_document_section_summary_spans_all_completed_sections(document_client):
+    from audio_intel import db, document_store
+
+    client, local = document_client
+    identifier, preview = import_document(client, '\n'.join(f'# Section {i}\n\nSample text.\n' for i in range(1, 30)))
+    job, _ = submit_document(client, identifier, preview)
+    job_id = job['id']
+    endpoint = f'/api/v1/jobs/{job_id}/document/section-summary'
+    assert client.get(endpoint).json() == {
+        'total': 29, 'generating_position': None, 'completed': [], 'selected_audio': None, 'missing': [],
+    }
+    assert db.claim_job('tts', 'summary-test')['id'] == job_id
+    sections = preview['sections']
+    document_store.ensure_sections(job_id, sections)
+    db.update_job_progress(job_id, .23, 'Document synthesis', 'document_synthesis')
+    completed = sections[:5] + [sections[20]]
+    for section in completed:
+        document_store.checkpoint(job_id, section['id'], 'complete', {
+            'path': '/private/media.mp3', 'duration': 20.0, 'waveform': [.15, .25],
+        })
+    document_store.checkpoint(job_id, sections[5]['id'], 'generating')
+    cache = local.jobs_dir / job_id / 'document-cache'
+    cache.mkdir()
+    (cache / (sections[8]['id'] + '.gaps.json')).write_text('[1, 3]', encoding='utf-8')
+    result = client.get(endpoint).json()
+    assert result['total'] == 29 and result['generating_position'] == 6
+    assert [row['position'] for row in result['completed']] == [1, 2, 3, 4, 5, 21]
+    assert result['missing'][0]['missing_chunks'] == [1, 3]
+    assert result['selected_audio'] == {'id': sections[0]['id'], 'duration': 20.0, 'waveform': [.15, .25]}
+    legacy = sections[20]['id']
+    document_store.checkpoint(job_id, legacy, 'complete', {'name': 'legacy.mp3'})
+    selected = client.get(endpoint, params={'section_id': legacy}).json()
+    assert selected['selected_audio'] == {'id': legacy, 'duration': None, 'waveform': None}
+    assert client.get('/api/v1/jobs/unknown/document/section-summary').status_code == 404
+
+
 def test_stale_document_requires_manual_resume(document_client):
     from audio_intel import db,document_store
     client,local=document_client
@@ -405,6 +441,7 @@ def test_authenticated_document_routes(tmp_path,monkeypatch):
     with TestClient(api.create_app()) as client:
         assert client.get('/api/v1/tts/document-imports').status_code==401
         assert client.get('/api/v1/jobs/unknown/document/download?mode=complete').status_code==401
+        assert client.get('/api/v1/jobs/unknown/document/section-summary').status_code==401
         headers={'Authorization':'Bearer test-document-key','Idempotency-Key':uuid.uuid4().hex}
         response=client.post('/api/v1/tts/document-imports',headers=headers,files={'file':('auth.txt',b'hello')})
         assert response.status_code==202,response.text

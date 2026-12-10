@@ -4,11 +4,10 @@ import type {Artifact,DocumentEstimate,DocumentResult} from '../lib/types'
 import {api,artifactUrl,size} from '../lib/api'
 import {AudioTransport} from './AudioTransport'
 import './document.css'
-export function DocumentResults({jobId,result,artifacts,active=true}:{jobId:string;result:DocumentResult;artifacts?:Artifact[];active?:boolean}){
+export function DocumentResults({jobId,result,artifacts,active=true,selectedSectionId,onSelectSection}:{jobId:string;result:DocumentResult;artifacts?:Artifact[];active?:boolean;selectedSectionId?:string;onSelectSection:(id:string)=>void}){
  const {t,i18n}=useTranslation()
  const locale=i18n.language.startsWith('en')?'en':'zh-CN'
  const [estimate,setEstimate]=useState<DocumentEstimate>()
- const [index,setIndex]=useState(0)
  const [error,setError]=useState('')
  const [requested,setRequested]=useState(false)
  const frames=useRef(new Map<string,HTMLIFrameElement>())
@@ -41,7 +40,8 @@ export function DocumentResults({jobId,result,artifacts,active=true}:{jobId:stri
   target.onerror=()=>{setError(t('document.downloadError'));setRequested(false)}
   target.src=`/api/v1/jobs/${jobId}/document/download?${params}`
  }
- const item=result.sections[index]||result.sections[0]
+ const index=Math.max(0,result.sections.findIndex(section=>section.id===selectedSectionId))
+ const item=result.sections[index]
  const original=artifacts?.reduce((sum,a)=>sum+a.size_bytes,0)
  const compact=result.sections.reduce((sum,s)=>sum+s.duration*4000,0)
  const root=`/api/v1/jobs/${jobId}/document/download`
@@ -57,8 +57,11 @@ export function DocumentResults({jobId,result,artifacts,active=true}:{jobId:stri
    onClick={mode?event=>{event.preventDefault();download(mode,sectionId)}:undefined}>{label}{estimateLabel?` · ${estimateLabel}`:''}</a>
  }
  return <section className="document-results">
-  <label>{t('document.selectAudio')}<select value={index} onChange={e=>setIndex(Number(e.target.value))}>{result.sections.map((s,i)=><option key={s.id} value={i}>{s.index}. {s.title}</option>)}</select></label>
-  {item&&<AudioTransport active={active} key={item.id} src={artifactUrl(jobId,item.artifact_name)} duration={item.duration}/>}
+  {item?<div className="document-section-preview">
+   <h3>{t('document.previewCompleted')}</h3>
+   <label>{t('document.selectAudio')}<select value={index} onChange={event=>onSelectSection(result.sections[Number(event.target.value)].id)}>{result.sections.map((section,i)=><option key={section.id} value={i}>{t('document.sectionOption',{position:section.index,title:section.title})}</option>)}</select></label>
+   <AudioTransport active={active} src={artifactUrl(jobId,item.artifact_name)} duration={item.duration} documentDownload={artifactUrl(jobId,item.artifact_name)}/>
+  </div>:null}
   <table className="book-exports"><caption>{t('document.whole')}</caption>
    <thead><tr>{(['format','compact','original'] as const).map(key=><th key={key} scope="col">{t(`document.${key}`)}</th>)}</tr></thead>
    <tbody>{['complete','html_complete'].map(mode=><tr key={mode}><th scope="row">{mode==='complete'?audio:webpage}</th>

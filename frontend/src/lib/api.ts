@@ -1,4 +1,4 @@
-import type {NarrationOptions,DocumentText,DocumentLocation,DocumentEstimate,LibraryImport,LibraryMode,LibraryPreview,DocumentSectionPage,DocumentImport,DocumentPreview,AuthSession,BatchDeleteResult,Capabilities,Health,HotwordList,Job,JobListQuery,JobListResponse,JobResult,Probe,TlsBootstrap,VoiceprintGroup,VoiceprintPerson,VoiceprintSample} from './types'
+import type {NarrationOptions,DocumentText,DocumentLocation,DocumentEstimate,DocumentSectionSummary,LibraryImport,LibraryMode,LibraryPreview,DocumentImport,DocumentPreview,AuthSession,BatchDeleteResult,Capabilities,Health,HotwordList,Job,JobListQuery,JobListResponse,JobResult,Probe,TlsBootstrap,VoiceprintGroup,VoiceprintPerson,VoiceprintSample} from './types'
 import type {TFunction} from 'i18next'
 import i18n from '../i18n'
 
@@ -137,7 +137,8 @@ export const api={
   documentText:(id:string,start:number,limit:number,stop?:number,revision?:string|null)=>request<DocumentText>(`/api/v1/tts/document-imports/${id}/text?${new URLSearchParams({start:String(start),limit:String(limit),...(stop==null?{}:{semantic:'true',stop:String(stop)}),...(revision?{revision}:{})})}`),
   documentLocations:(id:string,q:string,kind:string,revision?:string|null,signal?:AbortSignal)=>request<{items:DocumentLocation[]}>(`/api/v1/tts/document-imports/${id}/locations?${new URLSearchParams({q,kind,...(revision?{revision}:{})})}`,{signal}),
   documentEstimate:(id:string,locale:string,signal:AbortSignal)=>request<DocumentEstimate>(`/api/v1/jobs/${id}/document/estimate?locale=${locale}`,{signal}),
-  documentSections:(id:string,offset=0,limit=50)=>request<DocumentSectionPage>(`/api/v1/jobs/${id}/document/sections?offset=${offset}&limit=${limit}`),
+  documentSectionSummary:(id:string,sectionId:string,signal:AbortSignal)=>request<DocumentSectionSummary>(
+    `/api/v1/jobs/${id}/document/section-summary${sectionId?'?'+new URLSearchParams({section_id:sectionId}):''}`,{signal}),
   submitTtsDocument:(data:FormData)=>submitForm<Job>('/api/v1/tts/document-jobs',data),
   submitTts:(data:FormData,options?:SubmissionOptions)=>submitForm<Job>('/api/v1/tts/jobs',data,options),
   cancel:(id:string)=>request<Job>(`/api/v1/jobs/${id}/cancel`,{method:'POST'}),
