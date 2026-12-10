@@ -19,6 +19,8 @@ LEGACY_KINDS = ('page_number', 'note_reference', 'note_body')
 V2_KINDS = (*LEGACY_KINDS, 'running_header_footer', 'toc_locator')
 DEFAULT_KINDS = (*V2_KINDS, 'url')
 KINDS = (*DEFAULT_KINDS, 'bibliography', 'book_index')
+SCRIPT_DIGITS = {'sup': str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹'),
+                 'sub': str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')}
 
 
 class NarrationOverride(BaseModel):
@@ -149,7 +151,8 @@ def finish_analysis(document: dict[str, Any]) -> None:
                        for start, end, _ in addresses(text, pdf=document.get('source_format') == 'pdf')
                        if not any(a <= start < end <= b for a,b in verified_urls))
     _book_annotations(document, annotations)
-    unique = {(a['start'], a['end'], a['kind']): a for a in annotations if 0 <= a['start'] < a['end'] <= len(text)}
+    unique = {(a['start'], a['end'], a['kind']): a for a in sorted(annotations, key=lambda a: 'target_start' in a)
+              if 0 <= a['start'] < a['end'] <= len(text)}
     document['annotations'] = sorted(unique.values(), key=lambda a: (a['start'], a['end'], a['kind']))
     if 'boundaries' not in document:
         document['boundaries'] = [{'offset': m.end(), 'kind': 'paragraph'} for m in re.finditer(r'\n[^\S\n]*\n+', text)]
@@ -161,7 +164,10 @@ def finish_analysis(document: dict[str, Any]) -> None:
             boundaries.setdefault(end + 1, 'paragraph')
     document['boundaries'] = [{'offset': offset, 'kind': kind} for offset, kind in sorted(boundaries.items())]
     document['narration_version'] = VERSION
-    document['analysis_revision'] = digest([VERSION, document['text_hash'], document['annotations'], document['boundaries']])
+    evidence = [VERSION, document['text_hash'], document['annotations'], document['boundaries']]
+    if document.get('version', 0) >= 7:
+        evidence.extend((document['version'], document.get('inline_styles', [])))
+    document['analysis_revision'] = digest(evidence)
 
 
 def options_for(document: dict[str, Any], options: NarrationOptions | None) -> NarrationOptions | None:
@@ -229,11 +235,22 @@ def chunks_for(document: dict[str, Any], section: dict[str, Any], options: Narra
                 entry_points.update((start + left.start(), start + right.start()))
     points = sorted({start, end, *boundaries, *entry_points})
     result = []
+    source_text = document['text']
+    scripts = [a for a in document.get('inline_styles', [])
+               if a.get('reason') == 'formula_glyph_baseline' and start <= a['start'] < a['end'] <= end]
+    if scripts:
+        source = list(source_text[start:end])
+        for a in scripts:
+            lo, hi = a['start']-start, a['end']-start
+            source[lo:hi] = source_text[a['start']:a['end']].translate(SCRIPT_DIGITS[a['kind']])
+        spoken_text = source_text[:start] + ''.join(source) + source_text[end:]
+    else:
+        spoken_text = source_text
     pending_pause = 0
     for low, high in zip(points, points[1:]):
         if low != start:
             pending_pause = max(pending_pause, 700 if boundaries.get(low) == 'chapter' else 350 if options.natural_pauses else 180)
-        value = spoken_slice(document['text'], low, high, skipped, reflow=document.get('source_format') == 'pdf')
+        value = spoken_slice(spoken_text, low, high, skipped, reflow=document.get('source_format') == 'pdf')
         if value and document.get('source_format') == 'pdf' and document.get('narration_version', 0) >= 3:
             source = document['text'][low:high]
             for first, last, canonical in addresses(source, pdf=True):

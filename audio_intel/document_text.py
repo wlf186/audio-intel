@@ -19,8 +19,8 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 VERSION = 3
-BOOK_VERSION = 6
-PDF_BOOK_VERSION = 7
+BOOK_VERSION = 7
+PDF_BOOK_VERSION = 8
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig", "no", "e.g", "i.e"}
@@ -190,6 +190,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         package = _xml(archive.read(opf))
         manifest = {n.attrib["id"]: n.attrib for n in package.iter() if n.tag.endswith("}item")}
         title = next((n.text for n in package.iter() if n.tag.endswith("}title") and n.text), path.stem)
+        language = next((n.text.strip() for n in package.iter() if n.tag.endswith("}language") and n.text), "")
         parts: list[str] = []
         headings: list[dict[str, Any]] = []
         files: list[dict[str, Any]] = []
@@ -226,7 +227,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                         media.omitted += 1
             for start, end, href in parser.links:
                 label = text[start:end].strip()
-                if NOTE_LABEL.fullmatch(label):
+                if NOTE_LABEL.fullmatch(label) or any(a['kind'] == 'note_reference' and a['start'] == start and a['end'] == end
+                                                       for a in parser.annotations):
                     try:
                         target = _member(name, href)
                     except ValueError:
@@ -304,7 +306,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         structure = toc or headings or files
         _epub_notes(text, structure, links, anchors, blocks, note_styles, superscripts, annotations)
         return {"title": title, "text": text, "headings": structure, "warnings": warnings,
-                "annotations": annotations, "inline_styles": inline_styles}
+                "annotations": annotations, "inline_styles": inline_styles,
+                "source_language": language if re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", language) else None}
 
 
 
@@ -323,20 +326,32 @@ def _epub_notes(text, headings, links, anchors, blocks, styles, superscripts, an
     # Some publishers put the destination ID on an inline anchor inside a
     # styled note paragraph. Resolve that paragraph before pairing a reference.
     style_starts = sorted(styles)
+    semantic = {a['start']: a['end'] for a in annotations if a['kind'] == 'note_body'}
+    semantic_starts = sorted(semantic)
     styled_notes = set()
     for start, (target, label, end) in links.items():
         at = anchors.get(target)
-        if at is None or at <= start:
+        if at is None or at == start:
             continue
+        index = bisect.bisect_right(semantic_starts, at)-1
+        semantic_start = semantic_starts[index] if index >= 0 else None
         back = links.get(at)
         reciprocal = back and back[1] == label and anchors.get(back[0]) == start and blocks.get(at, 0) > back[2]
         index = bisect.bisect_right(style_starts, at)-1
         note_start = style_starts[index] if index >= 0 else None
         style_end = styles[note_start][0] if note_start is not None else 0
         linked_style = note_start is not None and at < style_end and (in_notes(at) or reciprocal)
-        if reciprocal or linked_style:
-            low, high = (note_start, style_end) if linked_style else (at, blocks[at])
-            annotations.append({'start': start, 'end': end, 'kind': 'note_reference', 'reason': 'resolved_epub_note'})
+        if semantic_start is not None and at < semantic[semantic_start] and not semantic_start <= start < semantic[semantic_start]:
+            low, high = semantic_start, semantic[semantic_start]
+        elif linked_style and start < at:
+            low, high = note_start, style_end
+        elif reciprocal and start < at:
+            low, high = at, blocks[at]
+        else:
+            continue
+        if low < high:
+            annotations.append({'start': start, 'end': end, 'kind': 'note_reference', 'reason': 'resolved_epub_note',
+                                'target_start': low, 'target_end': high})
             styled_notes.add((low, high))
 
     chapters = [(h['offset'], int(m[1])) for h in sorted_heads if not in_notes(h['offset'])
@@ -440,7 +455,7 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
 
 
 def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False,
-            preserve_text: bool = False, legacy_figure_text: bool = False) -> dict[str, Any]:
+            preserve_text: bool = False, legacy_figure_text: bool = False, legacy_order: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
@@ -460,12 +475,12 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
             if permissions is None or not permissions & (Access.EXTRACT | Access.EXTRACT_TEXT_AND_GRAPHICS):
                 raise ValueError("PDF permissions restrict text reading / PDF 权限限制文本读取")
         pages = []; offsets = []; length = 0; warnings = []; layouts = []
-        from .document_pdf import page_text, analyze, repair_order
+        from .document_pdf import page_text, analyze, repair_order, margin_moves, reorder_margins
         with ExitStack() as resources:
             rendered = None
             if media is not None or not legacy_text:
                 import pypdfium2
-                from .document_pdf_images import page_images, text_bounds
+                from .document_pdf_images import page_has_scan, page_images, text_bounds
                 try:
                     rendered = resources.enter_context(pypdfium2.PdfDocument(path))
                 except pypdfium2.PdfiumError:
@@ -478,24 +493,43 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                 if not legacy_text:
                     bounds = (lambda rows: text_bounds(rendered, number - 1, rows)) if rendered is not None else None
                     text, layout, contents_continues, uncertain = repair_order(
-                        text, layout, page, contents_continues=contents_continues, column_bounds=bounds)
+                        text, layout, page, contents_continues=contents_continues, column_bounds=bounds,
+                        legacy_order=legacy_order)
                     if uncertain:
                         warnings.append(f"Page {number}: uncertain list layout / 此页列表顺序有待核对")
+                layouts.append(layout)
+                pages.append(text)
+                length += len(text) + 2
+                if length > max_chars + archive_limit:
+                    raise ValueError("Document text exceeds the configured limit")
+            source = {"text": "".join(page + "\n\n" for page in pages), "page_offsets": offsets}
+            moves = margin_moves(source, layouts) if not legacy_text else []
+            moves_by_page = {}
+            for move in moves:
+                moves_by_page.setdefault(move['page'], []).append(move)
+            original_offsets, offsets = offsets, []
+            length = 0
+            for number, (text, layout) in enumerate(zip(pages, layouts), 1):
+                offsets.append(length)
+                if not (legacy_text or legacy_order or preserve_text):
+                    text, layout = reorder_margins(text, layout, moves_by_page.get(number, ()), original_offsets[number-1])
                 if rendered is not None and media is not None:
                     try:
                         text, layout = page_images(rendered, number - 1, media, length, text, layout,
                                                    legacy=legacy_text, preserve_text=preserve_text,
-                                                   legacy_figure_text=legacy_figure_text)
+                                                   legacy_figure_text=legacy_figure_text, legacy_order=legacy_order)
                     except (pypdfium2.PdfiumError, ValueError, OSError, IndexError):
                         media.omitted += 1
-                layouts.append(layout)
+                layouts[number-1] = layout
                 text += "\n\n"
                 text = re.sub(r"[\u2f00-\u2fdf]", lambda m: unicodedata.normalize("NFKC", m[0]), text)
-                if not text.strip() and not (media and media.images and media.images[-1]["offset"] == length):
+                if (not text.strip() and rendered is not None
+                        and not (media and media.images and media.images[-1]["offset"] == length)
+                        and page_has_scan(rendered, number-1)):
                     warnings.append(f"Page {number}: no text; OCR may be required / 此页无文字，可能需要 OCR")
                 if "\ufffd" in text:
                     warnings.append(f"Page {number}: replacement characters / 此页有乱码")
-                pages.append(text)
+                pages[number-1] = text
                 length += len(text)
                 if length > max_chars:
                     raise ValueError("Document text exceeds the configured limit")
@@ -515,16 +549,25 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         outline(reader.outline)
         text = "".join(pages)
         result = {"text": text, "headings": headings or _plain_headings(text, pdf=True), "warnings": warnings, "page_offsets": offsets}
+        if legacy_order or preserve_text:
+            result['display_moves'] = margin_moves({"text": text, "page_offsets": offsets}, layouts)
         analyze(result, layouts, reader=reader)
         from .document_pdf_structure import (linked_pdf_notes, linked_web_addresses, numbered_sections, recover_contents,
                                              recover_layout_headings, reject_furniture_headings, superscript_references,
-                                             warn_printed_page_gaps, warn_unlinked_chapter_notes)
+                                             math_scripts, warn_printed_page_gaps, warn_unlinked_chapter_notes)
         reject_furniture_headings(result, layouts)
         recover_layout_headings(result, layouts, reader)
         recover_contents(result, layouts, reader)
         warn_printed_page_gaps(result, layouts)
         numbered_sections(result, layouts)
         linked_web_addresses(result, reader)
+        if not (legacy_text or legacy_order):
+            import pypdfium2
+            try:
+                with pypdfium2.PdfDocument(path) as glyphs:
+                    math_scripts(result, glyphs)
+            except pypdfium2.PdfiumError:
+                pass
         if re.search(r'(?im)^[ \t]*(?:sources|notes and references|资料来源|footnotes?|脚注)[ \t]*$', text[len(text)//2:]):
             import pypdfium2
             try:

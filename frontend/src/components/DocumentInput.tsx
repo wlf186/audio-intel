@@ -1,4 +1,4 @@
-import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {useTranslation} from 'react-i18next'
 import {documentHash} from '../lib/documentHash'
 import {api,HttpError,createIdempotencyKey} from '../lib/api'
@@ -10,11 +10,12 @@ import type {DocumentCapability,DocumentImport,DocumentPreview,DocumentSection,D
 import {Modal} from './Modal'
 import {DocumentReaderText} from './DocumentReaderText'
 import {DocumentNarrationControls} from './DocumentNarrationControls'
-import type {DocumentText,NarrationOptions} from '../lib/types'
+import type {DocumentLocation,DocumentText,NarrationOptions} from '../lib/types'
 import './document.css'
 
 const storageKey='audio-intel:document-draft'
-function restore():Partial<DocumentSelection>{try{return JSON.parse(sessionStorage.getItem(storageKey)||'{}')}catch{return {}}}
+type Draft=Partial<DocumentSelection>&{version?:number;review?:boolean;fingerprints?:string[]}
+function restore():Draft{try{return JSON.parse(sessionStorage.getItem(storageKey)||'{}')}catch{return {}}}
 export function DocumentInput({capability,onChange}:{capability:DocumentCapability;onChange:(value:DocumentSelection|undefined)=>void}){
  const {t}=useTranslation()
  const [initialDraft]=useState(restore)
@@ -23,6 +24,7 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const [record,setRecord]=useState<DocumentImport>()
  const [preview,setPreview]=useState<DocumentPreview>()
  const [selected,setSelected]=useState<string[]>(saved.current.section_ids||[])
+ const [review,setReview]=useState(saved.current.review||false)
  const chosen=useMemo(()=>new Set(selected),[selected])
  const chosenSections=preview?.sections.filter(section=>chosen.has(section.id))
  const spokenChars=preview?.narration_options&&chosenSections?.every(section=>section.spoken_chars!=null)
@@ -51,6 +53,14 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const [readerMode,setReaderMode]=useState<'original'|'flow'>('original')
  const readerId=useId()
  const [readStart,setReadStart]=useState(0)
+ const [windows,setWindows]=useState<number[]>([])
+ const [locating,setLocating]=useState(false)
+ const [locateKind,setLocateKind]=useState('text')
+ const [locateQuery,setLocateQuery]=useState('')
+ const [locations,setLocations]=useState<DocumentLocation[]>()
+ const [locateError,setLocateError]=useState('')
+ const locateController=useRef<AbortController|undefined>(undefined)
+ const scrollAnchor=useRef<number|undefined>(undefined)
  const [text,setText]=useState<DocumentText>()
  const [narration,setNarration]=useState<NarrationOptions|undefined>(saved.current.narration_options)
  const reanalysisKey=useRef<string|undefined>(undefined)
@@ -73,26 +83,57 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
    const value=await api.documentPreview(id,saved.current.importId===id?saved.current.segmentation_mode||'auto':'auto',saved.current.importId===id?saved.current.target_section_chars||capability.default_target_section_chars:capability.default_target_section_chars,saved.current.importId===id?saved.current.narration_options:undefined)
    if(stopped||epoch.current!==current)return
    setPreview(value);setNarration(value.narration_options||undefined);setMode(value.segmentation_mode);setTarget(value.target_section_chars)
-   const valid=new Set(value.sections.filter(s=>s.speakable!==false).map(s=>s.id))
-   setSelected(saved.current.importId===id&&saved.current.preview_revision===value.preview_revision?(saved.current.section_ids||[]).filter(s=>valid.has(s)):value.sections.filter(s=>s.speakable!==false).map(s=>s.id))
+   const previous=saved.current.importId===id?saved.current:{}
+   const available=value.sections.filter(s=>s.speakable!==false)
+   if(previous.preview_revision===value.preview_revision){
+    setSelected(available.filter(s=>previous.section_ids?.includes(s.id)).map(s=>s.id))
+    setReview(!!previous.review)
+   }else if(previous.preview_revision||previous.review){
+    const fingerprints=new Set(previous.fingerprints||[])
+    const counts=new Map<string,number>()
+    for(const section of value.sections){
+     if(section.content_hash)counts.set(section.content_hash,(counts.get(section.content_hash)||0)+1)
+    }
+    setSelected(available.filter(s=>s.content_hash&&counts.get(s.content_hash)===1&&fingerprints.has(s.content_hash)).map(s=>s.id))
+    setReview(true)
+   }else{
+    setSelected(available.map(s=>s.id))
+    setReview(false)
+   }
   }catch(cause){if(!stopped&&epoch.current===current)setError((cause as Error).message)}}
   void poll()
   return()=>{stopped=true;clearTimeout(timer);epoch.current++}
  },[id,retry,capability.default_target_section_chars])
  useEffect(()=>{
-  const draft=preview?{version:3,narration_options:preview.narration_options||undefined,importId:id,name:record?.name||preview.title,preview_revision:preview.preview_revision,segmentation_mode:preview.segmentation_mode,target_section_chars:preview.target_section_chars,section_ids:selected}:{...saved.current,importId:id,section_ids:selected}
-  onChange(busy||libraryBusy||error||!preview||!selected.length?undefined:{narration_options:preview.narration_options||undefined,spoken_chars:spokenChars,selected_chars:preview.sections.reduce((n,section)=>n+(chosen.has(section.id)?section.char_count:0),0),importId:id,name:record?.name||preview.title,section_ids:selected,preview_revision:preview.preview_revision,segmentation_mode:preview.segmentation_mode,target_section_chars:preview.target_section_chars})
+  const draft:Draft=preview?{version:3,narration_options:preview.narration_options||undefined,importId:id,name:record?.name||preview.title,preview_revision:preview.preview_revision,segmentation_mode:preview.segmentation_mode,target_section_chars:preview.target_section_chars,section_ids:selected,review,fingerprints:chosenSections?.flatMap(s=>s.content_hash?[s.content_hash]:[])}:{...saved.current,importId:id}
+  onChange(review||busy||libraryBusy||error||!preview||!selected.length?undefined:{narration_options:preview.narration_options||undefined,spoken_chars:spokenChars,selected_chars:preview.sections.reduce((n,section)=>n+(chosen.has(section.id)?section.char_count:0),0),importId:id,name:record?.name||preview.title,section_ids:selected,preview_revision:preview.preview_revision,segmentation_mode:preview.segmentation_mode,target_section_chars:preview.target_section_chars})
   if(id&&(!saved.current.importId||saved.current.importId===id||preview)){saved.current=draft;sessionStorage.setItem(storageKey,JSON.stringify(draft))}
 
- },[id,preview,selected,record,busy,libraryBusy,error,mode,target,onChange,chosen])
+ },[id,preview,selected,record,busy,libraryBusy,error,mode,target,onChange,chosen,review])
  useEffect(()=>{
   let active=true
   setText(undefined);setTextError('')
-  if(reading)void api.documentText(id,readStart,Math.min(4000,reading.end-readStart)).then(value=>{if(active)setText({...value,start:value.start??readStart})}).catch(cause=>{if(active)setTextError((cause as Error).message)})
+  if(reading)void api.documentText(id,readStart,Math.min(4000,Math.max(1,reading.end-readStart)),reading.end,preview?.analysis_revision).then(value=>{if(active)setText({...value,start:value.start??readStart})}).catch(cause=>{if(active)setTextError((cause as Error).message)})
   return()=>{active=false}
- },[reading,id,readStart,textRetry])
- useEffect(()=>{if(readerText.current)readerText.current.scrollTop=0},[text,readerMode])
- useEffect(()=>()=>uploadController.current?.abort(),[])
+ },[reading,id,readStart,textRetry,preview?.analysis_revision])
+ useLayoutEffect(()=>{
+  const body=readerText.current
+  if(!body||!text)return
+  const offset=scrollAnchor.current
+  scrollAnchor.current=undefined
+  if(offset===undefined){body.scrollTop=0;return}
+  let anchor:HTMLElement|undefined
+  for(const node of body.querySelectorAll<HTMLElement>('[data-offset]')){
+   if(Number(node.dataset.offset)<=offset&&(!anchor||Number(node.dataset.offset)>=Number(anchor.dataset.offset)))anchor=node
+  }
+  if(anchor){
+   const rect=anchor.getBoundingClientRect()
+   const first=Number(anchor.dataset.offset),last=Number(anchor.dataset.end)
+   const fraction=last>first?Math.max(0,Math.min(1,(offset-first)/(last-first))):0
+   body.scrollTop+=rect.top-body.getBoundingClientRect().top+fraction*rect.height-12
+  }
+ },[text,readerMode])
+ useEffect(()=>()=>{uploadController.current?.abort();locateController.current?.abort()},[])
  const [duplicate,setDuplicate]=useState<DocumentImport>()
  const selectImport=(value:DocumentImport)=>{
   epoch.current++
@@ -146,7 +187,7 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const reanalyze=async()=>{
   if(busy)return
   setBusy(true);setError('');setErrorPhase('reanalyze');reanalysisKey.current ||= createIdempotencyKey()
-  try{await api.reanalyzeDocumentImport(id,reanalysisKey.current);reanalysisKey.current=undefined;setNarrationDialog(false);setReading(undefined);setPreview(undefined);saved.current={importId:id,segmentation_mode:mode,target_section_chars:target,narration_options:narration?{skip_enabled:narration.skip_enabled,skip_kinds:narration.skip_kinds,natural_pauses:narration.natural_pauses}:undefined};setRetry(v=>v+1);setLibraryRevision(v=>v+1)}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}
+  try{await api.reanalyzeDocumentImport(id,reanalysisKey.current);reanalysisKey.current=undefined;setNarrationDialog(false);setReading(undefined);setPreview(undefined);saved.current={...saved.current,importId:id,review:true,segmentation_mode:mode,target_section_chars:target,narration_options:narration?{skip_enabled:narration.skip_enabled,skip_kinds:narration.skip_kinds,natural_pauses:narration.natural_pauses}:undefined};setReview(true);sessionStorage.setItem(storageKey,JSON.stringify(saved.current));setRetry(v=>v+1);setLibraryRevision(v=>v+1)}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}
  }
  const forget=()=>{epoch.current++;setId('');setRecord(undefined);setPreview(undefined);setSelected([]);setReading(undefined);setError('');setUploadError('');pendingFile.current=undefined;saved.current={};sessionStorage.removeItem(storageKey)}
  const retryFailed=async()=>{if(errorPhase==='narration'&&narration){await changeNarration(narration);return}if(errorPhase==='reanalyze'){await reanalyze();return}if(errorPhase==='preview'){await split();return}if(errorPhase==='parse'){setBusy(true);try{await api.retryDocumentImport(id);setRetry(v=>v+1);setLibraryRevision(v=>v+1)}catch(cause){setError((cause as Error).message)}finally{setBusy(false)}return}setRetry(v=>v+1)}
@@ -162,7 +203,49 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const pages=Math.max(1,Math.ceil((preview?.sections.length||0)/pageSize))
  const selectedChars=preview?.sections.reduce((n,section)=>n+(chosen.has(section.id)?section.char_count:0),0)||0
  const readingIndex=preview?.sections.findIndex(section=>section.id===reading?.id)??-1
- const readSection=(section:DocumentSection)=>{if(!reading)setReaderMode('original');setReading(section);setReadStart(section.start)}
+ const readSection=(section:DocumentSection,offset=section.start)=>{
+  if(!reading)setReaderMode('original')
+  setReading(section);setReadStart(offset);setWindows([]);setLocating(false)
+ }
+ const openLocation=(offset:number)=>{
+  const section=preview?.sections.find(s=>s.start<=offset&&offset<s.end)
+  if(section)readSection(section,offset)
+ }
+ const locate=async(kind=locateKind,query=locateQuery)=>{
+  locateController.current?.abort()
+  const controller=new AbortController()
+  locateController.current=controller
+  if(!query.trim())return
+  setLocateError('');setLocations(undefined)
+  try{
+   const result=await api.documentLocations(id,query.trim(),kind,preview?.analysis_revision,controller.signal)
+   if(!controller.signal.aborted){
+    if(kind==='page'&&result.items[0])openLocation(result.items[0].offset)
+    else setLocations(result.items)
+   }
+  }catch(cause){if(!controller.signal.aborted)setLocateError((cause as Error).message)}
+ }
+ const switchReader=(next:'original'|'flow')=>{
+  if(next===readerMode)return
+  const body=readerText.current
+  if(body){
+   const top=body.getBoundingClientRect().top
+   const anchor=Array.from(body.querySelectorAll<HTMLElement>('[data-offset]')).find(node=>node.getBoundingClientRect().bottom>top)
+   if(anchor){
+    const rect=anchor.getBoundingClientRect()
+    const fraction=rect.height?Math.max(0,(top-rect.top)/rect.height):0
+    const start=Number(anchor.dataset.offset),end=Number(anchor.dataset.end)
+    scrollAnchor.current=end>start?start+Math.round(fraction*(end-start)):start
+   }else scrollAnchor.current=readStart
+  }
+  setReaderMode(next)
+ }
+ const windowEnd=text?text.start+Array.from(text.text).length:readStart
+ const previousWindow=()=>{
+  const previous=windows.at(-1)
+  setReadStart(previous??Math.max(reading!.start,readStart-4000))
+  setWindows(stack=>stack.slice(0,-1))
+ }
  const summary=useMemo(()=>preview?segmentationSummary(preview):undefined,[preview])
  return <section className="document-input" aria-label={t('document.workspace')}>
   <header className="document-source">
@@ -200,20 +283,34 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
    </Modal>
   </section>:null}
   {preview?<>
-   {preview.warnings.length?<details className="document-warnings"><summary>{t('document.warnings',{count:preview.warnings.length})}</summary><ul>{preview.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul></details>:null}
+   {preview.extraction_version!=null?<p className="document-analysis-version">{t(preview.analysis_stale?'document.oldExtraction':'document.extractionVersion',{version:preview.extraction_version})}</p>:null}
+   {preview.warnings.length?<details className="document-warnings"><summary>{t('document.warnings',{count:preview.diagnostics?.length||preview.warnings.length})}</summary><ul>{(preview.diagnostics?.length?preview.diagnostics:preview.warnings.map(message=>({message,count:1,pages:[]}))).map(group=><li key={group.message}>{group.message}{group.pages.length?<details><summary>{t('document.pagesAffected',{count:group.pages.length})}</summary><div className="document-warning-pages">{group.pages.map(number=><button key={number} type="button" onClick={()=>void locate('page',String(number))}>{t('document.sourcePage',{number})}</button>)}</div></details>:null}</li>)}</ul></details>:null}
+   {review?<div className="document-selection-review" role="status">{t('document.selectionReview')} <button type="button" disabled={!selected.length} onClick={()=>setReview(false)}>{t('document.confirmSelection')}</button></div>:null}
    <div className="document-selection-bar"><label className="document-select-all"><input ref={allInput} type="checkbox" checked={selected.length>0&&selected.length===preview.sections.filter(s=>s.speakable!==false).length} onChange={e=>setSelected(e.target.checked?preview.sections.filter(s=>s.speakable!==false).map(s=>s.id):[])}/>{t('document.all')}</label><p role="status">{t(spokenChars==null?'document.selected':'document.selectionSpoken',{count:selected.length,chars:selectedChars,spoken:spokenChars})}</p></div>
-   <ol ref={listRef} className="document-sections" start={page*pageSize+1}>{preview.sections.slice(page*pageSize,page*pageSize+pageSize).map(section=><li key={section.id}><label><input type="checkbox" checked={chosen.has(section.id)} disabled={busy||section.speakable===false} onChange={e=>setSelected(ids=>e.target.checked?[...ids,section.id]:ids.filter(id=>id!==section.id))}/><span><b>{section.index}. {section.title}</b>{section.speakable===false?<small>{t('document.narration.empty')}</small>:null}<small className={section.basis==='forced'?'document-forced':undefined}>{t('document.chars',{count:section.char_count})} · {t(`document.sectionKind.${sectionKind(section.basis)}`)} · {sectionKind(section.basis)==='unknown'?section.basis:t(`document.basis.${section.basis}` as 'document.basis.heading')}</small></span></label><button type="button" onClick={()=>readSection(section)}>{t('document.preview')}</button></li>)}</ol>
+   <ol ref={listRef} className="document-sections" start={page*pageSize+1}>{preview.sections.slice(page*pageSize,page*pageSize+pageSize).map(section=><li key={section.id}><label><input type="checkbox" checked={chosen.has(section.id)} disabled={busy||section.speakable===false} onChange={e=>setSelected(ids=>e.target.checked?[...ids,section.id]:ids.filter(id=>id!==section.id))}/><span><b>{section.index}. {section.title}</b>{section.speakable===false?<small>{t('document.narration.empty')}</small>:null}<small className={section.basis==='forced'?'document-forced':undefined}>{section.page_start!=null?<>{t('document.pageRange',{start:section.page_start,end:section.page_end??section.page_start})} · </>:null}{t('document.chars',{count:section.char_count})} · {t(`document.sectionKind.${sectionKind(section.basis)}`)} · {sectionKind(section.basis)==='unknown'?section.basis:t(`document.basis.${section.basis}` as 'document.basis.heading')}</small></span></label><button type="button" onClick={()=>readSection(section)}>{t('document.preview')}</button></li>)}</ol>
    <div className="document-pagination"><button type="button" disabled={!page} onClick={()=>setPage(p=>p-1)}>{t('document.previous')}</button><span>{t('document.page',{current:page+1,total:pages})}</span><button type="button" disabled={page+1>=pages} onClick={()=>setPage(p=>p+1)}>{t('document.next')}</button></div>
    {reading?<Modal title={reading.title} closeLabel={t('document.closeReader')} onClose={()=>setReading(undefined)}><section className="document-text-preview">
     {preview.sections.length>1?<div className="document-reader-navigation"><button type="button" disabled={readingIndex<=0} onClick={()=>readSection(preview.sections[readingIndex-1])}>{t('document.previousSection')}</button><span>{t('document.readerSection',{current:readingIndex+1,total:preview.sections.length})}</span><button type="button" disabled={readingIndex+1>=preview.sections.length} onClick={()=>readSection(preview.sections[readingIndex+1])}>{t('document.nextSection')}</button></div>:null}
     <div className="document-reader-mode" role="tablist" aria-label={t('document.readerMode')} onKeyDown={handleTabKeys}>
-     {(['original','flow'] as const).map(mode=><button key={mode} type="button" role="tab" id={`${readerId}-${mode}`} aria-selected={readerMode===mode} aria-controls={`${readerId}-panel`} tabIndex={readerMode===mode?0:-1} onClick={()=>setReaderMode(mode)}>{t(mode==='original'?'document.originalLines':'document.continuousReading')}</button>)}
+     {(['original','flow'] as const).map(mode=><button key={mode} type="button" role="tab" id={`${readerId}-${mode}`} aria-selected={readerMode===mode} aria-controls={`${readerId}-panel`} tabIndex={readerMode===mode?0:-1} onClick={()=>switchReader(mode)}>{t(mode==='original'?'document.originalLines':'document.continuousReading')}</button>)}
+     <button className="document-locate-toggle" type="button" aria-expanded={locating} onClick={()=>setLocating(v=>!v)}>{t('document.locate')}</button>
     </div>
-    <p className="document-reader-help">{t(preview.narration_options?'document.narration.readingHelp':readerMode==='original'?'document.originalHelp':'document.flowHelp')}</p>
+    {locating?<div className="document-locator">
+     <form onSubmit={e=>{e.preventDefault();void locate()}}>
+      <select aria-label={t('document.locate')} value={locateKind} onChange={e=>setLocateKind(e.target.value)}>
+       <option value="text">{t('document.locateText')}</option><option value="heading">{t('document.locateTitle')}</option>
+       {preview.sections.some(s=>s.page_start!=null)?<option value="page">{t('document.locatePage')}</option>:null}
+      </select>
+      <input type="search" value={locateQuery} maxLength={100} aria-label={t('document.locateQuery')} onChange={e=>setLocateQuery(e.target.value)}/>
+      <button type="submit" disabled={!locateQuery.trim()}>{t('document.search')}</button>
+     </form>
+     {locateError?<p role="alert">{locateError}</p>:null}
+     {locations?.length?<ol>{locations.map((location,index)=><li key={index}><button type="button" onClick={()=>openLocation(location.offset)}>{location.page?t('document.sourcePage',{number:location.page})+' · ':''}{location.label}</button></li>)}</ol>:locations?<p role="status">{t('document.noLocations')}</p>:null}
+    </div>:null}
     <div className="document-reader-body" ref={readerText} tabIndex={0} role="tabpanel" id={`${readerId}-panel`} aria-labelledby={`${readerId}-${readerMode}`}>
     {textError?<p role="alert">{textError}<button type="button" onClick={()=>setTextRetry(v=>v+1)}>{t('document.retry')}</button></p>:text===undefined?<p role="status">{t('document.loading')}</p>:<DocumentReaderText data={text} flow={readerMode==='flow'} options={preview.narration_options}/>}
     </div>
-    {reading.end-reading.start>4000?<div className="document-reader-navigation"><button type="button" disabled={readStart<=reading.start} onClick={()=>setReadStart(n=>Math.max(reading.start,n-4000))}>{t('document.previous')}</button><span>{t('document.readerPage',{current:Math.floor((readStart-reading.start)/4000)+1,total:Math.max(1,Math.ceil((reading.end-reading.start)/4000))})}</span><button type="button" disabled={readStart+4000>=reading.end} onClick={()=>setReadStart(n=>n+4000)}>{t('document.next')}</button></div>:null}
+    {reading.end-reading.start>4000||readStart>reading.start?<div className="document-reader-navigation"><button type="button" disabled={!text||readStart<=reading.start} onClick={previousWindow}>{t('document.previous')}</button><span>{text?.pages?.length?t('document.pageRange',{start:text.pages[0].number,end:text.pages.at(-1)!.number}):t('document.windowOffset',{start:readStart+1,end:windowEnd})}</span><button type="button" disabled={!text||windowEnd>=reading.end||windowEnd<=readStart} onClick={()=>{setWindows(stack=>[...stack,readStart]);setReadStart(windowEnd)}}>{t('document.next')}</button></div>:null}
    </section></Modal>:null}
    {narrationDialog?<Modal className="document-narration-dialog" title={t('document.narration.settings')} closeLabel={t('common.dialog.closeNamed',{title:t('document.narration.settings')})} onClose={()=>setNarrationDialog(false)}>
     <p>{t('document.narration.scope')}</p>

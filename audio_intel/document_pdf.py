@@ -63,7 +63,7 @@ def _render_rows(groups, original):
     return ''.join(parts), rows
 
 
-def repair_order(text, rows, page, *, contents_continues=False, column_bounds=None):
+def repair_order(text, rows, page, *, contents_continues=False, column_bounds=None, legacy_order=False):
     """Reorder only independently corroborated PDF layouts."""
     if not rows:
         return text, rows, False, False
@@ -134,7 +134,7 @@ def repair_order(text, rows, page, *, contents_continues=False, column_bounds=No
                           (at, at, row['text'] + ' ', row)))
         text, rows = _edit_rows(text, rows, edits, removed)
 
-    columns = _column_groups(rows, x, column_bounds) if column_bounds else None
+    columns = _column_groups(rows, x, column_bounds, legacy_order=legacy_order) if column_bounds else None
     if columns:
         text, rows = _render_rows(columns, text)
     return text, rows, False, bool(markers and not pairs and len(markers) >= 3)
@@ -174,7 +174,7 @@ def _baseline_groups(rows):
     return [sorted(group, key=lambda row: row['x']) for group in groups]
 
 
-def _column_groups(rows, x, column_bounds):
+def _column_groups(rows, x, column_bounds, *, legacy_order=False):
     def prose(row):
         value = row['text']
         return len(value) >= 16 and sum(char.isalpha() for char in value) / len(value) >= .56
@@ -184,7 +184,12 @@ def _column_groups(rows, x, column_bounds):
 
     left = [r for r in rows if .03 < x(r) < .31 and body_row(r) and prose(r)]
     right = [r for r in rows if .45 < x(r) < .67 and body_row(r) and prose(r)]
-    if min(len(left), len(right)) < 6:
+    def substantial(lane, a, b):
+        numbered = sum(bool(re.match(r'^\d{1,3}[.．)、]', r['text'])) for r in rows
+                       if a < x(r) < b and body_row(r))
+        return len(lane) >= 6 or (not legacy_order and len(lane) >= 4 and numbered >= 2)
+
+    if not substantial(left, .03, .31) or not substantial(right, .45, .67):
         return None
     left_margin = statistics.median(x(row) for row in left)
     right_margin = statistics.median(x(row) for row in right)
@@ -197,6 +202,18 @@ def _column_groups(rows, x, column_bounds):
     low = min(r['y'] for r in left + right) - size
     high = max(r['y'] for r in left + right) + size
     body = [r for r in rows if low <= r['y'] <= high and body_row(r)]
+    if not legacy_order:
+        # Include short continuation lines just beyond the last long line in
+        # each lane, stopping before separately spaced notes or margins.
+        floors = {side: min((r['y'] for r in body if (x(r) < split) == side), default=low)
+                  for side in (False, True)}
+        for row in sorted(rows, key=lambda r: -r['y']):
+            if row['y'] >= low or not body_row(row):
+                continue
+            side = x(row) < split
+            if 0 <= floors[side] - row['y'] <= 2.2*size:
+                body.append(row)
+                floors[side] = row['y']
     lhs = [r for r in body if x(r) < split]
     rhs = [r for r in body if x(r) >= split]
     alternating = sum((x(a) < split) != (x(b) < split) for a,b in zip(body, body[1:]))
@@ -215,13 +232,93 @@ def _column_groups(rows, x, column_bounds):
         lhs = [r for r in lhs if r not in spanning]
     inside = {r['start'] for r in lhs + rhs}
     outside = [r for r in rows if r['start'] not in inside]
+    if not legacy_order:
+        # A shared vertical gap ends both lanes. A new block below that gap
+        # must follow the right lane of the preceding block.
+        bands = [[]]
+        baselines = _baseline_groups(rows)
+        for i, group in enumerate(baselines):
+            current = bands[-1]
+            lower = [r for line in baselines[i:] for r in line if r['start'] in inside]
+            # A picture can interrupt the text in one lane without ending
+            # either lane. Keep the lanes together when both continue below.
+            if (current and current[-1]['y'] - group[0]['y'] > 3.4 * size
+                    and (not lower or not any(x(r) >= split for r in lower)
+                         or not any(x(r) < split for r in lower))):
+                bands.append([])
+            bands[-1].extend(group)
+        groups = []
+        for band in bands:
+            left = [r for r in band if r['start'] in inside and x(r) < split]
+            right = [r for r in band if r['start'] in inside and x(r) >= split]
+            if not left or not right:
+                groups.extend(_baseline_groups(band))
+                continue
+            extras = [r for r in band if r['start'] not in inside]
+            top = max(r['y'] for r in left + right)
+            groups.extend(_baseline_groups([r for r in extras if r['y'] > top]))
+            groups.extend(_baseline_groups(left))
+            groups.extend(_baseline_groups(right))
+            groups.extend(_baseline_groups([r for r in extras if r['y'] <= top]))
+        return groups
     middle = (low + high) / 2
     return (_baseline_groups([r for r in outside if r['y'] > middle])
             + _baseline_groups(lhs) + _baseline_groups(rhs)
             + _baseline_groups([r for r in outside if r['y'] <= middle]))
 
 
-def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, reader=None) -> None:
+def margin_moves(document, pages):
+    """Locate complete, geometrically verified margin lines on their owning pages."""
+    analyze(document, pages, margin_only=True)
+    offsets = document['page_offsets']
+    text = document['text']
+    moves = []
+    by_start = [{r['start']: r for r in page} for page in pages]
+    for item in document['annotations']:
+        if item['kind'] not in {'running_header_footer', 'page_number'}:
+            continue
+        page = item['page'] - 1
+        base = offsets[page]
+        row = by_start[page].get(item['start'] - base)
+        if not row:
+            continue
+        end = offsets[page+1] if page+1 < len(offsets) else len(text)
+        start = max(base, text.rfind('\n', base, item['start']) + 1)
+        stop = text.find('\n', item['end'], end)
+        stop = end if stop < 0 else stop
+        if text[start:stop].strip() != text[item['start']:item['end']]:
+            continue
+        top = (row['y'] - row['bottom']) / row['height'] > .5
+        if (text[base:start] if top else text[stop:end]).strip():
+            moves.append({**item, 'line_start': start, 'line_end': stop,
+                          'destination': base if top else base + len(text[base:end].rstrip('\n'))})
+    return moves
+
+
+def reorder_margins(text, rows, moves, base):
+    if not moves:
+        return text, rows
+    before, middle, after = [], [], []
+    cursor = 0
+    for move in sorted(moves, key=lambda m: m['line_start']):
+        start, end = move['line_start'] - base, move['line_end'] - base
+        if start < cursor:
+            continue
+        middle.append((cursor, start, ''))
+        target = before if move['destination'] == base else after
+        target.append((start, end, '\n'))
+        cursor = min(len(text), end + 1)
+    middle.append((cursor, len(text), '\n' if after and not text.endswith('\n') else ''))
+    parts, mapped, length = [], [], 0
+    for start, end, separator in before + middle + after:
+        parts.append(text[start:end] + separator)
+        mapped.extend({**r, 'start': r['start'] + length - start, 'end': r['end'] + length - start}
+                      for r in rows if start <= r['start'] < end)
+        length += end - start + len(separator)
+    return ''.join(parts), mapped
+
+
+def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, reader=None, margin_only=False) -> None:
     annotations = []; boundaries = []
     candidates = []
     offsets = document['page_offsets']
@@ -310,6 +407,9 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, read
             if index and start not in protected and (neighbors >= (5 if short else 3)
                                                     or short and len(indices) >= 12):
                 annotations.append(annotation(start, end, 'running_header_footer', 'repeated_margin_line', page=index+1))
+    if margin_only:
+        document['annotations'] = annotations
+        return
     from .document_pdf_structure import contents_pages, linked_contents_locators, page_lines
     from bisect import bisect_right
 

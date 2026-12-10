@@ -17,6 +17,7 @@ from .document_pdf_structure import title_key
 
 CAPTION = re.compile(r'^\s*(?:[图圖]\s*\d|fig(?:ure)?\.?\s+(?:\d|[IVXLCDM]+[.\-–]|[A-Z]-))', re.I)
 SCAN_CAPTION = re.compile(r'^f[i1l][glc][ul][r][a-z]?\d', re.I)
+CHART_LABEL = re.compile(r'^\d{4}[-/.]\d\d[-/.]\d\d\s+\S.+[（(][A-Z.]{1,8}[）)]')
 OBJECT_TYPES = [raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM, raw.FPDF_PAGEOBJ_PATH]
 MAX_OBJECTS = 5000
 
@@ -86,7 +87,68 @@ def _artwork_regions(bbox, rows, paths, scanned, *, first_page):
     return [(_intersection((box[0]-4, box[1]-4, box[2]+4, box[3]+4), bbox), False)]
 
 
-def _regions(page, bbox, rows, *, first_page=False):
+def page_has_scan(document, index):
+    with closing(document[index]) as page:
+        if not any(min(obj.get_px_size()) >= 24
+                   for obj in islice(page.get_objects([raw.FPDF_PAGEOBJ_IMAGE], max_depth=4), MAX_OBJECTS)):
+            return False
+        scale = min(.25, 240 / max(1, *page.get_size()))
+        with closing(page.render(scale=scale, may_draw_forms=False, draw_annots=False)) as bitmap:
+            sample = bitmap.to_pil().convert('L')
+            histogram = sample.histogram()
+            return sum(histogram[:150]) >= max(7, sum(histogram) * .006)
+
+
+def _scan_photos(page, bbox, scan, rows):
+    """Find substantial contiguous color regions in the text-free parts of a scan."""
+    from PIL import Image
+
+    if len(rows) < 8:
+        return []
+    with closing(page.render(scale=.45, may_draw_forms=False, draw_annots=False)) as bitmap:
+        image = bitmap.to_pil().convert('RGB').resize((60, 80), Image.Resampling.BOX)
+    x0, y0, x1, y1 = bbox
+    dx, dy = (x1-x0)/60, (y1-y0)/80
+    colored = set()
+    for y in range(4, 76):
+        for x in range(60):
+            channels = image.getpixel((x, y))
+            if (max(channels) - min(channels) >= 22 and min(channels) < 206
+                    or max(channels) < 205):
+                colored.add((x, y))
+    photos = []
+    while colored:
+        pending = [colored.pop()]
+        component = []
+        while pending:
+            x, y = pending.pop()
+            component.append((x, y))
+            for neighbor in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if neighbor in colored:
+                    colored.remove(neighbor)
+                    pending.append(neighbor)
+        if len(component) < 105:
+            continue
+        left, right = min(x for x, _ in component), max(x for x, _ in component)+1
+        top, bottom = min(y for _, y in component), max(y for _, y in component)+1
+        if right-left < 13 or bottom-top < 8 or len(component) < .40*(right-left)*(bottom-top):
+            continue
+        box = _intersection((x0+left*dx, y1-bottom*dy, x0+right*dx, y1-top*dy), scan)
+        if _area(box) >= .43 * _area(bbox):
+            continue
+        inside = sum(len(row['text']) for row in rows
+                     if box[0]-4 <= row['x'] < box[2] and box[1] <= row['y'] <= box[3])
+        if inside:
+            continue
+        # Verify the crop against glyph boxes, including lines starting outside it.
+        with closing(page.get_textpage()) as glyphs:
+            if glyphs.get_text_bounded(*box).strip():
+                continue
+        photos.append((box, False))
+    return photos
+
+
+def _regions(page, bbox, rows, *, first_page=False, legacy_order=False):
     objects = list(islice(page.get_objects(OBJECT_TYPES, max_depth=8), MAX_OBJECTS + 1))
     if len(objects) > MAX_OBJECTS:
         raise ValueError("Too many PDF graphics objects")
@@ -124,6 +186,8 @@ def _regions(page, bbox, rows, *, first_page=False):
     paths = [_intersection(_bounds(obj), bbox) for obj in objects if obj.type == raw.FPDF_PAGEOBJ_PATH
              and obj.level == 0]
     figures.extend(_artwork_regions(bbox, rows, paths, scanned, first_page=first_page))
+    if scanned and not figures and not legacy_order:
+        figures.extend(_scan_photos(page, bbox, max(scanned, key=_area), rows))
     regions = []
     for box, vector in sorted(figures, key=lambda item: (not item[1], -_area(item[0]))):
         if not any(_area(_intersection(box, other)) >= .9 * min(_area(box), _area(other)) for other, _ in regions):
@@ -319,7 +383,7 @@ def _figure_text(page, bbox, rows, regions):
 
 
 def page_images(document, index, writer, offset, text, rows, *, legacy, preserve_text=False,
-                legacy_figure_text=False):
+                legacy_figure_text=False, legacy_order=False):
     """Use page and text geometry in the same unrotated coordinate space."""
     with closing(document.get_page(index)) as page:
         if page.get_rotation():
@@ -327,7 +391,7 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
         bbox = page.get_bbox()
         if not all(math.isfinite(value) for value in bbox) or _area(bbox) <= 0:
             return text, rows
-        regions = _regions(page, bbox, rows, first_page=index == 0)
+        regions = _regions(page, bbox, rows, first_page=index == 0, legacy_order=legacy or legacy_order)
         if not regions:
             if any(CAPTION.match(row['text']) for row in rows) and any(
                     _area(_intersection(_bounds(obj), bbox)) >= .80*_area(bbox)
@@ -341,8 +405,26 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
             box, owned, baked_captions = groups.get(position, (box, (), ()))
             x0, y0, x1, y1 = box
             below = [r for r in rows if r['y'] <= y0 + 1 and r['x'] < x1 + 4]
-            caption = next((r['text'] for r in below if CAPTION.match(r['text'])
-                            and 0 <= y0 - r['y'] <= 2.7 * r['size'] and r['x'] >= x0 - 48), '')
+            width = bbox[2] - bbox[0]
+            localized = not (legacy or legacy_order or owned) and x1-x0 < .49*width
+            if localized:
+                same_lane = [r for r in below if r['x'] >= x0 - .055*width]
+                below = same_lane or [r for r in below if r['y'] < bbox[1] + .11*(bbox[3]-bbox[1])]
+            caption_row = next((r for r in below if CAPTION.match(r['text'])
+                                and 0 <= y0 - r['y'] <= 2.7 * r['size'] and r['x'] >= x0 - 48), None)
+            caption = caption_row['text'] if caption_row else ''
+            if not caption and not (legacy or legacy_order):
+                # A title printed immediately above a chart can be split
+                # into many PDF text objects. Use the complete visible line.
+                for row in rows:
+                    if not (0 < row['y'] - y1 < 2.3 * row['size'] and x0-5 <= row['x'] <= x1):
+                        continue
+                    start = text.rfind('\n', 0, row['start'])+1
+                    end = text.find('\n', row['end'])
+                    label = text[start:] if end < 0 else text[start:end]
+                    if CHART_LABEL.match(label.strip()):
+                        caption = label.strip()
+                        break
             following = min(below, key=lambda r: (-r['y'], r['x']), default=None)
             at = text.rfind('\n', 0, following['start']) + 1 if following else len(text)
             if owned:
@@ -358,6 +440,13 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
                     caption = ' '.join(r['text'] for r in sorted(owned, key=lambda r: r['start']))
             if index == 0 and _area(box) >= .80*_area(bbox):
                 at = 0
+            if not (legacy or legacy_order):
+                # Figure and following caption form one unit. Prefer the
+                # caption's exact paragraph start over unrelated sidebar text.
+                if caption_row:
+                    at = min(at, text.rfind('\n', 0, caption_row['start']) + 1)
+                elif following is None:
+                    at = len(text.rstrip('\n'))
             scale = min(2., MAX_SIDE / max(x1-x0, y1-y0))
             crop = (x0-bbox[0], y0-bbox[1], bbox[2]-x1, bbox[3]-y1)
             with closing(page.render(scale=scale, crop=crop, may_draw_forms=False, draw_annots=False)) as bitmap:

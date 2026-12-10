@@ -280,8 +280,7 @@ def _reference_offset(raw_text, start, end, canonical):
     return None
 
 
-def _raised_reference_glyphs(glyphs, text, compact, chars):
-    from bisect import bisect_left
+def _glyph_geometry(glyphs, chars):
     from ctypes import byref, c_double
     from functools import lru_cache
 
@@ -298,6 +297,13 @@ def _raised_reference_glyphs(glyphs, text, compact, chars):
         left, _, right, _ = glyphs.get_charbox(ix)
         return x.value, y.value, em, left, right
 
+    return glyph
+
+
+def _raised_reference_glyphs(glyphs, text, compact, chars):
+    from bisect import bisect_left
+
+    glyph = _glyph_geometry(glyphs, chars)
     offsets = [at for at, _ in chars]
     for match in _REFERENCE_NUMBER.finditer(text):
         start = bisect_left(offsets, match.start())
@@ -313,6 +319,58 @@ def _raised_reference_glyphs(glyphs, text, compact, chars):
                 for g in nums) or not -.13*em <= nums[0][3]-right <= .8*em):
             continue
         yield start, end, int(match[0]), compact[start-1] in _REFERENCE_PUNCTUATION
+
+
+def math_scripts(document, pdf):
+    """Keep scripts only when a formula and a matching glyph baseline corroborate them."""
+    from bisect import bisect_left
+    from pypdfium2 import PdfiumError
+
+    formula = re.compile(r'[=≤≥≡≈]\s*[-+−]?(?:\d|[A-Za-z]{1,3}(?=[\d( +*/−^-]))')
+    scripts = re.compile(r'(?<![A-Za-z])[A-Za-z]{1,3}(\d{1,3})(?![A-Za-z\d])')
+    text = document['text']
+    offsets = document['page_offsets']
+    styles = document.setdefault('inline_styles', [])
+    for i, (low, high) in enumerate(zip(offsets, [*offsets[1:], len(text)])):
+        source = text[low:high]
+        if not formula.search(source):
+            continue
+        source_map = _reference_chars(source)
+        canonical = ''.join(char for _, char in source_map)
+        try:
+            with closing(pdf[i]) as page, closing(page.get_textpage()) as glyphs:
+                raw = glyphs.get_text_range()
+                chars = _reference_chars(raw)
+                compact = ''.join(c for _, c in chars)
+                raw_offsets = [at for at, _ in chars]
+                glyph = _glyph_geometry(glyphs, chars)
+                for match in scripts.finditer(raw):
+                    start = bisect_left(raw_offsets, match.start(1))
+                    end = start + len(match[1])
+                    previous = glyph(start-1) if start else None
+                    numbers = [glyph(k) for k in range(start, end)]
+                    if not previous or any(g is None for g in numbers):
+                        continue
+                    _, baseline, size, _, right = previous
+                    displacement = (numbers[0][1]-baseline)/max(1, size)
+                    if (not .16 <= abs(displacement) <= .85 or
+                            not -.15*size <= numbers[0][3]-right <= .55*size or
+                            any(not 0 < g[2] < .85*size or abs(g[1]-numbers[0][1]) > .1*size for g in numbers)):
+                        continue
+                    at = _reference_offset(compact, start, end, canonical)
+                    if at is None:
+                        continue
+                    a, b = source_map[at][0], source_map[at+end-start-1][0]+1
+                    line_start = source.rfind('\n', 0, a)+1
+                    line_end = source.find('\n', b)
+                    line_end = len(source) if line_end < 0 else line_end
+                    # The glyph stream can insert a break after every script.
+                    # The canonical line often retains the entire equation.
+                    if source[a:b] == match[1] and formula.search(source, line_start, line_end):
+                        styles.append(annotation(low+a, low+b, 'sup' if displacement > 0 else 'sub',
+                                                 'formula_glyph_baseline'))
+        except (PdfiumError, ValueError, IndexError):
+            continue
 
 
 def superscript_references(document, pdf):

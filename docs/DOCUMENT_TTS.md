@@ -100,13 +100,15 @@ English: Office files share the native document import, preview, job and streami
 
 ## 导入管理、重试和浏览器草稿
 
-导入默认永久保留，管理列表每页 20 项，支持使用旧文档和确认删除。API 列表接受可选 `offset/limit`，仍返回数组；`storage_bytes` 是源文件、解析 JSON 和日志的大小合计。删除进行中的解析或快照复制返回 409；已提交任务持有独立快照。
+导入默认永久保留，管理列表每页 20 项。文件名、状态和格式筛选覆盖所有导入，切换筛选时保留已选记录。API 列表仍返回数组。`storage_bytes` 包含源文件、解析 JSON、保留图片和日志。删除进行中的解析或快照复制返回 409。已提交任务持有独立快照。
 
 上传失败保留当次文件及幂等键，重试同一请求；重新加载页面后若文件对象丢失，需要重新选文件或从管理列表使用已导入的文档。失败解析使用 `POST /api/v1/tts/document-imports/{identifier}/retry` 重新排队（202），不要求幂等键；非失败状态和源文件缺失为 409，准入不足为 429。CLI 可用 `--list-imports`、`--import-id ID --retry-parse --preview-only` 管理和复用导入。
 
 新上传在读取正文前鉴权和预留空间，逐块写入数据目录，不经整文件缓存和复制。文件字节上限由能力声明，multipart 附加开销最多 1 MiB；超限返回 413，失败/断连清理临时文件。没有 Content-Length 的上传也受限。
 
-草稿版本 2 继续使用 sessionStorage，保存导入、预览修订、切分参数及包括“全不选”在内的选择。刷新、语言切换和状态查询重试不会恢复为全选；主动重新切分会全选新预览。正文与音频不进入浏览器存储。受空白合并影响的旧修订提交返回 409；历史任务快照不会重写。
+草稿使用 `sessionStorage`，保存导入标识、预览修订、切分和朗读设置、已选段及其正文校验值。重新分析后会保留与原选择正文唯一匹配的可朗读分段。检查选段后点击「确认选段」再提交。主动重新切分会选中可朗读的新分段。使用旧预览修订提交会返回 409。
+
+正文预览优先在段落、页或注释边界分页，也可按页码、标题和文字定位。PDF 页码定位使用从 1 开始的文件物理页，计入封面和前言。原书的印刷页码可在正文保留的页眉、页脚中查看。图片按来源位置加载。解析提醒聚合同类问题并链接到对应的 PDF 物理页。
 
 任务章节 API 使用稳定的类型化结构：`index` 为原文分段编号，`position` 为所选任务内顺序；`start/end` 及其 `start_offset/end_offset` 别名、`char_count/basis` 来自快照，状态和音频来自检查点。浏览器下载错误在页内显示并可再次点击下载；429 展示等待时间，401 返回登录流程。开始传输后的状态和中断由浏览器下载管理器显示。
 
@@ -153,9 +155,11 @@ API 和 CLI 参数见 [API：手动声纹区间](API.md#manual-voiceprint-refere
 
 有声书 HTML 按相同的八类标记排版。引用号使用较小的上标。脚注正文保留在原文附近，全段跳读的注释可用「原书注释」展开。页边文字、目录定位码和网址使用次要样式，资料来源和索引采用紧凑排版。标记和脚注随阅读字号缩放。
 
-对于无书签的文本 PDF，自动分章可采用印刷目录中的可靠内部链接，或通过印刷页码与正文标题一致性核实的目录项。EPUB 目录按原书锚点定位，章节标题和目录文字允许有排版差异。旧任务可重新打开或下载有声书 HTML。服务从保留的原件恢复阅读用标记前，会校验提取正文与该任务快照的哈希。要让新规则改变实际分段或朗读，请重新分析文档并提交新的合成任务。
+可核对的 EPUB 脚注引用可以跳转到原书注释并返回。独立分章 HTML 会附上该章引用的跨章注释。PDF 使用页内布局证据核对页眉页脚、多栏正文和插图顺序。可确定的公式上下标按公式显示并保留在朗读计划中。
 
-English: Audiobook HTML styles all eight narration annotation categories. References are rendered as small superscripts, and fully skipped note bodies can be expanded in place. Reopen or download a completed audiobook to use the updated reader. When the saved source reproduces the exact task text, its verified destinations and annotations can supplement the historical rendering. Reanalyze and submit a new task to apply the new chapter and speech choices to audio.
+对于无书签的文本 PDF，自动分章可采用印刷目录中的可靠内部链接，或通过印刷页码与正文标题的一致性核实的目录项。EPUB 目录按原书锚点定位，章节标题和目录文字允许有排版差异。
+
+English: Audiobook HTML styles all eight narration annotation categories. References appear as small superscripts, and fully skipped note bodies can be expanded in place. Verified EPUB references link to their notes, including in standalone chapter HTML. PDF layout evidence guides the reading order of margins, columns and illustrations. Verified formula scripts are rendered as superscripts or subscripts and included in narration plans.
 
 PDF 页码需要页边位置和相邻页面编号规律等证据；引用标记需要引用关系等依据。仅有数字、方括号或较小字号不充分。普通数字、金额、日期、列表、表格及参考文献条目默认保留。不能可靠判断的内容继续朗读，可通过 API 纠正。文本 PDF 的排版折行和跨页续句连接；真实段落与标题由结构或保守布局证据确定。扫描 PDF 仍需先做 OCR。
 
@@ -203,19 +207,26 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 在成功的文档任务中点击「打开有声书」即可在线听读。下载完整 HTML 可离线跨段连播，分段 HTML ZIP 中每个文件都含本段音频，当前分段也可单独下载。手机需使用支持脚本和音频播放的浏览器打开文件。长书可解压 ZIP 后逐章打开。删除任务后在线页失效，已下载文件仍可独立使用。新合成分段使用采样边界高亮，历史录音支持章节定位。续听位置和倍速保存在当前浏览器的本地存储，清除网站数据会清除进度。「更多」可直接跳到上一片段、重播本片段或跳到下一片段。整书可跨章节跳转，缺少时间索引的历史录音按章跳转。
 
+阅读器支持全文搜索、插图放大、目录定位和打印。使用 Tab 可跳到播放器或进入每章的朗读片段，再用方向键在片段间移动。选择目录中的一章后，可从所选位置开始播放。听完整本后，播放器提供「重听」。整本 HTML 和分章 ZIP 的预计大小包含文字、图片和内嵌音频。
+
+- **使用新版阅读器**。重新打开已完成任务的有声书，或重新下载 HTML。播放器使用任务已有的音频和时间索引，旧录音中读过的注号仍会听到。
+- **更新已导入的原件解析**。选择「用新版规则重新分析」或在朗读处理里选择「重新分析文档」。解析完成后查看正文和辅助文本，核对并确认选段。
+- **更新朗读音频**。用确认后的选段和新版朗读设置提交新的文档合成任务。新任务按当前预览生成音频。
+
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
 
 EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。PDF 已绘入插图的字样随原图显示，能确认属于插图的文字层或 OCR 不再重复进入正文和朗读。普通图题及邻近段落仍进入朗读。引用号按字形及来源编号识别。扫描原件缺少可靠的脚注标记时，系统保留提取文本，并在能识别分章尾注时提示核对。选段 HTML 只包含对应分段的图片，离线也可查看。
 
-对列表编号错位或双栏串读的旧导入，使用「重新分析文档」，预览正确后创建新任务以获得修正后的音频。要为旧任务补图，停服并备份目标任务已有的 `reading/document-images.zip`（如存在），然后使用下列命令。传入配置数据目录下的实际任务路径。工具校验保留的 EPUB/PDF 是否能复现历史正文，匹配后才写入图片包。完成后重新下载 HTML。
+为选定的历史任务补图或更新排版时，按维护流程停服，传入实际数据目录下的任务路径。先运行 `--dry-run`，确认保留的 EPUB/PDF 原件可复现已保存的正文 SHA-256，并核对图片数量、目录和注释识别结果。
 
 ```bash
-.runtime/api/bin/python -m scripts.backfill_document_images data/jobs/JOB_ID
+.runtime/api/bin/python -m scripts.backfill_document_images --dry-run data/jobs/JOB_ID
+.runtime/api/bin/python -m scripts.backfill_document_images --presentation-only data/jobs/JOB_ID
 ```
 
-加 `--dry-run` 可核对原件、图片数量、目录和引用识别结果。正式补图加 `--include-presentation` 会同时保存通过原文哈希校验的目录、注释和上下标。覆盖前备份选定任务已有的 `reading/document-images.zip` 和 `reading/document-presentation.json`。补图后，原图内的字样仅显示在图片中，历史朗读位置仍可跳转。重新分析并合成受影响的分段才能更新已录入的引用号或图中文字。
+运行第二条命令前，先备份目标任务已有的 `reading/document-presentation.json`。`--presentation-only` 仅更新该排版附件，包含目录、注释、公式样式和经过核实的位置调整。默认补图更新 `reading/document-images.zip`，使用 `--include-presentation` 可同时更新两个附件。按实际选项备份将被覆盖的附件。恢复服务后重新下载 HTML 验收。
 
-English: Online and offline audiobook HTML show retained EPUB and PDF illustrations at their reading positions. PDF lettering printed as part of an illustration stays in the image. Narration includes regular captions and paragraphs. PDF reference numbers are identified using glyph geometry and corroborating source numbering. Reanalyze a retained import and submit a new job to apply these corrections to audio. For image backfill, stop the service, back up the selected job's reading attachments, and point the command at the job in your configured data directory. Use `.runtime\api\Scripts\python.exe` on Windows. Backfill matches the historical text hash, preserves recorded audio and cue times, and updates newly opened or downloaded HTML.
+English: Reopen or download a completed audiobook to use the current reader with its saved audio and cue times. To apply updated narration rules to audio, reanalyze the import, review and confirm the sections, and submit a new job. For backfill, stop the service and run `--dry-run` against the job in your configured data directory to verify the historical text hash. Back up the reading attachments that the selected mode writes. `--presentation-only` writes `reading/document-presentation.json`. The default mode writes the image bundle, and `--include-presentation` adds the presentation attachment to that backfill. Use `.runtime\api\Scripts\python.exe` on Windows.
 
 ### 英文句间空白 / English sentence spacing
 

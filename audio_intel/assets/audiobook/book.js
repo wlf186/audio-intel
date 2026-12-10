@@ -1,6 +1,10 @@
 (() => {
   const el = id => document.getElementById(id)
   const audio = document.querySelector('audio')
+  const english = document.documentElement.lang === 'en'
+  const label = (zh, en) => english ? en : zh
+  const book = document.querySelector('main')
+  const bars = [document.querySelector('header'),book,document.querySelector('footer')]
   const sections = [...document.querySelectorAll('main section')]
   const directory = [...document.querySelectorAll('nav a[data-track]')]
   const links = sections.map((_,i)=>directory.find(link=>Number(link.dataset.track)===i))
@@ -8,10 +12,10 @@
     (document.body.dataset.single === '1' ? ':' + sections[0].dataset.id : '')
   let objectUrl
   let index = -1, revision = 0, current, picked, returning, following = true, lastSave = 0
-  let cues = [], resume
+  let cues = [], resume, chosenStart, finished = false
   try { resume = JSON.parse(localStorage.getItem(key)) } catch {}
   const clock = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2,'0')
-  const snapshot = () => ({id:sections[index]?.dataset.id, time:audio.currentTime, speed:Number(el('speed').value)})
+  const snapshot = () => ({id:sections[index]?.dataset.id, time:audio.currentTime, ended:finished, speed:Number(el('speed').value)})
   const speed = el('speed')
   let font = Number.isInteger(resume?.font) ? Math.max(80,Math.min(200,resume.font)) : 100
   speed.value = Number.isFinite(resume?.speed) ? Math.round(resume.speed*10)/10 : 1
@@ -23,8 +27,8 @@
     if(audio.defaultPlaybackRate!==rate)audio.defaultPlaybackRate=rate
     if(audio.playbackRate!==rate)audio.playbackRate=rate
     if('preservesPitch' in audio)audio.preservesPitch=!(rate<1 && pitch.checked)
-    el('speed-toggle').textContent='倍速 '+rate.toFixed(1)+'×'
-    speed.setAttribute('aria-valuetext',rate.toFixed(1)+'倍')
+    el('speed-toggle').textContent=label('倍速 ','Speed ')+rate.toFixed(1)+'×'
+    speed.setAttribute('aria-valuetext',rate.toFixed(1)+label('倍','×'))
   }
   function applyFont(){
     document.body.style.setProperty('--book-scale',font/100)
@@ -95,12 +99,12 @@
     if(Number.isFinite(audio.duration)){
       el('seek').max=audio.duration
       el('seek').value=t
-      document.querySelector('time').textContent='剩余 '+clock(Math.max(0,audio.duration-t)/audio.playbackRate)
+      document.querySelector('time').textContent=label('剩余 ','Remaining ')+clock(Math.max(0,audio.duration-t)/audio.playbackRate)
     }
     if(Date.now()-lastSave>5000) save()
   }
   async function play(){
-    try { await audio.play() } catch(e){ if(e.name!=='AbortError') message('播放未开始，请点播放重试。') }
+    try { await audio.play() } catch(e){ if(e.name!=='AbortError') message(label('播放未开始，请点播放重试。','Playback could not start. Press Play to try again.')) }
   }
   function open(i,time=0,start=true,follow=true){
     if(i<0 || i>=sections.length)return
@@ -108,22 +112,29 @@
     el('follow').hidden=follow
     if(follow){pinned=true;markChapter(i)}
     pendingTime=time
-    if(i===index){if(audio.readyState)audio.currentTime=time;if(start)void play();sync();return}
+    if(i===index){
+      finished=false
+      if(audio.readyState)audio.currentTime=time
+      if(start)void play()
+      sync()
+      return
+    }
     save()
     const token=++revision
     audio.onpause=null
     audio.pause()
     document.querySelectorAll('.active,.listening').forEach(n=>n.classList.remove('active','listening'))
     index=i
+    finished=false
     current=undefined
     cues=[...sections[i].querySelectorAll('[data-at]')].filter((node,j,nodes)=>
       j===0 || node.dataset.at!==nodes[j-1].dataset.at)
-    el('prev').textContent=cues.length?'上一片段':'上一章'
-    el('next').textContent=cues.length?'下一片段':'下一章'
-    el('restart').textContent=cues.length?'重播本片段':'重播本章'
+    el('prev').textContent=cues.length?label('上一片段','Previous cue'):label('上一章','Previous chapter')
+    el('next').textContent=cues.length?label('下一片段','Next cue'):label('下一章','Next chapter')
+    el('restart').textContent=cues.length?label('重播本片段','Replay cue'):label('重播本章','Replay chapter')
     el('restart').disabled=false
     links[i]?.classList.add('listening')
-    message(sections[i].dataset.title+(cues.length?'':' · 本段支持按时间定位'))
+    message(sections[i].dataset.title+(cues.length?'':label(' · 本段支持按时间定位',' · Seek by time')))
     const embedded=el('audio'+i)
     if(objectUrl) URL.revokeObjectURL(objectUrl)
     objectUrl=null
@@ -139,28 +150,36 @@
     applyRate()
     audio.onloadedmetadata=()=>{
       if(token!==revision)return
-      audio.currentTime=Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
+      const last = i === sections.length-1 && Number.isFinite(audio.duration) && pendingTime >= audio.duration-.25
+      audio.currentTime=last ? 0 : Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
       sync()
     }
-    audio.onpause=()=>{el('play').textContent='继续';save()}
+    audio.onpause=()=>{el('play').textContent=finished?label('重听','Replay'):label('继续','Resume');save()}
     sync()
     if(start)void play()
   }
   function restore(state){
     const i=sections.findIndex(s=>s.dataset.id===state?.id)
-    if(i>=0 && Number.isFinite(state.time) && state.time>=0){open(i,state.time);return true}
+    if(i>=0 && Number.isFinite(state.time) && state.time>=0){open(i,state.ended?0:state.time);return true}
     return false
   }
   function jump(i,t){if(index>=0){returning=snapshot();el('undo').disabled=false}open(i,t)}
   if(resume && sections.some(s=>s.dataset.id===resume.id)){
-    el('play').textContent='继续 '+clock(resume.time)
+    el('play').textContent=resume.ended ? label('重听','Replay') : label('继续 ','Resume ')+clock(resume.time)
     message(sections.find(s=>s.dataset.id===resume.id).dataset.title)
   }
-  el('play').onclick=()=>{if(index<0){if(!restore(resume))open(0)}else if(audio.paused)void play();else audio.pause()}
-  audio.onplay=()=>{el('play').textContent='暂停'}
+  el('play').onclick=()=>{
+    if(index<0){
+      if(chosenStart)open(chosenStart.index,chosenStart.time)
+      else if(!restore(resume))open(0)
+    } else if(finished)open(index)
+    else if(audio.paused)void play()
+    else audio.pause()
+  }
+  audio.onplay=()=>{el('play').textContent=label('暂停','Pause')}
   audio.ontimeupdate=audio.onseeked=sync
-  audio.onended=()=>{if(index+1<sections.length)open(index+1,0,true,following);else{el('play').textContent='重听';save()}}
-  audio.onerror=()=>message('音频无法播放，请重新打开文件或下载当前分段。')
+  audio.onended=()=>{if(index+1<sections.length)open(index+1,0,true,following);else{finished=true;el('play').textContent=label('重听','Replay');save()}}
+  audio.onerror=()=>message(label('音频无法播放，请重新打开文件或下载当前分段。','Audio unavailable. Reopen the file or download this section again.'))
   el('back').onclick=()=>{if(index>=0)audio.currentTime=Math.max(0,audio.currentTime-10)}
   el('seek').oninput=()=>{if(index>=0)audio.currentTime=Number(el('seek').value)}
   const panel=el('speed-panel')
@@ -196,12 +215,28 @@
   el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;const node=sections[index]?.querySelector('.active')||sections[index];(el(node?.dataset.picture)||node)?.scrollIntoView({block:'center'})}
   el('undo').onclick=()=>{restore(returning);el('undo').disabled=true}
   el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden));save()}
-  function menu(show){el('toc').classList.toggle('open',show);el('menu').setAttribute('aria-expanded',String(show));if(show)(el('toc').querySelector('[aria-current]')||directory[0]).focus();else el('menu').focus()}
+  const nav = el('toc')
+  const mobile = matchMedia('(max-width:1199px)')
+  function menu(show){
+    nav.classList.toggle('open',show)
+    el('menu').setAttribute('aria-expanded',String(show))
+    for(const bar of bars)bar.inert=show&&mobile.matches
+    if(show)(nav.querySelector('[aria-current]')||directory[0])?.focus()
+    else el('menu').focus({preventScroll:true})
+  }
+  mobile.addEventListener('change',()=>{if(nav.classList.contains('open'))menu(false)})
+  nav.addEventListener('keydown',e=>{
+    if(e.key!=='Tab'||!nav.classList.contains('open')||!mobile.matches)return
+    const items=[...nav.querySelectorAll('a,button')]
+    const target=e.shiftKey?items.at(-1):items[0]
+    if(e.target===(e.shiftKey?items[0]:items.at(-1))){e.preventDefault();target?.focus()}
+  })
   el('menu').onclick=()=>menu(!el('toc').classList.contains('open'))
+  el('close-toc').onclick=()=>menu(false)
   document.onkeydown=e=>{if(e.key==='Escape'){if(el('toc').classList.contains('open'))menu(false);if(!el('extras').hidden)el('more').click()}}
   function browse(){following=false;el('follow').hidden=index<0}
   function manualScroll(e){
-    if(e.target.closest?.('nav,footer'))return
+    if(e.target.closest?.('nav,footer,dialog'))return
     pinned=false
     browse()
   }
@@ -214,12 +249,26 @@
     if(i<0)return
     pinned=true
     browse()
+    if(index<0){
+      const cues=[...sections[i].querySelectorAll('[data-at]')]
+      const cue=target.closest('[data-at]') || cues.find(node=>target.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING)
+      chosenStart=target===sections[i]&&resume?.id===sections[i].dataset.id ? undefined :
+        {index:i,time:cue?Number(cue.dataset.at):0}
+      el('play').textContent=chosenStart ? label('从这里听','Listen here') : label('继续 ','Resume ')+clock(resume.time)
+      message(sections[i].dataset.title)
+    }
     const link = directory.find(link=>link.hash===hash)
     markChapter(i, link?.classList.contains('section-link') ? link : links[i])
   }
-  document.querySelectorAll('nav a').forEach(link=>link.onclick=()=>{
+  directory.forEach(link=>link.onclick=e=>{
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return
     selectAnchor(link.hash)
-    if(el('toc').classList.contains('open'))menu(false)
+    if(nav.classList.contains('open')){
+      e.preventDefault()
+      if(location.hash!==link.hash)history.pushState(null,'',link.hash)
+      el(link.hash.slice(1))?.scrollIntoView()
+      menu(false)
+    }
   })
   addEventListener('hashchange',()=>selectAnchor(location.hash))
   function trackScroll(){
@@ -248,15 +297,142 @@
     action.onclick=()=>jump(i,Number(s.querySelector('.picked')?.dataset.at||0))
     s.querySelector('article').onclick=e=>{
       const n=e.target.closest('[data-at]')
-      if(!n || !getSelection().isCollapsed || e.target.closest('button,summary'))return
+      if(!n || !getSelection().isCollapsed || e.target.closest('button,summary,a'))return
       picked?.classList.remove('picked')
       picked=n;n.classList.add('picked')
-      action.textContent='从这里听'
+      action.textContent=label('从这里听','Listen here')
       n.after(action)
       action.focus({preventScroll:true})
     }
-    s.onkeydown=e=>{if(e.target.hasAttribute('data-at') && e.key==='Enter'){e.preventDefault();jump(i,Number(e.target.dataset.at))}}
+    const article=s.querySelector('article')
+    const targets=[...article.querySelectorAll('[data-at]')].filter((node,j,nodes)=>
+      !node.closest('a,summary') && (j===0 || node.dataset.at!==nodes[j-1].dataset.at))
+    if(targets.length){
+      targets[0].tabIndex=0
+      article.setAttribute('aria-label',label('正文，使用方向键选择朗读片段','Text. Use arrow keys to select a narration cue.'))
+    }
+    s.onkeydown=e=>{
+      const at=targets.indexOf(e.target)
+      if(at<0)return
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();jump(i,Number(e.target.dataset.at));return}
+      const direction={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key]
+      if(!direction||!targets[at+direction])return
+      e.preventDefault()
+      e.target.tabIndex=-1
+      targets[at+direction].tabIndex=0
+      targets[at+direction].focus()
+    }
   })
+  const noteReturns=new Map()
+  document.addEventListener('click',e=>{
+    const link=e.target.closest('.note-link')
+    if(!link)return
+    const note=el(link.hash.slice(1))
+    if(!note)return
+    e.preventDefault()
+    if(note instanceof HTMLDetailsElement)note.open=true
+    noteReturns.set(note,link)
+    let back=note.querySelector('.note-return')
+    if(!back){
+      back=document.createElement('button')
+      back.className='note-return'
+      back.textContent=label('返回引用','Back to reference')
+      back.onclick=()=>noteReturns.get(note)?.focus()
+      note.append(back)
+    }
+    back.focus()
+    note.scrollIntoView({block:'center'})
+  })
+  const zoom=el('image-dialog')
+  let zoomTrigger
+  book.addEventListener('click',e=>{
+    zoomTrigger=e.target.closest('.image-zoom')
+    if(!zoomTrigger)return
+    const original=zoomTrigger.querySelector('img')
+    const image=zoom.querySelector('img')
+    image.src=original.src
+    image.alt=original.alt
+    zoom.showModal()
+  })
+  zoom.addEventListener('close',()=>zoomTrigger?.focus())
+  const search=el('search-dialog')
+  const query=el('search-query')
+  let searchIndex, searchTimer
+  el('find').onclick=()=>{
+    search.showModal()
+    query.focus()
+  }
+  search.addEventListener('close',()=>el('find').focus())
+  function find(){
+    const list=el('search-results')
+    list.replaceChildren()
+    const value=query.value.trim()
+    if(!value){el('search-status').textContent='';return}
+    if(!searchIndex){
+      searchIndex=sections.map(section=>{
+        const walker=document.createTreeWalker(section,NodeFilter.SHOW_TEXT)
+        let current, text=''
+        const locations=[]
+        while((current=walker.nextNode())){
+          const parent=current.parentElement
+          if(parent.closest('button,summary,.book-anchor'))continue
+          locations.push({start:text.length,node:current})
+          text+=current.data
+        }
+        return {text,locations}
+      })
+    }
+    let count=0
+    const pattern=new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu')
+    function locate(locations,at){
+      let low=0,high=locations.length
+      while(low<high){
+        const middle=(low+high)>>1
+        if(locations[middle].start<=at)low=middle+1
+        else high=middle
+      }
+      return locations[Math.max(0,low-1)]
+    }
+    for(const [i,entry] of searchIndex.entries()){
+      for(const match of entry.text.matchAll(pattern)){
+        if(++count>60)break
+        const at=match.index,end=at+match[0].length
+        const first=locate(entry.locations,at),last=locate(entry.locations,end-1)
+        const node=first?.node.parentElement
+        if(!node)continue
+        const button=document.createElement('button')
+        button.textContent=sections[i].dataset.title+' · '+entry.text.slice(Math.max(0,at-35),end+55).trim()
+        button.onclick=()=>{
+          search.close()
+          pinned=true
+          browse()
+          markChapter(i)
+          if(index<0)chosenStart={index:i,time:Number(node.closest('[data-at]')?.dataset.at||0)}
+          const note=node.closest('details')
+          if(note)note.open=true
+          node.setAttribute('tabindex',node.getAttribute('tabindex')||'-1')
+          node.focus({preventScroll:true})
+          const range=document.createRange()
+          range.setStart(first.node,at-first.start)
+          range.setEnd(last.node,end-last.start)
+          if(CSS.highlights&&window.Highlight)CSS.highlights.set('book-match',new Highlight(range))
+          window.scrollBy(0,range.getBoundingClientRect().top-innerHeight*.35)
+        }
+        const item=document.createElement('li')
+        item.append(button)
+        list.append(item)
+      }
+      if(count>60)break
+    }
+    el('search-status').textContent=count>60?label('显示前 60 条','Showing the first 60 matches'):label(count+' 条结果',count+' matches')
+  }
+  query.oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(find,120)}
+  let printed=[]
+  addEventListener('beforeprint',()=>{
+    printed=[...book.querySelectorAll('details.note:not([open])')]
+    for(const note of printed)note.open=true
+  })
+  addEventListener('afterprint',()=>{for(const note of printed)note.open=false;printed=[]})
   addEventListener('pagehide',save)
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save()})
 })()

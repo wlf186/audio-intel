@@ -16,7 +16,7 @@ from urllib.parse import quote
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
 from .document_images import placements
-from .document_narration import KINDS, NarrationOptions, skipped_ranges
+from .document_narration import KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
@@ -24,6 +24,40 @@ IMAGE_MARK = '<!--document-image-->'
 STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
                'toc_locator', 'bibliography', 'book_index')
 INLINE_TAGS = ('sup', 'sub')
+SCRIPT_SOURCE = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉', '01234567890123456789')
+ENGLISH = {
+    '跳到播放器': 'Skip to player', '章节目录': 'Chapter directory', '目录': 'Contents',
+    '全文搜索': 'Search book', '缩小字号': 'Decrease text size', '恢复默认字号': 'Reset text size',
+    '放大字号': 'Increase text size', ' 段 · ': ' sections · ', '解析版本 ': 'Extraction version ',
+    '历史解析': 'Historical extraction', '音频采用任务创建时的解析': 'Audio uses the original job snapshot',
+    '已修复阅读排版': 'Reading layout updated', '原书注释': 'Source note',
+    '从本段听': 'Listen to this section', '放大插图': 'Zoom illustration', '插图预览': 'Illustration preview',
+    '回到正在朗读': 'Follow narration', '播放位置': 'Playback position', '开始听': 'Play',
+    '回听 10 秒': 'Back 10 seconds', '播放倍速': 'Playback speed', '倍速 ': 'Speed ',
+    '更多': 'More', '恢复 1.0×': 'Reset to 1.0×', '慢放时让声音更低沉': 'Lower pitch at slower speeds',
+    '上一片段': 'Previous cue', '重播本片段': 'Replay cue', '下一片段': 'Next cue',
+    '返回跳播前': 'Undo jump', '关闭': 'Close',
+}
+
+
+def localize(markup, locale):
+    if locale == 'en':
+        for source, label in ENGLISH.items():
+            markup = markup.replace(source, label)
+    return markup
+
+
+def source_language(text):
+    from collections import Counter
+    sample = text[:50000]
+    scripts = Counter('zh' if '\u3400' <= c <= '\u9fff' else 'en'
+                      for c in sample if '\u3400' <= c <= '\u9fff' or c.isascii() and c.isalpha())
+    if not scripts:
+        return 'und'
+    if scripts['zh'] >= .25 * scripts['en']:
+        return 'zh'
+    # A Latin-script sample alone does not prove that the book is in English.
+    return 'en' if len(re.findall(r'\b(?:the|and|with|that|this)\b', sample, re.I)) >= 5 else 'und'
 
 
 @lru_cache(maxsize=8)
@@ -64,10 +98,11 @@ def heading_extent(text, at, title):
 
 
 def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=(),
-                image_text=()):
+                image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
+    scripts = {at: kind for a, b, kind in annotations if kind in SCRIPT_DIGITS for at in range(a, b)}
     if times and len(times) == len(chunks):
         for chunk, (start, end) in zip(chunks, times):
             for char in chunk:
@@ -77,9 +112,10 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                 while cursor < len(text) and (text[cursor].isspace() or offset + cursor in skipped):
                     omitted |= offset + cursor in skipped
                     cursor += 1
-                if cursor == len(text) or text[cursor] != char:
+                if cursor == len(text) or (text[cursor] != char and
+                        not (offset+cursor in scripts and text[cursor] == char.translate(SCRIPT_SOURCE))):
                     return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors,
-                                       image_text)
+                                       image_text, note_links, display_moves, reflow, note_destinations)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -118,6 +154,22 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     for a,(b,_) in titles.items():
         cuts.update((a,b))
     markers = Counter(images)
+    ref_starts, ref_ends = {}, set()
+    for start, end, target in note_links:
+        if offset <= start < end <= offset+len(text):
+            ref_starts[start-offset] = (start, target)
+            ref_ends.add(end-offset)
+    moved = defaultdict(list)
+    removed = []
+    for item in display_moves:
+        start, end, at = (item[key]-offset for key in ('start', 'end', 'destination'))
+        if 0 <= start < end <= len(text) and 0 <= at <= len(text) and skipped.covers(offset+start, offset+end):
+            removed.append((start, end))
+            moved[at].append((item['kind'], text[start:end]))
+            cuts.update((start, end, at))
+    removed = OmittedRanges(sorted(removed))
+    cuts.update(ref_starts)
+    cuts.update(ref_ends)
     cuts.update(markers)
     cuts.update(events)
     cuts.update(stops)
@@ -127,6 +179,8 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         cuts.update((a,b))
     cuts = sorted(cuts)
     parts = []
+    def moved_markup(at):
+        return ''.join(f'\n<span class="book-{kind}">{escape(value)}</span>\n' for kind, value in moved[at])
     cue = 0
     figure = 0
     figure_cues = {}
@@ -134,6 +188,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     active = Counter()
     closing = note_end = note_tag = None
     for a,b in zip(cuts,cuts[1:]):
+        parts.append(moved_markup(a))
         if a in markers:
             parts.append(IMAGE_MARK * markers[a])
         for anchor in stops[a]:
@@ -146,8 +201,12 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             omitted = (skipped.covers(offset+a, offset+note_end) if isinstance(skipped, OmittedRanges)
                        else all(at in skipped for at in range(offset+a, offset+note_end)))
             note_tag = 'details' if omitted else 'aside'
-            parts.append('<details class="note"><summary>原书注释</summary>' if omitted else
-                         '<aside class="note" aria-label="原书注释">')
+            identity = f' id="note-{offset+a}"' if offset+a in note_destinations else ''
+            parts.append(f'<details class="note"{identity}><summary>原书注释</summary>' if omitted else
+                         f'<aside class="note"{identity} aria-label="原书注释">')
+        if a in ref_starts:
+            start, target = ref_starts[a]
+            parts.append(f'<a class="note-link" id="ref-{start}" href="#note-{target}">')
         active.update(events[a])
         kinds = [kind for kind in STYLE_ORDER if active[kind] > 0]
         while figure < len(covered) and covered[figure][1] <= a:
@@ -156,10 +215,15 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         while cue < len(ranges) and ranges[cue][1] <= a:
             cue += 1
         at_cue = cue < len(ranges) and ranges[cue][0] <= a
-        value = '' if hidden else escape(''.join(text[a:b].split()) if 'url' in kinds else text[a:b])
+        source = text[a:b]
+        if reflow and not kinds and not closing:
+            # Only unwrap prose continuations. Preserve indented code, lists,
+            # displayed equations and lines separated by a paragraph boundary.
+            source = reflow_pdf_slice(text, a, b)
+        value = '' if hidden or a in removed else escape(''.join(source.split()) if 'url' in kinds else source)
         if at_cue:
             _,_,start,end = ranges[cue]
-            timing = f'tabindex="0" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}"'
+            timing = f'tabindex="-1" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}"'
             if hidden:
                 figure_cues.setdefault(start, (len(parts), timing, covered[figure][2]))
             elif value.strip():
@@ -172,15 +236,41 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         if value and 'note_reference' not in kinds and (tag := next((t for t in INLINE_TAGS if active[t] > 0), None)):
             value = f'<{tag}>{value}</{tag}>'
         parts.append(value)
+        if b in ref_ends:
+            parts.append('</a>')
         if b == note_end:
             parts.append(f'</{note_tag}>')
         if b == closing:
             parts.append('</h3>')
+            closing = None
     parts.append(IMAGE_MARK * markers[len(text)])
+    parts.append(moved_markup(len(text)))
     for start, (part, timing, identifier) in figure_cues.items():
         if start not in visible_cues:
             parts[part] = (f'<span class="book-image-cue" {timing} data-picture="{identifier}" '
                            f'aria-label="原图朗读位置"></span>')
+    return ''.join(parts)
+
+
+def reflow_pdf_slice(text, start, end):
+    parts = []
+    cursor = start
+    for at in range(start, end):
+        if text[at] != '\n' or not 0 < at < len(text)-1:
+            continue
+        before = text[text.rfind('\n', 0, at)+1:at]
+        stop = text.find('\n', at+1)
+        after = text[at+1:len(text) if stop < 0 else stop]
+        if (len(before) < 28 or not after or after[0].isspace() or before.startswith(('  ', '\t'))
+                or re.search(r'[=≤≥{};|]|^(?:[•▪◦]|\d+[.)、]\s)', before)
+                or re.search(r'^(?:[•▪◦]|\d+[.)、]\s)|[=≤≥{};|]', after)
+                or not before[-1].isalnum() or not after[0].isalpha()
+                or not (after[0].islower() or '\u3400' <= after[0] <= '\u9fff')):
+            continue
+        parts.append(text[cursor:at])
+        parts.append('' if '\u3400' <= before[-1] <= '\u9fff' and '\u3400' <= after[0] <= '\u9fff' else ' ')
+        cursor = at+1
+    parts.append(text[cursor:end])
     return ''.join(parts)
 
 
@@ -192,6 +282,7 @@ class Book:
         if hashlib.sha256(self.text.encode()).hexdigest() != job['request']['document']['text_hash']:
             raise ValueError('Document snapshot checksum mismatch')
         self.manifest = json.loads((root/'input/document.json').read_text(encoding='utf-8'))
+        self.is_pdf = self.manifest.get('source_format') == 'pdf' or (root/'input/document-source.pdf').exists()
         self.artifacts = {a['name']:a for a in job['result']['artifacts']}
         self.sections = [s for s in job['result']['document']['sections'] if not section_id or s['id']==section_id]
         self.paths = dict(files)
@@ -213,6 +304,7 @@ class Book:
         annotations = self.manifest.get('annotations', [])
         inline_styles = self.manifest.get('inline_styles', [])
         self.replace_directory = False
+        self.display_moves = []
         recovered_path = self.index_dir / 'document-presentation.json'
         recovered = None
         try:
@@ -251,11 +343,22 @@ class Book:
                     # Reuse only the frozen skip ranges for cue alignment.
                     annotations = [*annotations, *recovered]
                 break
+        if recovered is not None and isinstance(recovered, dict):
+            self.display_moves = [m for m in recovered.get('display_moves', [])
+                                  if isinstance(m, dict) and m.get('kind') in ('page_number', 'running_header_footer')
+                                  and all(type(m.get(key)) is int for key in ('start', 'end', 'destination'))]
+        self.presentation_recovered = recovered is not None
+        self.language = self.manifest.get('source_language') or source_language(self.text)
+        self.page_offsets = (self.manifest.get('page_offsets') or
+                             (recovered.get('page_offsets', []) if isinstance(recovered, dict) else []))
+        self.note_links = [(a['start'], a['end'], a['target_start'], a['target_end']) for a in annotations
+                           if type(a.get('target_start')) is int and type(a.get('target_end')) is int
+                           and 0 <= a['target_start'] < a['target_end'] <= len(self.text)]
         self.annotations = sorted({(a['start'], a['end'], a['kind']) for a in [*annotations, *inline_styles]
                                   if a['kind'] in (*KINDS, *INLINE_TAGS)})
 
 
-    def html(self, sections, *, online=False, single=False, compact=False):
+    def html(self, sections, *, online=False, single=False, compact=False, locale='zh-CN', metadata_only=False):
         title = sections[0]['title'] if single else self.title
         js = (ASSETS/'book.js').read_text(encoding='utf-8')
         css = stylesheet() + (ASSETS/'book.css').read_text(encoding='utf-8')
@@ -263,27 +366,58 @@ class Book:
         media = "'self'" if online else "data: blob:"
         nav_items = []
         subheads = {}
+        names = Counter(s['title'] for s in sections)
+        heading_names = Counter(h['title'] for h in self.headings)
         for i, section in enumerate(sections):
             source = self.source[section['id']]
             low, high = source['start'], source['end']
             candidates = sorted((h for h in self.headings if low <= h['offset'] < high),
                                 key=lambda h: (h['offset'], h['level']))
             subheads[i] = candidates
-            if not self.replace_directory or not candidates and i == 0:
+            if not self.replace_directory or not any(h['level'] == 1 for h in candidates):
                 level = next((h['level'] for h in candidates if h['offset']==low and h['title']==section['title']), 1)
-                nav_items.append(f'<a class="section-link" data-track="{i}" data-level="{level}" href="#s{i}">{escape(section["title"])}</a>')
+                suffix = self.nav_context(i, source, locale) if names[section['title']] > 1 else ''
+                nav_items.append(f'<a class="section-link" data-track="{i}" data-level="{level}" href="#s{i}">{escape(section["title"] + suffix)}</a>')
             for h in candidates:
                 if not self.replace_directory and h['offset'] == low and h['title'] == section['title']:
                     continue
                 cls = 'section-link' if self.replace_directory and h['level'] == 1 else 'subhead'
-                nav_items.append(f'<a class="{cls}" data-track="{i}" data-level="{h["level"]}" href="#p{h["offset"]}-{h["level"]}">{escape(h["title"])}</a>')
+                suffix = self.nav_context(i, {'start': h['offset']}, locale) if heading_names[h['title']] > 1 else ''
+                nav_items.append(f'<a class="{cls}" data-track="{i}" data-level="{h["level"]}" href="#p{h["offset"]}-{h["level"]}">{escape(h["title"] + suffix)}</a>')
         nav = ''.join(nav_items)
         heading = '<small>'+escape(self.title)+'</small>' if single and title!=self.title else ''
         first = self.source[sections[0]['id']]
         show_title = not single or self.text[first['start']:first['end']].split('\n',1)[0].strip() != title
         masthead = f'<h1>{escape(title)}</h1>' if show_title else ''
         seconds = round(sum(s['duration'] for s in sections))
-        yield f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; img-src data:; media-src {media}; base-uri 'none'; form-action 'none'"><title>{escape(title)}</title><style>{css}</style><body data-book="{escape(self.id)}" data-single="{int(single)}"><header><button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button><div class="font-tools"><button id="smaller" aria-label="缩小字号">A−</button><button id="font-reset" aria-label="恢复默认字号">100%</button><button id="larger" aria-label="放大字号">A+</button></div></header><nav id="toc" aria-label="章节目录"><strong>目录</strong>{nav}</nav><main>{heading}{masthead}<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'''.encode()
+        version = self.manifest.get('extraction_version')
+        revision = self.manifest.get('analysis_revision') or (self.manifest.get('narration_options') or {}).get('analysis_revision')
+        detail = f'解析版本 {version}' if version else '历史解析'
+        detail += ' · 音频采用任务创建时的解析'
+        if self.presentation_recovered:
+            detail += ' · 已修复阅读排版'
+        policy = (f"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; "
+                  f"img-src data:; media-src {media}; base-uri 'none'; form-action 'none'")
+        header = localize("""<a class="skip-player" href="#play">跳到播放器</a>
+<header>
+<button id="menu" aria-expanded="false" aria-controls="toc">☰ 目录</button>
+<button id="find" aria-haspopup="dialog">全文搜索</button>
+<div class="font-tools">
+<button id="smaller" aria-label="缩小字号">A−</button>
+<button id="font-reset" aria-label="恢复默认字号">100%</button>
+<button id="larger" aria-label="放大字号">A+</button>
+</div></header>
+<nav id="toc" aria-label="章节目录"><strong>目录</strong><button id="close-toc" aria-label="关闭">×</button>""", locale)
+        info = localize(f'<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'
+                        f'<small class="book-provenance" title="{escape(revision or "")}">{detail}</small>', locale)
+        yield (f'<!doctype html><html lang="{locale}"><meta charset="utf-8">'
+               '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
+               f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
+               f'<title>{escape(title)}</title><style>{css}</style>'
+               f'<body data-book="{escape(self.id)}" data-single="{int(single)}">'
+               f'{header}{nav}</nav><main>{heading}{masthead}{info}').encode()
+        published = [(self.source[s['id']]['start'], self.source[s['id']]['end']) for s in sections]
+        external_notes = set()
         for i,s in enumerate(sections):
             name = s['artifact_name']
             source = self.source[s['id']]
@@ -313,9 +447,23 @@ class Book:
                       if low <= image['offset'] < high or high == len(self.text) == image['offset']]
             image_text = [(a,b,f'image-{i}-{j}') for j,image in enumerate(images)
                           for a,b in image.get('text_ranges', [])]
+            links = [(a,b,c,d) for a,b,c,d in self.note_links if low <= a < b <= high]
+            anchors.extend((c, f'note-{c}') for c in {c for _,_,c,_ in self.note_links if low <= c < high}
+                           if not any(a == c and k == 'note_body' for a,_,k in self.annotations))
             body = marked_text(text,low,chunks,times,s['sample_rate'],self.skips,(),heads,
                                [image['offset']-low for image in images],
-                               [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text)
+                               [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text,
+                               [(a,b,c) for a,b,c,_ in links], self.display_moves,
+                               reflow=self.is_pdf, note_destinations={c for _,_,c,_ in self.note_links if low <= c < high})
+            for _,_,c,d in links:
+                if c not in external_notes and not any(a <= c < b for a,b in published):
+                    body += (f'<details class="note" id="note-{c}"><summary>{localize("原书注释",locale)}</summary>'
+                             f'{escape(self.text[c:d])}</details>')
+                    external_notes.add(c)
+            if locale == 'en':
+                body = body.replace('<summary>原书注释</summary>', '<summary>Source note</summary>')
+                body = body.replace('aria-label="原书注释"', 'aria-label="Source note"')
+                body = body.replace('aria-label="原图朗读位置"', 'aria-label="Narration in illustration"')
             if chapter_heading:
                 tag = 'h1' if single else 'h2'
                 original = f'<h3 id="h{low}-{len(heads)-1}">'
@@ -325,24 +473,28 @@ class Book:
             src = f'/api/v1/jobs/{self.id}/artifacts/{quote(name,safe="")}' if online else ''
             subtitle = '' if single or chapter_heading or self.replace_directory and i != 0 else f'<h2>{escape(s["title"])}</h2>'
             track_title = next((h['title'] for h in subheads[i] if h['level']==1), f'第{i+1}段') if self.replace_directory else s['title']
-            yield f'<section id="s{i}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}">{subtitle}<button class="chapter">从本段听</button><article>'.encode()
+            yield (f'<section id="s{i}" lang="{escape(self.language)}" data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}">{subtitle}'
+                   f'<button class="chapter" lang="{locale}">{localize("从本段听",locale)}</button><article>').encode()
             if images:
                 with zipfile.ZipFile(self.image_path) as bundle:
                     parts = body.split(IMAGE_MARK)
                     for j, (part, item) in enumerate(zip(parts, images)):
                         yield part.encode()
                         mime = 'png' if item['name'].endswith('.png') else 'jpeg'
-                        yield (f'<img class="book-image" id="image-{i}-{j}" decoding="async" alt="{escape(item["alt"])}" '
+                        alt = item['alt']
+                        label = f'{localize("放大插图",locale)}{": " + alt if alt else ""}'
+                        yield (f'<button class="image-zoom" lang="{locale}" aria-label="{escape(label)}"><img class="book-image" id="image-{i}-{j}" loading="lazy" decoding="async" alt="{escape(alt)}" '
                                f'width="{item["width"]}" height="{item["height"]}" src="data:image/{mime};base64,').encode()
-                        with bundle.open(item['name']) as image:
-                            while block := image.read(3 * 65536):
-                                yield base64.b64encode(block)
-                        yield b'">'
+                        if not metadata_only:
+                            with bundle.open(item['name']) as image:
+                                while block := image.read(3 * 65536):
+                                    yield base64.b64encode(block)
+                        yield b'"></button>'
                     yield parts[-1].encode()
             else:
                 yield body.encode()
             yield b'</article></section>'
-            if not online:
+            if not online and not metadata_only:
                 yield b'<script type="application/octet-stream" id="audio'+str(i).encode()+b'">'
                 if compact:
                     remainder = b''
@@ -358,16 +510,94 @@ class Book:
                         while block := audio.read(3*65536):
                             yield base64.b64encode(block)
                 yield b'</script>'
-        yield ('''</main><footer><div class="now"><span id="status" role="status"></span><button id="follow" hidden>回到正在朗读</button></div><input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置"><div class="buttons"><button id="play">开始听</button><button id="back">回听 10 秒</button><button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">倍速 1.0×</button><time></time><button id="more" aria-expanded="false">更多</button></div><div id="speed-panel" hidden><label for="speed">播放倍速</label><input id="speed" type="range" min=".5" max="3" step=".1" value="1"><button id="speed-reset">恢复 1.0×</button><label id="pitch-option"><input id="lower-pitch" type="checkbox">慢放时让声音更低沉</label></div><div id="extras" hidden><button id="prev" disabled>上一片段</button><button id="restart" disabled>重播本片段</button><button id="next" disabled>下一片段</button><button id="undo" disabled>返回跳播前</button></div></footer><audio preload="metadata"></audio><script>'''+js+'</script></body></html>').encode()
+        controls = localize("""</main>
+<footer>
+<div class="now">
+<span id="status" role="status">
+</span>
+<button id="follow" hidden>回到正在朗读</button>
+</div>
+<input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置">
+<div class="buttons">
+<button id="play">开始听</button>
+<button id="back">回听 10 秒</button>
+<button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">倍速 1.0×</button>
+<time>
+</time>
+<button id="more" aria-expanded="false">更多</button>
+</div>
+<div id="speed-panel" hidden>
+<label for="speed">播放倍速</label>
+<input id="speed" type="range" min=".5" max="3" step=".1" value="1">
+<button id="speed-reset">恢复 1.0×</button>
+<label id="pitch-option">
+<input id="lower-pitch" type="checkbox">慢放时让声音更低沉</label>
+</div>
+<div id="extras" hidden>
+<button id="prev" disabled>上一片段</button>
+<button id="restart" disabled>重播本片段</button>
+<button id="next" disabled>下一片段</button>
+<button id="undo" disabled>返回跳播前</button>
+</div>
+</footer>
+<dialog id="search-dialog" aria-labelledby="search-label">
+<form method="dialog">
+<button aria-label="关闭">×</button>
+</form>
+<label id="search-label" for="search-query">全文搜索</label>
+<input id="search-query" type="search" maxlength="100">
+<p id="search-status" role="status">
+</p>
+<ol id="search-results">
+</ol>
+</dialog>
+<dialog id="image-dialog" aria-label="插图预览">
+<form method="dialog">
+<button aria-label="关闭" autofocus>×</button>
+</form>
+<img alt="">
+</dialog>
+<audio preload="metadata">
+</audio>
+<script>""", locale)
+        yield (controls + js + "</script></body></html>").encode()
 
-    def archive(self):
+    def archive(self, *, locale='zh-CN'):
         sink = Sink()
         with zipfile.ZipFile(sink,'w',allowZip64=True) as archive:
             for section in self.sections:
                 name = Path(section['artifact_name']).with_suffix('.html').name
                 with archive.open(name,'w',force_zip64=True) as entry:
-                    for chunk in self.html([section],single=True):
+                    for chunk in self.html([section],single=True,locale=locale):
                         entry.write(chunk)
                         yield sink.drain()
                 yield sink.drain()
         yield sink.drain()
+
+    def nav_context(self, index, source, locale):
+        page = source.get('page_start') or (bisect_right(self.page_offsets, source['start']) if self.page_offsets else 0)
+        end = source.get('page_end') or page
+        if page:
+            pages = str(page) if end == page else f'{page}–{end}'
+            return f' · p. {pages}' if locale == 'en' else f' · 第 {pages} 页'
+        return f' · Section {index+1}' if locale == 'en' else f' · 第 {index+1} 段'
+
+    def estimate(self, *, locale='zh-CN'):
+        def b64(size):
+            return (size + 2)//3*4
+
+        def images(sections):
+            if not self.images:
+                return 0
+            ranges = [(self.source[s['id']]['start'], self.source[s['id']]['end']) for s in sections]
+            with zipfile.ZipFile(self.image_path) as archive:
+                return sum(b64(archive.getinfo(image['name']).file_size) for image in self.images
+                           if any(a <= image['offset'] < b or b == len(self.text) == image['offset'] for a,b in ranges))
+
+        original = sum(b64(path.stat().st_size) + 84 for path in self.paths.values())
+        compact = sum(b64(round(s['duration']*4000) + 1024) + 84 for s in self.sections)
+        overhead = images(self.sections) + sum(len(chunk) for chunk in self.html(self.sections, locale=locale, metadata_only=True))
+        zip_overhead = sum(sum(len(chunk) for chunk in self.html([s], single=True, locale=locale, metadata_only=True))
+                           + images([s]) + 240 + 2*len(s['artifact_name'].encode()) for s in self.sections)
+        return {'original_bytes': original+overhead, 'compact_bytes': compact+overhead,
+                'chapters_bytes': original+zip_overhead}

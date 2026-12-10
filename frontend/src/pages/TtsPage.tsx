@@ -1297,7 +1297,7 @@ export function TtsPage({
           <div className="audio-card">
             <header className="tts-result-head"><div><h2>{selected.display_name}</h2>
               <small>{t('jobs.states.succeeded')} · {selected.result.document?`${selected.result.document.sections.length} ${t('document.chapters')} · `:''}{typeof selected.result.duration==='number'?formatTime(selected.result.duration,false):''}</small></div>
-              {selected.result.document&&<a className="button primary" href={`/api/v1/jobs/${selected.id}/document/download?mode=reader`} target="_blank" rel="noreferrer">{t('document.openBook')}</a>}</header>
+              {selected.result.document&&<a className="button primary" href={`/api/v1/jobs/${selected.id}/document/download?mode=reader&locale=${i18n.language.startsWith('en')?'en':'zh-CN'}`} target="_blank" rel="noreferrer">{t('document.openBook')}</a>}</header>
             <details className="tts-synthesis-info"><summary>{t('document.synthesisDetails')}</summary>
               <span>
                 {selected.result.sequence ? t('tts.results.sequence',{count:selected.result.sequence.items.length}) : (typeof selected.request.voiceprint_person_name==='string'?voiceprintPersonLabel({name:selected.request.voiceprint_person_name,note:typeof selected.request.voiceprint_person_note==='string'?selected.request.voiceprint_person_note:undefined}):selected.result.speaker) || (selected.request.voice_mode === 'voice_design' ? t('tts.results.designedVoice') : t('tts.results.clonedVoice'))} ·{' '}

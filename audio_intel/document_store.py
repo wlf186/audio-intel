@@ -61,10 +61,24 @@ def _decode(row: Any) -> dict[str, Any] | None:
     return value
 
 
-def imports(offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
+def imports(offset: int = 0, limit: int | None = None, *, query: str = "", state: str | None = None,
+            suffix: str | None = None) -> list[dict[str, Any]]:
     from .db import connect
+    where, values = [], []
+    if state:
+        where.append("state = ?")
+        values.append(state)
+    if suffix:
+        where.append("suffix = ?")
+        values.append(suffix)
+    if query:
+        where.append("instr(casefold(name), ?) > 0")
+        values.append(query.casefold())
+    clause = " WHERE " + " AND ".join(where) if where else ""
     with connect() as db:
-        return [_decode(r) for r in db.execute("SELECT * FROM document_imports ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?", (-1 if limit is None else limit, offset))]  # type: ignore[misc]
+        db.create_function("casefold", 1, str.casefold, deterministic=True)
+        return [_decode(r) for r in db.execute(f"SELECT * FROM document_imports{clause} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                                               (*values, -1 if limit is None else limit, offset))]  # type: ignore[misc]
 
 
 def pending_import() -> dict[str, Any] | None:
@@ -145,7 +159,7 @@ def main() -> None:
     if args.presentation_hash:
         import sys
         for legacy in ((False, True) if args.source.suffix == '.pdf' else (False,)):
-            parsed = extract(args.source, args.max_chars, args.archive_limit, legacy_text=legacy)
+            parsed = extract(args.source, args.max_chars, args.archive_limit, legacy_text=legacy, legacy_order=True)
             if parsed['text_hash'] == args.presentation_hash:
                 sys.stdout.buffer.write(json.dumps([parsed['headings'], parsed['annotations']]).encode('utf-8'))
                 break

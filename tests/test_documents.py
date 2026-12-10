@@ -591,7 +591,7 @@ def test_pdf_blank_bookmark_does_not_create_an_audio_item(tmp_path):
     assert len(preview['sections']) == 2
     assert all(parsed['text'][p['start']:p['end']].strip() for p in preview['sections'])
     assert ''.join(parsed['text'][p['start']:p['end']] for p in preview['sections']) == parsed['text']
-    assert parsed['warnings']
+    assert not any('OCR' in warning for warning in parsed['warnings'])
 
 
 def test_pdf_numbered_body_matches_its_drawn_markers(tmp_path):
@@ -666,8 +666,8 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
         archive.writestr('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfile full-path="OPS/content.opf"/></container>')
         archive.writestr('OPS/content.opf', '<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="c" href="cover.xhtml"/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="c"/><itemref idref="a"/><itemref idref="b"/></spine></package>')
         archive.writestr('OPS/cover.xhtml', '<svg:svg><svg:image xlink:href="picture.png"/></svg:svg>')
-        archive.writestr('OPS/a.xhtml', '<h1>First</h1><p>Before.</p><img src="picture.png" alt="Visual only"><p>After.</p>')
-        archive.writestr('OPS/b.xhtml', '<h1>Second</h1><p>Read this.</p><img src="https://invalid.example/no.png">')
+        archive.writestr('OPS/a.xhtml', '<h1>First</h1><p>Before.</p><img src="picture.png" alt="Visual only"><p>After.<a epub:type="noteref" href="b.xhtml#note">1</a></p>')
+        archive.writestr('OPS/b.xhtml', '<h1>Second</h1><p>Read this.</p><aside epub:type="footnote" id="note">A note from the source.</aside><img src="https://invalid.example/no.png">')
         archive.writestr('OPS/picture.png', image.getvalue())
     response = client.post('/api/v1/tts/document-imports', headers={'Idempotency-Key': uuid.uuid4().hex},
                            files={'file': (source.name, source.read_bytes(), 'application/epub+zip')})
@@ -679,7 +679,20 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
             break
         time.sleep(.05)
     assert state == 'ready'
-    preview = client.post(f'/api/v1/tts/document-imports/{identifier}/preview', json={}).json()
+    url = f'/api/v1/tts/document-imports/{identifier}'
+    preview = client.post(url+'/preview', json={}).json()
+    assert preview['extraction_version'] >= 7 and preview['sections'][0]['content_hash']
+    revision = preview['analysis_revision']
+    window = client.get(url+'/text', params={'start':0, 'limit':4000, 'semantic':True, 'revision':revision}).json()
+    assert len(window['images']) == 2
+    assert window['annotations'][0]['target_start'] < window['annotations'][0]['target_end']
+    img = client.get(window['images'][0]['url'])
+    assert img.status_code == 200 and img.headers['content-type'] == 'image/png'
+    assert client.get(window['images'][0]['url'].replace(revision, 'old')).status_code == 409
+    assert client.get(url+'/locations', params={'q':'Second', 'kind':'heading', 'revision':revision}).json()['items'][0]['label'] == 'Second'
+    assert client.get(url+'/locations', params={'q':'Second', 'revision':'old'}).status_code == 409
+    filtered = client.get('/api/v1/tts/document-imports', params={'q':'ILLUSTRATED', 'state':'ready', 'suffix':'.epub', 'limit':1}).json()
+    assert [item['id'] for item in filtered] == [identifier]
     job, _ = submit_document(client, identifier, preview)
     root = local.jobs_dir / job['id']
     assert (root / 'input/document-images.zip').is_file()
@@ -707,6 +720,43 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
     response = client.get(endpoint, params={'mode': 'html_sections'})
     with zipfile.ZipFile(io.BytesIO(response.content)) as files:
         assert [files.read(name).count(b'data:image/') for name in files.namelist()] == [2, 0]
+        first = files.read(files.namelist()[0]).decode()
+        assert 'class="note-link"' in first and 'A note from the source.' in first
+    english = client.get(endpoint, params={'mode':'html_complete','locale':'en'})
+    estimate = client.get(endpoint.rsplit('/',1)[0]+'/estimate', params={'locale':'en'}).json()
+    assert '<html lang="en">' in english.text and 'Skip to player' in english.text
+    assert abs(estimate['original_bytes']-len(english.content)) < 512
+    assert abs(estimate['chapters_bytes']-len(response.content)) < 4096
+
+
+def test_pdf_formula_keeps_scripts_across_pdfium_line_breaks(tmp_path):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    from audio_intel.audiobook import marked_text
+    from audio_intel.document_narration import NarrationOptions, chunks_for
+
+    name = NameObject
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    font = DictionaryObject({name("/Type"): name("/Font"), name("/Subtype"): name("/Type1"),
+                             name("/BaseFont"): name("/Helvetica")})
+    page[name("/Resources")] = DictionaryObject({name("/Font"): DictionaryObject({name("/F1"): font})})
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 50 700 Td (y = ax) Tj /F1 7 Tf 4 Ts (3) Tj 0 Ts "
+                    b"/F1 12 Tf ( + bx) Tj /F1 7 Tf 4 Ts (2) Tj 0 Ts /F1 12 Tf ( + cx + d) Tj ET")
+    page[name("/Contents")] = writer._add_object(stream)
+    path = tmp_path / "formula.pdf"
+    writer.write(path)
+    parsed = extract(path, 10_000, 10_000)
+    text = parsed["text"]
+    styles = [(a["start"], a["end"], a["kind"]) for a in parsed["inline_styles"]]
+    assert [(text[a:b], kind) for a,b,kind in styles] == [("3", "sup"), ("2", "sup")]
+    assert not any(a["kind"] == "note_reference" for a in parsed["annotations"])
+    chunks = chunks_for(parsed, segment(parsed)["sections"][0], NarrationOptions(), lambda value: [value])
+    assert [c["text"] for c in chunks] == ["y = ax³ + bx² + cx + d"]
+    html = marked_text(text, 0, [chunks[0]["text"]], [(0, 1)], 1, set(), annotations=styles)
+    assert html.count("<sup>") == 2
+    assert "data-at=" in html
 
 
 def test_document_auth_before_upload_and_cookie_origin(document_client, monkeypatch):

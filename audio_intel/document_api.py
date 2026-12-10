@@ -4,10 +4,13 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import uuid
+import zipfile
+from bisect import bisect_right
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -70,6 +73,7 @@ class DocumentSection(BaseModel):
     basis: str
     page_start: int | None = None
     page_end: int | None = None
+    content_hash: str | None = None
 
 
 class DocumentPreview(BaseModel):
@@ -87,6 +91,8 @@ class DocumentPreview(BaseModel):
     section_count: int
     title: str
     warnings: list[str]
+    extraction_version: int | None = None
+    diagnostics: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class DocumentText(BaseModel):
@@ -97,6 +103,80 @@ class DocumentText(BaseModel):
     text: str
     start: int
     total_chars: int
+    images: list[dict[str, Any]] = Field(default_factory=list)
+    pages: list[dict[str, int]] = Field(default_factory=list)
+    inline_styles: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DocumentLocations(BaseModel):
+    analysis_revision: str | None = None
+    items: list[dict[str, Any]]
+
+
+class DocumentEstimate(BaseModel):
+    original_bytes: int
+    compact_bytes: int
+    chapters_bytes: int
+
+
+def revision_for(document):
+    return document.get("analysis_revision") or document["text_hash"]
+
+
+def check_revision(document, expected):
+    if expected is not None and expected != revision_for(document):
+        raise HTTPException(409, "Document analysis changed; preview again / 文档分析已更新，请重新预览")
+
+
+def preview_images(config, identifier, document):
+    from .document_images import placements
+    name = document.get("image_bundle", "")
+    if not re.fullmatch(r"images-[a-f0-9]{64}\.zip", name):
+        return None, []
+    path = import_root(config, identifier) / name
+    try:
+        with zipfile.ZipFile(path) as bundle:
+            return path, placements(bundle, document["text_hash"], len(document["text"]))
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return None, []
+
+
+def semantic_window(document, start, limit, stop):
+    text = document["text"]
+    cap = min(stop, len(text), start+20000)
+    target = min(start+limit, cap)
+    if target == cap:
+        return target
+    boundaries = set(document.get("page_offsets", []))
+    boundaries.update(b["offset"] for b in document.get("boundaries", []))
+    boundaries.update(m.end()+start for m in re.finditer(r'\n+',text[start:cap]))
+    floor = start + max(1, limit*3//4)
+    near = min(cap, start+limit*5//4)
+    ends = sorted((at for at in boundaries if floor <= at <= near), key=lambda at: abs(at-target))
+    notes = [(a["start"], a["end"]) for a in document.get("annotations", [])
+             if a["kind"] == "note_body" and a["start"] <= cap and start < a["end"]]
+    if not any(a < target < b for a,b in notes):
+        ends.append(target)
+    ends.extend(sorted({at for pair in notes for at in pair if start < at <= cap}, key=lambda at: abs(at-target)))
+    return next((at for at in ends if not any(a < at < b for a,b in notes)), cap)
+
+
+def diagnostics_for(document):
+    result = {}
+    for warning in document["warnings"]:
+        english = warning.split(" / ", 1)[0]
+        single = re.match(r'Page (\d+): (.+)', english)
+        multiple = re.match(r'(.+) on PDF pages ([\d, ]+)$', english)
+        if single:
+            pages, message = [int(single[1])], single[2]
+        elif multiple:
+            pages, message = [int(value) for value in multiple[2].split(',')], multiple[1]
+        else:
+            pages, message = [], english
+        group = result.setdefault(message, {"message": warning if not pages else message, "pages": [], "count": 0})
+        group["pages"].extend(pages)
+        group["count"] += len(pages) or 1
+    return [{**group, "pages": sorted(set(group["pages"]))} for group in result.values()]
 
 
 class JobDocumentSection(DocumentSection):
@@ -228,6 +308,10 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
             manifest["plan_hash"] = narration.digest([plans, manifest["sections"], manifest["narration_options"]])
         else:
             manifest["chunking_version"] = 2
+        manifest.update(source_format=prepared["parsed"].get("source_format"),
+                        source_language=prepared["parsed"].get("source_language"),
+                        analysis_revision=prepared["parsed"].get("analysis_revision"),
+                        page_offsets=prepared["parsed"].get("page_offsets", []))
         atomic_json(root / "document.json", manifest)
         record = prepared["record"]
         source_root = import_root(config, record["id"])
@@ -511,8 +595,12 @@ def register(app: FastAPI, api: Any) -> None:
                 await app.state.admission.release_upload()
 
     @app.get("/api/v1/tts/document-imports", tags=[api.TTS_TAG], response_model=list[DocumentImportResponse], responses=responses)
-    def list_imports(offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=100), _: None = auth):
-        return [public_import(config, item) for item in store.imports(offset, limit)]
+    def list_imports(offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=100),
+                     q: str = Query("", max_length=200), state: Literal["queued", "running", "ready", "failed"] | None = None,
+                     suffix: str | None = Query(None, max_length=12), _: None = auth):
+        if suffix is not None and suffix not in FORMATS:
+            raise HTTPException(422, "Unsupported document format")
+        return [public_import(config, item) for item in store.imports(offset, limit, query=q.strip(), state=state, suffix=suffix)]
 
     @app.get("/api/v1/tts/document-imports/{identifier}", tags=[api.TTS_TAG], response_model=DocumentImportResponse, responses=responses)
     def get_import(identifier: str, _: None = auth):
@@ -547,15 +635,75 @@ def register(app: FastAPI, api: Any) -> None:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return {**result, "title": document["title"], "warnings": document["warnings"]}
+        for section in result["sections"]:
+            value = document["text"][section["start"]:section["end"]]
+            section["content_hash"] = hashlib.sha256(value.encode()).hexdigest()
+        return {**result, "title": document["title"], "warnings": document["warnings"],
+                "extraction_version": document.get("version"), "diagnostics": diagnostics_for(document)}
 
     @app.get("/api/v1/tts/document-imports/{identifier}/text", tags=[api.TTS_TAG], response_model=DocumentText, responses=responses)
-    def text(identifier: str, start: int = Query(0, ge=0), limit: int = Query(4000, ge=1, le=20000), _: None = auth) -> dict[str, Any]:
+    def text(identifier: str, start: int = Query(0, ge=0), limit: int = Query(4000, ge=1, le=20000),
+             semantic: bool = False, stop: int | None = Query(None, ge=0),
+             revision: str | None = Query(None, max_length=64), _: None = auth) -> dict[str, Any]:
         _, document = load_document(config, identifier)
-        return {"text": document["text"][start:start + limit], "start": start, "total_chars": len(document["text"]),
+        check_revision(document, revision)
+        if stop is not None and stop < start:
+            raise HTTPException(422, "Window end precedes its start")
+        length = len(document["text"])
+        end = semantic_window(document, start, limit, stop if stop is not None else length) if semantic else start+limit
+        offsets = document.get("page_offsets", [])
+        pages = [{"number": i+1, "start": a, "end": b} for i,(a,b) in
+                 enumerate(zip(offsets, [*offsets[1:],length])) if a < end and start < b]
+        _, figures = preview_images(config, identifier, document)
+        images = [{**item, "page": bisect_right(offsets, item["offset"]) or None,
+                   "url": f"/api/v1/tts/document-imports/{identifier}/images/{item['name']}?revision={revision_for(document)}"}
+                  for item in figures if start <= item["offset"] < end or start < end == length == item["offset"]]
+        return {"text": document["text"][start:end], "start": start, "total_chars": length,
                 "analysis_revision": document.get("analysis_revision"), "source_format": document.get("source_format"),
-                "annotations": [a for a in document.get("annotations", []) if a["end"] > start and a["start"] < start+limit],
-                "boundaries": [b for b in document.get("boundaries", []) if start <= b["offset"] < start+limit]}
+                "annotations": [a for a in document.get("annotations", []) if a["end"] > start and a["start"] < end],
+                "inline_styles": [a for a in document.get("inline_styles", []) if a["end"] > start and a["start"] < end],
+                "boundaries": [b for b in document.get("boundaries", []) if start <= b["offset"] < end],
+                "pages": pages, "images": images}
+
+    @app.get("/api/v1/tts/document-imports/{identifier}/images/{name}", tags=[api.TTS_TAG], responses=responses,
+             summary="读取当前文档分析的图片 / Read an image from the current analysis")
+    def document_image(identifier: str, name: str, revision: str = Query(max_length=64), _: None = auth):
+        _, document = load_document(config, identifier)
+        check_revision(document, revision)
+        path, figures = preview_images(config, identifier, document)
+        if path is None or not any(item["name"] == name for item in figures):
+            raise HTTPException(404, "Document image not found")
+        try:
+            with zipfile.ZipFile(path) as bundle:
+                data = bundle.read(name)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise HTTPException(404, "Document image is unavailable") from exc
+        return Response(data, media_type="image/png" if name.endswith(".png") else "image/jpeg",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/api/v1/tts/document-imports/{identifier}/locations", tags=[api.TTS_TAG],
+             response_model=DocumentLocations, responses=responses)
+    def locations(identifier: str, q: str = Query(min_length=1, max_length=100),
+                  kind: Literal["text", "heading", "page"] = "text", revision: str | None = Query(None, max_length=64),
+                  _: None = auth):
+        from itertools import islice
+        _, document = load_document(config, identifier)
+        check_revision(document, revision)
+        source = document["text"]
+        offsets = document.get("page_offsets", [])
+        query = q.strip()
+        matches = ()
+        if kind == "page" and query.isdecimal() and 1 <= int(query) <= len(offsets):
+            offset = offsets[int(query)-1]
+            matches = ((offset, source[offset:offset+100]),)
+        elif kind == "heading" and query:
+            matches = ((h["offset"], h["title"]) for h in document["headings"] if query.casefold() in h["title"].casefold())
+        elif kind == "text" and query:
+            matches = ((m.start(), source[max(0, m.start()-36):m.end()+70])
+                       for m in re.finditer(re.escape(query), source, re.I))
+        return {"analysis_revision": document.get("analysis_revision"), "items": [
+            {"offset": at, "label": " ".join(label.split()), "page": bisect_right(offsets, at) or None}
+            for at,label in islice(matches, 30)]}
 
     @app.get("/api/v1/jobs/{job_id}/document/sections", tags=[api.TTS_TAG], response_model=JobDocumentSections, responses=responses)
     def job_sections(job_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), _: None = auth) -> dict[str, Any]:
@@ -609,6 +757,31 @@ def register(app: FastAPI, api: Any) -> None:
 
         return ChapterResponse(path, media_type="audio/mpeg", filename=artifact["name"])
 
+    def artifact_paths(job, selected_name=None):
+        directory = (config.jobs_dir / job["id"] / "output").resolve()
+        files = []
+        for artifact in job["result"]["artifacts"]:
+            if selected_name and artifact["name"] != selected_name:
+                continue
+            path = Path(artifact["path"]).resolve()
+            if directory not in path.parents or not path.is_file() or path.stat().st_size != artifact["size_bytes"]:
+                raise HTTPException(404, "Document audio is missing or changed")
+            files.append((artifact["name"], path))
+        return files
+
+    @app.get("/api/v1/jobs/{job_id}/document/estimate", tags=[api.TTS_TAG], response_model=DocumentEstimate, responses=responses)
+    def document_estimate(job_id: str, locale: Literal["zh-CN", "en"] = "zh-CN", _: None = auth):
+        from .audiobook import Book
+        job = api.job_or_404(job_id)
+        if job["request"].get("purpose") != "tts_document" or job["state"] != "succeeded":
+            raise HTTPException(409, "Document synthesis has not completed")
+        try:
+            book = Book(job, config.jobs_dir / job_id, artifact_paths(job),
+                        limits=(config.max_document_chars, config.document_archive_bytes))
+            return book.estimate(locale=locale)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, "Document snapshot unavailable") from exc
+
     @app.get("/api/v1/jobs/{job_id}/document/download", tags=[api.TTS_TAG], response_class=StreamingResponse,
               responses={**responses, **api.ADMISSION_RESPONSE, 200: {"description": "Streaming audio or independent audiobook HTML downloads", "content": {"text/html": {"schema": {"type": "string"}}, "application/zip": {"schema": {"type": "string", "format": "binary"}}, "audio/mpeg": {"schema": {"type": "string", "format": "binary"}}}}})
     async def download(
@@ -617,6 +790,7 @@ def register(app: FastAPI, api: Any) -> None:
                         Query(description="下载或在线阅读 / MP3 ZIP (sections), complete MP3, standalone book (html_complete), chapter HTML ZIP (html_sections), standalone chapter (html_section), or online reader.")],
         section_id: Annotated[str | None, Query(description="单章 ID / Required only for html_section. Use the id from result.document.sections.")] = None,
         quality: Literal["original", "compact"] = "original",
+        locale: Literal["zh-CN", "en"] = "zh-CN",
         _: None = auth,
     ):
         from .document_download import compact_mp3, lease, zip_stream, mp3_stream, validate_mp3
@@ -638,14 +812,7 @@ def register(app: FastAPI, api: Any) -> None:
         except RuntimeError as exc:
             raise HTTPException(429, str(exc), headers={"Retry-After": "5"}) from exc
         try:
-            files = []
-            for artifact in job["result"]["artifacts"]:
-                if selected_name and artifact["name"] != selected_name:
-                    continue
-                path = Path(artifact["path"]).resolve()
-                if (config.jobs_dir / job_id / "output").resolve() not in path.parents or not path.is_file() or path.stat().st_size != artifact["size_bytes"]:
-                    raise HTTPException(404, "Document audio is missing or changed")
-                files.append((artifact["name"], path))
+            files = artifact_paths(job, selected_name)
             if mode == "complete":
                 try:
                     await run_in_threadpool(validate_mp3, files)
@@ -666,7 +833,8 @@ def register(app: FastAPI, api: Any) -> None:
                                                    (config.max_document_chars, config.document_archive_bytes))
                 except (OSError, ValueError) as exc:
                     raise HTTPException(409, "Document snapshot unavailable") from exc
-                iterator = book.archive() if zipped else book.html(book.sections, online=mode=="reader", single=bool(selected_name), compact=quality=="compact")
+                iterator = book.archive(locale=locale) if zipped else book.html(
+                    book.sections, online=mode=="reader", single=bool(selected_name), compact=quality=="compact", locale=locale)
                 media_type = "application/zip" if zipped else "text/html"
                 filename = (Path(selected_name).with_suffix(".html").name if selected_name else
                             api.safe_filename(book.title) + ("-HTML.zip" if zipped else ".html"))
@@ -701,11 +869,14 @@ def enrich_document_docs(schema: dict[str, Any]) -> None:
     descriptions = {
         ("/api/v1/tts/document-imports/{identifier}/retry", "post"): ("重试失败解析，复用源文件并检查准入，不要求幂等键。", "Retry a failed import using its persisted source and the same admission limits. Returns 202 or 409 when no longer failed; no Idempotency-Key is required."),
         ("/api/v1/tts/document-imports", "post"): ("上传文档并异步解析，不占用 GPU。需要 Idempotency-Key，首次返回 202，同内容重放返回 200。", "Upload EPUB, TXT, text PDF, Markdown, DOCX, XLSX or PPTX for asynchronous offline parsing without GPU use. Idempotency-Key is required: first acceptance is 202, identical replay is 200, conflict is 409. Poll the import, then request a segmentation preview."),
-        ("/api/v1/tts/document-imports", "get"): ("列出导入状态，不包含正文。", "List document import metadata and parsing states without full text."),
+        ("/api/v1/tts/document-imports", "get"): ("按文件名、解析状态或格式筛选导入记录。筛选在分页前生效。", "Filter all imports by filename substring, state or format before pagination."),
         ("/api/v1/tts/document-imports/{identifier}", "get"): ("查询解析状态与警告。", "Poll queued, running, ready or failed parsing status and extraction warnings."),
         ("/api/v1/tts/document-imports/{identifier}", "delete"): ("删除非活动导入及其文件，已提交任务保留独立快照。", "Delete an inactive import and its files. Submitted jobs keep independent source snapshots; active imports return 409."),
         ("/api/v1/tts/document-imports/{identifier}/preview", "post"): ("按结构或目标字数切分；结构模式的目标字数仅用于无可靠结构的正文或章前内容。返回版本及分段偏移，不包含全文。", "Choose auto or length segmentation with a 1000–50000 character target. In auto mode the target is a fallback for unstructured text or a preface, not a cap on structural chapters. Returns immutable preview revision, section IDs, offsets, character counts and boundary basis. Concatenating sections reproduces canonical spoken text. Review extraction warnings and forced boundaries before submission."),
-        ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按偏移读取正文，每次最多 20000 字符。", "Lazily read canonical text by character offset, at most 20000 characters per response."),
+        ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按 Unicode 码点读取正文、插图位置和物理页码。语义窗口最多 20000 字符。", "Read canonical text, illustration placements and physical pages by Unicode code-point offset. Semantic windows are bounded to 20,000 characters and prefer complete notes. An outdated revision returns 409."),
+        ("/api/v1/tts/document-imports/{identifier}/images/{name}", "get"): ("读取当前解析快照中保存的图片，要求匹配修订号。", "Read a retained image for the requested analysis revision. Unknown image names return 404. An outdated revision returns 409."),
+        ("/api/v1/tts/document-imports/{identifier}/locations", "get"): ("按正文、标题或物理页码定位。", "Locate text, headings or a one-based physical PDF page. Returns at most 30 Unicode code-point offsets."),
+        ("/api/v1/jobs/{job_id}/document/estimate", "get"): ("估算原版、轻量版有声书 HTML 和分章 ZIP 的下载字节数。", "Estimate original and compact audiobook HTML and chapter ZIP sizes including text, reader assets, illustrations and base64."),
         ("/api/v1/tts/document-jobs", "post"): ("提交文档分段 TTS，共享现有队列及音色能力。完成段持久化为 MP3，重试时保留。", "Submit document_import_id, preview_revision and unique section_ids with the preview segmentation settings. One shared model, language, device and voice configuration; existing voice capabilities apply. Reject undeclared fields. MP3 only; completed sections persist across manual retry. Requires Idempotency-Key (202/200/409) and normal queue/disk admission (429). Full text is snapshotted on disk rather than request JSON."),
         ("/api/v1/jobs/{job_id}/document/sections/{section_id}/audio", "get"): ("通过已完成的章节检查点读取 MP3，支持字节范围。", "Stream a committed chapter MP3, including while the rest of the book is running or awaiting recovery. Supports Range."),
         ("/api/v1/jobs/{job_id}/document/sections", "get"): ("分页查看分段检查点及完成状态。", "Read paginated section checkpoints, including pending/generating/complete state, retry count and completed artifact metadata."),

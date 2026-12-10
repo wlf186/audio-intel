@@ -148,3 +148,15 @@ An English voice-clone incident was reproduced with the original reference and a
 ## Document chunk recovery and URL narration
 
 The development update adds verified chunk reuse and URL handling to document recovery. The real GPU generation-guard check on the updated implementation produced identical raw audio in all 30 matched normal-case pairs, with zero recovery calls. Median and P95 latency increased by 1.20% and 2.85% respectively, and maximum reported peak-memory change was below 0.001%. This comparison exercises normal generation. Separate regression cases cover gap reporting, recovery of missing chunks and access to already completed chapters.
+
+## Book reader, source order and export validation — 2026-12-10
+
+| Check | Observed result |
+| --- | --- |
+| Fresh extraction and offline packaging | Reanalyzed 27 EPUB and PDF books covering 5,205 physical PDF pages and 2,212 illustrations. Exported each as whole-book HTML and verified each chapter ZIP. Packaging used short audio fixtures. |
+| Completed jobs | Verified whole-book HTML and chapter ZIPs against saved audio from 16 historical jobs covering 253 chapters. The largest whole-book HTML in this run was about 393 MB. |
+| Reading order and notes | Checked a PDF running footer against the following heading, two-column flow and scanned illustrations, chart caption placement, and formula superscripts. EPUB tests covered cross-chapter footnotes in standalone chapter HTML. |
+| Historical integrity | Checked SHA-256 hashes for 563 saved files across the 16 jobs, including text snapshots, audio and timing indexes. Two hash-matched reading presentation attachments were backfilled. |
+| Browser and audio | Local Linux Chromium opened all 27 book exports at widths of 390 and 1280 pixels. All 16 focused browser tests passed. Tests covered selection after reanalysis, keyboard navigation, offline chapter selection, replay after completion and print controls. GPU synthesis and verification of the generated audio with ASR covered short English and Chinese excerpts with citation numbers and footnotes. |
+
+The older audiobooks played their saved recordings, including a citation number spoken in the original English recording. The newly synthesized excerpt skipped that reference. Browser results describe the Linux Chromium run, and real synthesis results describe the short excerpts. Ambiguous scan layouts and unlinked notes remain available for review through extraction diagnostics. See the [audiobook guide](DOCUMENT_TTS.md#有声书-html).

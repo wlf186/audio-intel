@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test'
 
-for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`narration controls and retained annotations at ${width}px, empty boundaries ${emptyBoundaries}`,async({page})=>{
- await page.setViewportSize({width,height:900})
+for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`narration controls and retained annotations at ${width}px, empty boundaries ${emptyBoundaries}`,async({page})=>{
+ await page.setViewportSize({width,height:width===1280?720:844})
  const errors:string[]=[]
  page.on('pageerror',e=>errors.push(e.message))
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
@@ -19,7 +19,7 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
   const url=new URL(route.request().url()),action=url.pathname.split('/')[6]
   if(action==='preview'){
    const body=route.request().postDataJSON(),options=body.narration_options||defaults
-   return route.fulfill({json:{preview_revision:JSON.stringify(options)+revision,analysis_revision:revision,analysis_stale:revision==='analysis1',narration_options:options,title:'朗读测试',warnings:[],segmentation_mode:'auto',target_section_chars:10000,total_chars:length*2,sections:[0,1].map(i=>({id:'s'+(i+1),index:i+1,title:'朗读测试 '+(i+1),start:i*length,end:(i+1)*length,char_count:length,basis:'heading',speakable:true}))}})
+   return route.fulfill({json:{preview_revision:JSON.stringify(options)+revision,analysis_revision:revision,analysis_stale:revision==='analysis1',narration_options:options,title:'朗读测试',warnings:[],segmentation_mode:'auto',target_section_chars:10000,total_chars:length*2,sections:[0,1].map(i=>({id:(revision==='analysis1'?'s':'new')+(i+1),index:i+1,title:'朗读测试 '+(i+1),start:i*length,end:(i+1)*length,char_count:length,basis:'heading',content_hash:i===0?'unchanged':revision,speakable:true}))}})
   }
   if(action==='text'){
    const start=Number(url.searchParams.get('start'))
@@ -75,7 +75,7 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
   return {visible:Math.max(0,bottom-top),panel:el.closest('.document-text-preview')!.getBoundingClientRect().height,overflow:document.documentElement.scrollWidth>innerWidth}
  })
  expect(geometry.overflow).toBe(false)
- if(width===1440){expect(geometry.visible).toBeGreaterThanOrEqual(360);expect(geometry.visible/geometry.panel).toBeGreaterThanOrEqual(.6)}
+ if(width===1280){expect(geometry.visible).toBeGreaterThanOrEqual(360);expect(geometry.visible/geometry.panel).toBeGreaterThanOrEqual(.6)}
  await page.screenshot({path:`../logs/narration-reader-${width}.png`})
  await expect(page.getByRole('dialog').getByRole('button',{name:'朗读处理'})).toHaveCount(0)
  await page.getByRole('button',{name:'下一分段'}).click()
@@ -89,6 +89,10 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
  await page.getByRole('button',{name:'重新分析文档',exact:true}).click()
  await expect.poll(()=>reanalyzed).toBe(1)
  await expect(page.locator('.document-sections li')).toHaveCount(2)
+ await expect(page.locator('.document-sections input').first()).toBeChecked()
+ await expect(page.locator('.document-sections input').last()).not.toBeChecked()
+ await expect(page.getByRole('button',{name:/生成语音|开始合成/})).toBeDisabled()
+ await page.getByRole('button',{name:'确认选段',exact:true}).click()
  const captured=page.waitForRequest(r=>r.url().endsWith('/tts/document-jobs')&&r.method()==='POST')
  const now=new Date().toISOString()
  const job={id:'test-document',kind:'tts',purpose:'tts_document',display_name:'朗读测试',state:'queued',stage:'queued',progress:0,created_at:now,updated_at:now,request:{}}
@@ -97,7 +101,7 @@ for(const width of [1440,390])for(const emptyBoundaries of [false,true])test(`na
  await page.getByRole('button',{name:/生成语音|开始合成/}).click()
  const req=await captured
  const form=await new Response(new Uint8Array(req.postDataBuffer()!),{headers:{'content-type':req.headers()['content-type']}}).formData()
- expect(form.getAll('section_ids')).toEqual(['s1','s2'])
+ expect(form.getAll('section_ids')).toEqual(['new1'])
  expect(JSON.parse(String(form.get('narration_options'))).skip_kinds.sort()).toEqual(['note_reference','page_number'])
  expect(errors).toEqual([])
 })

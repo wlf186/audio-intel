@@ -8,13 +8,15 @@ Before migrating, stop the service and take a consistent SQLite snapshot. The mi
 
 ## 书籍解析、补图与注释 / Book analysis, images and annotations
 
-本次使用现有 API 依赖和数据格式，无 SQLite 迁移。PDF 和 EPUB 旧解析在预览中提示「用新版规则重新分析」。重新分析生成新版目录、辅助文本和图片，现有任务音频继续使用提交时的朗读计划。完成任务可按[有声书指南](DOCUMENT_TTS.md#有声书-html)对选定任务试跑和补图；准备覆盖阅读附件时，只备份有关附件。
+本次书籍更新沿用现有 API 依赖和 SQLite 表结构。已安装 PDFium 的实例按[本地维护流程](#local-development-and-deployment)重建前端并恢复原有服务。跨旧版本升级时，按起始版本执行适用的依赖同步和数据库备份。PDF 和 EPUB 旧解析在预览中提示「用新版规则重新分析」。新解析更新目录、图片、图题归属、页内顺序、引用号及公式样式。
 
-The upgrade uses the existing API dependencies and SQLite schema. Reanalyze a retained import to update its navigation, annotations and images. A selected completed job can gain reading updates through the offline backfill, with its original audio and timing preserved.
+重新打开有声书或重新下载 HTML 即可使用新版阅读器。历史任务使用已有音频和时间索引播放。要让新的分段和跳读规则应用到音频，请重新分析原件，点击「确认选段」，再提交新的合成任务。
 
-本次 PDF 解析更新覆盖图中文字的裁切、扫描图与图题的归属，以及上标引用号。旧 PDF 导入可在预览中重新分析。选定历史任务补图前，先核对 `--dry-run` 的原文匹配结果，再备份该任务已有的两个阅读附件。日志、音频、朗读计划和时间索引沿用历史任务记录。新规则通过重新分析和发起新合成应用到音频。
+给选定的完成任务补充阅读附件时，停服后用 `--dry-run` 核对原件能否复现任务正文的 SHA-256。选择 `--presentation-only` 时，备份已有的 `reading/document-presentation.json` 再更新排版。需要补图时，备份已有的 `reading/document-images.zip`。同时使用 `--include-presentation` 补图和更新排版时，备份两份已有附件。恢复服务后重新下载 HTML 并验证目录、图片和历史播放。命令见[有声书指南](DOCUMENT_TTS.md#有声书-html)。
 
-This PDF analysis update recovers illustration lettering, preserves regular captions, and recognizes raised citation numbers. For selected completed jobs, confirm the source match with `--dry-run` and back up the existing reading attachments before publishing a backfill. Reanalyze the source and synthesize affected sections to update their audio.
+This book update uses the existing API dependencies and SQLite schema. With PDFium already installed, rebuild the frontend and restore the existing services through the local maintenance workflow. Apply any dependency setup and backup requirements for your starting version. Reopen or download a completed audiobook to use the current reader with its saved audio and cue times. Reanalyze the retained import, confirm the selected sections, and submit a new job to apply the new narration rules to audio.
+
+For a selected completed job, stop the service and use `--dry-run` to verify the source against the saved text hash. Use `--presentation-only` to update the presentation attachment after backing it up. For image backfill, back up the image bundle and also back up the presentation attachment if using `--include-presentation`. After restoring the service, download fresh HTML and verify navigation, images and playback.
 
 ## 文档阅读顺序与插图 / Document reading order and illustrations
 

@@ -11,6 +11,9 @@ type Props={onSelect:(item:DocumentImport)=>void;onDeleted:(id:string)=>void;rev
 export function DocumentLibrary({onSelect,onDeleted,revision,currentImportId,onBusyChange}:Props){
  const {t,i18n}=useTranslation()
  const [page,setPage]=useState(0)
+ const [query,setQuery]=useState('')
+ const [state,setState]=useState('')
+ const [format,setFormat]=useState('')
  const [items,setItems]=useState<DocumentImport[]>()
  const [error,setError]=useState('')
  const [retry,setRetry]=useState(0)
@@ -38,7 +41,7 @@ export function DocumentLibrary({onSelect,onDeleted,revision,currentImportId,onB
  useEffect(()=>{
   let active=true
   setItems(undefined);setError('')
-  void api.documentImports(page*20,21).then(value=>{
+  const timer=setTimeout(()=>void api.documentImports(page*20,21,{...(query.trim()?{q:query.trim()}:{}),...(state?{state}:{}),...(format?{suffix:format}:{})}).then(value=>{
    if(!active)return
    const unavailable=value.filter(item=>!removable(item)&&selection.current.has(item.id))
    if(unavailable.length){
@@ -47,9 +50,9 @@ export function DocumentLibrary({onSelect,onDeleted,revision,currentImportId,onB
    }
    if(!value.length&&page>0)setPage(p=>p-1)
    else setItems(value)
-  }).catch(cause=>{if(active)setError((cause as Error).message)})
-  return()=>{active=false}
- },[page,retry,revision])
+  }).catch(cause=>{if(active)setError((cause as Error).message)}),query?160:0)
+  return()=>{active=false;clearTimeout(timer)}
+ },[page,retry,revision,query,state,format])
  useEffect(()=>{if(allInput.current)allInput.current.indeterminate=checked>0&&checked<eligible.length},[checked,eligible.length])
  const toggle=(item:DocumentImport,checked:boolean)=>setSelected(previous=>{const next=new Map(previous);if(checked)next.set(item.id,item);else next.delete(item.id);return next})
  const confirm=(documents:DocumentImport[])=>{if(!running.current&&documents.length){setRemoving(documents);setResult(undefined);setProcessed(0)}}
@@ -88,6 +91,17 @@ export function DocumentLibrary({onSelect,onDeleted,revision,currentImportId,onB
  }
  return <section className="document-library" aria-label={t('document.library')}>
   <p>{t('document.retention')}</p>
+  <div className="document-library-filters">
+   <input type="search" aria-label={t('document.searchImports')} placeholder={t('document.searchImports')} maxLength={200} disabled={busy} value={query} onChange={e=>{setPage(0);setQuery(e.target.value)}}/>
+   <select aria-label={t('document.filterImportState')} value={state} disabled={busy} onChange={e=>{setPage(0);setState(e.target.value)}}>
+    <option value="">{t('document.filterImportState')}</option>
+    {(['ready','running','queued','failed'] as const).map(value=><option key={value} value={value}>{t(`document.importStates.${value}`)}</option>)}
+   </select>
+   <select aria-label={t('document.filterImportFormat')} value={format} disabled={busy} onChange={e=>{setPage(0);setFormat(e.target.value)}}>
+    <option value="">{t('document.filterImportFormat')}</option>
+    {['pdf','epub','txt','md','markdown','docx','xlsx','pptx'].map(value=><option key={value} value={'.'+value}>{value.toUpperCase()}</option>)}
+   </select>
+  </div>
   <div className="document-library-actions">
    <button type="button" disabled={busy} onClick={()=>setRetry(value=>value+1)}>{t('document.refresh')}</button>
    <span role="status">{t('document.importsSelected',{count:selected.size})}</span>

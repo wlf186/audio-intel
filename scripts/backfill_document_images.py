@@ -12,7 +12,8 @@ from audio_intel.document_text import extract
 from audio_intel.utils import atomic_json
 
 
-def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, include_presentation=False) -> int:
+def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, include_presentation=False,
+             presentation_only=False) -> int:
     source = next((root / "input" / f"document-source{suffix}" for suffix in (".epub", ".pdf")
                    if (root / "input" / f"document-source{suffix}").is_file()), None)
     if source is None:
@@ -27,14 +28,15 @@ def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, i
     if not dry_run:
         reading.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=None if dry_run else reading) as temporary:
-        modes = ((False, True, False), (False, False, True), (False, False, False), (True, True, False))
+        modes = ((False, True, False, False), (False, False, False, False), (False, True, False, True),
+                 (False, False, True, True), (False, False, False, True), (True, True, False, True))
         if source.suffix != '.pdf':
             modes = modes[:1]
-        for legacy, preserve, legacy_figures in modes:
+        for legacy, preserve, legacy_figures, legacy_order in modes:
             pending = Path(temporary) / "images.zip"
             with ImageBundle(pending, archive_limit) as media:
                 parsed = extract(source, max_chars, archive_limit, media=media, legacy_text=legacy,
-                                 preserve_text=preserve, legacy_figure_text=legacy_figures)
+                                 preserve_text=preserve, legacy_figure_text=legacy_figures, legacy_order=legacy_order)
                 if parsed["text_hash"] == checksum:
                     media.finish(checksum)
             if parsed["text_hash"] == checksum:
@@ -46,12 +48,13 @@ def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, i
             print(f"{root.name}: verified source, {len(parsed['headings'])} headings, {references} note references"
                   f" (legacy text: {legacy})", flush=True)
         else:
-            if pending.is_file():
+            if pending.is_file() and not presentation_only:
                 os.replace(pending, reading / "document-images.zip")
-            if include_presentation:
+            if include_presentation or presentation_only:
                 atomic_json(reading / "document-presentation.json",
                             {"version": 1, "text_hash": checksum, "headings": parsed["headings"],
-                             "annotations": parsed["annotations"], "inline_styles": parsed.get("inline_styles", [])})
+                             "annotations": parsed["annotations"], "inline_styles": parsed.get("inline_styles", []),
+                             "display_moves": parsed.get("display_moves", []), "page_offsets": parsed.get("page_offsets", [])})
         return len(media.images)
 
 
@@ -62,12 +65,13 @@ def main() -> None:
     parser.add_argument("--archive-limit", type=int, default=256 * 1024**2)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--include-presentation", action="store_true")
+    parser.add_argument("--presentation-only", action="store_true")
     args = parser.parse_args()
     failed = False
     for root in args.job_directories:
         try:
             count = backfill(root, args.max_chars, args.archive_limit, dry_run=args.dry_run,
-                             include_presentation=args.include_presentation)
+                             include_presentation=args.include_presentation, presentation_only=args.presentation_only)
             print(f"{root.name}: {count} images", flush=True)
         except (OSError, ValueError) as exc:
             failed = True
