@@ -605,6 +605,7 @@ def test_stage_operational_rollback_preserves_actual_policy_metadata(tmp_path, m
 
 def test_enhanced_playback_is_separate_authenticated_and_range_capable(local, monkeypatch):
     value = replace(local, mock_mode=False)
+    monkeypatch.setattr('audio_intel.asr_resources.memory_capacity', lambda: (32 * 1024**3, 20 * 1024**3))
     for module in (api, db, worker, pipeline):
         monkeypatch.setattr(module, "settings", value)
     monkeypatch.setattr(pipeline, "model_installation", lambda *_: {"installed": True})

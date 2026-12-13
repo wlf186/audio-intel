@@ -42,6 +42,10 @@ def asr_models() -> list[dict[str, Any]]:
     return [item for item in models_for("asr") if item.get("public_id")]
 
 
+def asr_aligner_model() -> dict[str, Any]:
+    return next(item for item in models_for("asr") if item.get("role") == "asr_aligner")
+
+
 def default_asr_model() -> dict[str, Any]:
     defaults = [item for item in asr_models() if item.get("default") is True]
     if len(defaults) != 1:

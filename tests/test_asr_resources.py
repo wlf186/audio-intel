@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from audio_intel import asr_resources as resources, db
+from audio_intel import asr_resources as resources, db, worker
 from audio_intel.audio_store import AudioStore, BLOCK, MAX_READ, speaker_windows, window_audio
+from audio_intel.asr_resources import GIB
 from audio_intel.config import settings
 from test_worker import _wait_for_job, _stop_test_supervisor
 
@@ -148,6 +149,155 @@ def policy(tmp_path):
                 work=str(tmp_path), output=str(tmp_path / 'output'))
 
 
+@pytest.fixture
+def cpu_host(tmp_path, monkeypatch):
+    host = dict(total=32 * GIB, available=20 * GIB, rss=GIB)
+    monkeypatch.setattr(resources, 'memory_capacity', lambda: (host['total'], host['available']))
+    monkeypatch.setattr(resources, 'tree_rss', lambda *_: host['rss'])
+    monkeypatch.setattr('audio_intel.video_uploads.remaining_bytes', lambda: 0)
+    config = replace(settings, temp_dir=tmp_path, mock_mode=False, asr_memory_budget_bytes=0,
+                     asr_work_budget_bytes=GIB, min_free_disk_bytes=0)
+    return host, config
+
+
+@pytest.mark.parametrize('model,device,mock,available,cap,expected', [
+    ('qwen3-asr-1.7b', 'cpu', False, 20, 0, 15 * GIB),
+    ('Qwen/Qwen3-ASR-1.7B', 'cpu', False, 20, 16, 16 * GIB),
+    (None, 'cpu', False, 13, 0, 8 * GIB),
+    ('qwen3-asr-0.6b', 'cpu', False, 26, 0, (26 * GIB - 32 * GIB // 10) // 2),
+    ('qwen3-asr-1.7b', 'gpu', False, 13, 0, (13 * GIB - 32 * GIB // 10) // 2),
+    ('qwen3-asr-1.7b', 'cpu', True, 13, 0, (13 * GIB - 32 * GIB // 10) // 2),
+])
+def test_cpu_model_budget_is_scoped_to_real_cpu_jobs(
+    tmp_path, cpu_host, model, device, mock, available, cap, expected,
+):
+    host, config = cpu_host
+    host['available'] = available * GIB
+    config = replace(config, mock_mode=mock, asr_memory_budget_bytes=cap * GIB)
+    budget = resources.Budget.start(config, os.getpid(), tmp_path, tmp_path,
+                                    request={'model': model, 'compute_device': device})
+    assert budget.policy['memory_bytes'] == expected
+    assert ('cpu_model' in budget.policy) == (device == 'cpu' and not mock)
+    assert budget.policy['audio_cache_bytes'] <= expected // 4
+
+
+@pytest.mark.parametrize('available,cap', [(13, 0), (15, 0), (15, 24), (26, 6), (13, 6), (2, 0)])
+def test_cpu_preflight_separates_system_and_configured_limit(tmp_path, cpu_host, available, cap):
+    host, config = cpu_host
+    host['available'] = available * GIB
+    config = replace(config, asr_memory_budget_bytes=cap * GIB)
+    with pytest.raises(resources.AsrResourceLimitError, match='Qwen3-ASR-1.7B') as error:
+        resources.Budget.start(config, os.getpid(), tmp_path, tmp_path,
+                               request={'model': 'qwen3-asr-1.7b', 'compute_device': 'cpu'})
+    diagnostic = error.value.diagnostic
+    assert diagnostic['phase'] == 'preflight'
+    trigger = diagnostic['trigger']
+    assert trigger['system_shortfall_bytes'] == max(0, 15 * GIB + 32 * GIB // 10 - available * GIB)
+    assert trigger['configured_shortfall_bytes'] == (9 * GIB if cap == 6 else 0)
+    assert ('AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES' in str(error.value)) == (cap == 6)
+    assert ('释放内存' in str(error.value)) == (available < 19)
+    assert all(text in str(error.value) for text in ['当前可用', '系统预留', '任务预算', '原始输入已保留'])
+
+
+def test_preflight_uses_effective_cgroup_capacity_to_the_byte(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources.psutil, 'virtual_memory', lambda: types.SimpleNamespace(total=64*GIB, available=48*GIB))
+    monkeypatch.setattr('audio_intel.executor_diagnostics.cgroup_memory_directory', lambda: tmp_path)
+    monkeypatch.setattr('audio_intel.video_uploads.remaining_bytes', lambda: 0)
+    (tmp_path / 'memory.max').write_text(str(20 * GIB), encoding='utf-8')
+    current = tmp_path / 'memory.current'
+    config = replace(settings, temp_dir=tmp_path, mock_mode=False, asr_memory_budget_bytes=0, asr_work_budget_bytes=GIB)
+    request = {'model': 'qwen3-asr-1.7b', 'compute_device': 'cpu'}
+    current.write_text(str(3 * GIB), encoding='utf-8')
+    budget = resources.Budget.start(config, os.getpid(), tmp_path, tmp_path, request=request)
+    assert budget.policy['memory_bytes'] == 15 * GIB
+    assert budget.policy['memory_reserve'] == 2 * GIB
+    current.write_text(str(3 * GIB + 1), encoding='utf-8')
+    with pytest.raises(resources.AsrResourceLimitError, match='1 B'):
+        resources.Budget.start(config, os.getpid(), tmp_path, tmp_path, request=request)
+
+
+def test_cpu_stage_checks_current_headroom_without_double_charging_preprocessing(tmp_path, cpu_host, monkeypatch):
+    from asr import pipeline
+    host, config = cpu_host
+    budget = resources.Budget.start(config, os.getpid(), tmp_path, tmp_path,
+                                    request={'model': 'qwen3-asr-1.7b', 'compute_device': 'cpu'})
+    host['rss'] += GIB
+    host['available'] = 14 * GIB + budget.policy['memory_reserve']
+    budget.check_stage('transcribe')
+    host['available'] -= GIB  # Another application or TTS used RAM during preprocessing.
+    budget.check_stage('align')
+    monkeypatch.setattr(pipeline.subprocess, 'Popen', lambda *a, **k: pytest.fail('Model must not start'))
+    token = resources.current_budget.set(budget)
+    try:
+        with pytest.raises(resources.AsrResourceLimitError) as error:
+            pipeline.run_stage('transcribe', {'chunks': []}, tmp_path)
+        assert error.value.diagnostic['trigger']['system_shortfall_bytes'] == GIB
+        assert budget.policy['memory_bytes'] == 15 * GIB
+        assert not (tmp_path / 'transcribe-input.json').exists()
+    finally:
+        resources.current_budget.reset(token)
+
+
+def test_supervisor_keeps_cpu_audio_cache_evidence_when_memory_pressure_returns(tmp_path, cpu_host):
+    host, config = cpu_host
+    budget = resources.Budget.start(config, os.getpid(), tmp_path, tmp_path,
+                                    request={'compute_device': 'cpu'})
+    token = resources.current_budget.set(budget)
+    try:
+        with AudioStore(tmp_path / 'cache.f32') as store:
+            store.append(np.ones(BLOCK, dtype=np.float32))
+        budget.check_stage('transcribe')
+    finally:
+        resources.current_budget.reset(token)
+    host['available'] = GIB
+    with pytest.raises(resources.AsrResourceLimitError, match='释放内存'):
+        budget.check_stage('align')
+    supervisor = resources.Budget(budget.policy, source='supervisor')
+    supervisor.observe_progress('qwen3_asr_cpu', 0, {'unit': 'model_load', 'current': 0})
+    with pytest.raises(resources.AsrResourceLimitError) as error:
+        supervisor.check(force=True)
+    evidence = error.value.diagnostic
+    assert evidence['audio_cache'][0]['peak_cache_bytes'] == BLOCK * 4
+    assert evidence['trigger']['resource'] == 'system memory'
+    assert evidence['trigger']['available_bytes'] == GIB
+    assert evidence['phase'] == 'model_load'
+
+
+@pytest.mark.parametrize('purpose', [None, 'video_transcription', 'tts_clone_reference', 'voiceprint_import'])
+def test_worker_cpu_preflight_precedes_processing_and_preserves_input(tmp_path, cpu_host, monkeypatch, purpose):
+    host, config = cpu_host
+    host['available'] = 14 * GIB
+    config = replace(config, data_dir=tmp_path / 'data', temp_dir=tmp_path / 'tmp',
+                     run_dir=tmp_path / 'run', cache_dir=tmp_path / 'cache', log_dir=tmp_path / 'logs')
+    for module in (db, worker):
+        monkeypatch.setattr(module, 'settings', config)
+    db.init_db()
+    source = tmp_path / 'original.wav'
+    source.write_bytes(b'preserve me')
+    request = {'input_path': str(source), 'compute_device': 'cpu', 'model': 'qwen3-asr-1.7b', 'purpose': purpose}
+    job_id = db.create_job('asr', 'preflight', request)['id']
+    claimed = db.claim_job('asr', 'preflight-worker')
+    outcome = worker._run_one_job('asr', job_id, 'preflight-worker', os.getpid(),
+                                  lambda _: pytest.fail('Must reject before decoding'))
+    assert outcome['state'] == 'resource_limited'
+    assert outcome['diagnostic']['phase'] == 'preflight'
+    assert db.get_job(job_id)['state'] == 'running'
+    assert not (config.jobs_dir / job_id / 'diagnostics').exists()
+    monkeypatch.setattr(worker, '_retire_executor', lambda *_: None)
+    worker._complete_resource_failure('asr', None, None, claimed, outcome['error_message'], outcome['diagnostic'])
+    assert db.get_job(job_id)['error_code'] == 'AsrResourceLimitError'
+    assert not (config.temp_dir / job_id).exists()
+    assert source.read_bytes() == b'preserve me'
+    assert db.retry_job(job_id)['request'] == request
+    host['available'] = 24 * GIB
+    db.claim_job('asr', 'preflight-worker')
+    result = worker._run_one_job('asr', job_id, 'preflight-worker', os.getpid(), lambda _: {'text': 'retry'})
+    assert result['state'] == 'succeeded'
+    diagnostics = config.jobs_dir / job_id / 'diagnostics'
+    assert json.loads((diagnostics / 'attempt-1-resource-budget.json').read_text(encoding='utf-8'))['error'] == outcome['error_message']
+    assert json.loads((diagnostics / 'attempt-2-resource-budget.json').read_text(encoding='utf-8'))['error'] is None
+
+
 def test_budget_preflights_large_allocations_and_bounds_diagnostics(tmp_path, monkeypatch):
     monkeypatch.setattr(resources, 'tree_rss', lambda *args: 100)
     monkeypatch.setattr(resources, 'memory_capacity', lambda: (10 * 1024**3, 10 * 1024**3))
@@ -162,6 +312,88 @@ def test_budget_preflights_large_allocations_and_bounds_diagnostics(tmp_path, mo
     path = tmp_path / 'job/diagnostics/attempt-3-resource-budget.json'
     assert path.stat().st_size < 16384
     assert json.loads(path.read_text(encoding='utf-8'))['error'] == 'fixture'
+
+
+def test_diagnostic_freezes_trigger_and_separates_load_from_inference(tmp_path, cpu_host):
+    host, _ = cpu_host
+    budget = resources.Budget(policy(tmp_path), source='supervisor')
+    budget.observe_progress('qwen3_asr_cpu', 0, {'unit': 'model_load', 'current': 0})
+    budget.check(force=True)
+    budget.observe_progress('qwen3_asr_cpu', 0, {'unit': 'model_load', 'current': 1})
+    host['rss'] += 1024
+    with pytest.raises(resources.AsrResourceLimitError) as error:
+        budget.check(force=True)
+    budget.observe_progress('writing_exports', None, None)
+    diagnostic = error.value.diagnostic
+    assert diagnostic['source'] == 'supervisor'
+    assert diagnostic['stage'] == 'qwen3_asr_cpu'
+    assert diagnostic['phase'] == 'inference'
+    assert diagnostic['phase_peak_tree_rss_bytes'] == {'model_load': GIB, 'inference': host['rss']}
+    trigger = diagnostic['trigger']
+    assert trigger['required_bytes'] == trigger['tree_rss_bytes'] == host['rss']
+    assert trigger['available_bytes'] == host['available']
+    assert trigger['limit_bytes'] == GIB
+
+
+def test_supervisor_publishes_only_terminal_sample_after_exit(tmp_path, monkeypatch):
+    config = replace(settings, data_dir=tmp_path / 'data', temp_dir=tmp_path / 'tmp')
+    monkeypatch.setattr(worker, 'settings', config)
+    job = {'id': 'race', 'attempts': 3, 'state': 'running', 'stage': 'qwen3_asr_cpu', 'request': {}}
+    directory = config.jobs_dir / job['id']
+    report = directory / 'diagnostics/attempt-3-resource-budget.json'
+    retired = []
+    terminal = []
+
+    def retire(*_):
+        assert not report.exists()
+        # The old implementation could leave an executor sample during shutdown.
+        resources.Budget(policy(tmp_path)).record(directory, 3, 'different executor sample')
+        retired.append(True)
+
+    def finish(job_id, state, **fields):
+        assert retired and job_id == job['id'] and state == 'failed'
+        saved = json.loads(report.read_text(encoding='utf-8'))
+        assert saved['error'] == fields['error_message'] == 'supervisor failure'
+        assert saved['source'] == 'supervisor' and saved['trigger']['required_bytes'] == 111
+        terminal.append(True)
+
+    monkeypatch.setattr(worker, '_retire_executor', retire)
+    monkeypatch.setattr(worker, 'get_job', lambda _: job)
+    monkeypatch.setattr(worker, 'finish_job', finish)
+    diagnostic = resources.Budget(policy(tmp_path), source='supervisor').diagnostic({'required_bytes': 111})
+    worker._complete_resource_failure('asr', None, None, job, 'supervisor failure', diagnostic)
+    assert terminal
+
+
+def test_stage_failure_returns_its_own_sample_to_executor(tmp_path, monkeypatch, cpu_host):
+    from asr import pipeline, stage
+    host, _ = cpu_host
+    host['rss'] = GIB // 2
+    parent = resources.Budget(policy(tmp_path))
+
+    def enhance(_payload):
+        host['rss'] = GIB + 1
+        resources.check_resources(memory=1, stage='enhancement')
+
+    def run_in_process(args, **_):
+        from contextvars import Context
+        monkeypatch.setattr(sys, 'argv', args[2:])
+        Context().run(stage.main)
+        host['rss'] = GIB // 2
+        return types.SimpleNamespace(poll=lambda: 0, returncode=0)
+
+    monkeypatch.setattr(stage, 'enhance', enhance)
+    monkeypatch.setattr(pipeline.subprocess, 'Popen', run_in_process)
+    token = resources.current_budget.set(parent)
+    try:
+        with pytest.raises(resources.AsrResourceLimitError) as error:
+            pipeline.run_stage('enhance', {}, tmp_path)
+        diagnostic = error.value.diagnostic
+        assert diagnostic['source'] == 'stage'
+        assert diagnostic['stage'] == 'enhancement'
+        assert diagnostic['trigger']['tree_rss_bytes'] == GIB + 1
+    finally:
+        resources.current_budget.reset(token)
 
 
 def test_small_preflights_reuse_snapshot_without_postponing_refresh(tmp_path, monkeypatch):
@@ -209,6 +441,7 @@ from audio_intel import worker
 from audio_intel.asr_resources import AsrResourceLimitError
 def processor(context):
     if context.job['request'].get('budget_failure'):
+        context.progress(.32, 'qwen3_asr_cpu', 0, 1, activity={'unit':'model_load','current':0})
         child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)'])
         (context.output_dir/'child.pid').write_text(str(child.pid),encoding='utf-8')
         if context.job['request']['cooperative']:
@@ -222,13 +455,22 @@ if __name__=='__main__':worker.run('asr')
 ''', encoding='utf-8')
     env = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1]),
            'AUDIO_INTEL_LOAD_ENV':'0','AUDIO_INTEL_WORKER_POLL_SECONDS':'.03',
-           'AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES':'4194304'}
+           'AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES':str(GIB if cooperative else 4194304)}
     for key, folder in [('DATA','data'),('TEMP','tmp'),('CACHE','cache'),('LOG','logs'),('RUN','run')]:
         env['AUDIO_INTEL_'+key+'_DIR'] = str(tmp_path/folder)
     supervisor = subprocess.Popen([sys.executable,str(script)],env=env)
     try:
         failed=_wait_for_job(first['id'],lambda j:j['state']=='failed',timeout=20)
         assert failed['error_code']=='AsrResourceLimitError'
+        directory = local.jobs_dir / first['id']
+        report = directory / 'diagnostics/attempt-1-resource-budget.json'
+        assert report.stat().st_size <= 16384
+        diagnostic = json.loads(report.read_text(encoding='utf-8'))
+        assert diagnostic['error'] == failed['error_message'] == (directory / 'error.log').read_text(encoding='utf-8')
+        assert diagnostic['stage'] == 'qwen3_asr_cpu' and diagnostic['phase'] == 'model_load'
+        assert diagnostic['source'] == ('executor' if cooperative else 'supervisor')
+        if not cooperative:
+            assert str(diagnostic['trigger']['required_bytes']) in failed['error_message']
         child=int((local.jobs_dir/first['id']/'output/child.pid').read_text(encoding='utf-8'))
         assert not resources.psutil.pid_exists(child) or resources.psutil.Process(child).status()==resources.psutil.STATUS_ZOMBIE
         assert not (local.temp_dir/first['id']).exists()

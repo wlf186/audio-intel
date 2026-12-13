@@ -838,10 +838,11 @@ def get_job_control(job_id: str) -> dict[str, Any] | None:
     """Read only fields needed by the frequent cancellation/liveness monitor."""
     with connect() as db:
         row = db.execute(
-            "SELECT id,state,stage,attempts,cancel_requested,heartbeat_at FROM jobs WHERE id=?",
+            "SELECT id,state,stage,stage_current,progress_activity_json,attempts,cancel_requested,heartbeat_at "
+            "FROM jobs WHERE id=?",
             (job_id,),
         ).fetchone()
-    return dict(row) if row is not None else None
+    return _decode(row)
 
 
 def touch_job_heartbeat(job_id: str, heartbeat_at: str | None = None,

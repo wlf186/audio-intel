@@ -27,7 +27,7 @@ from audio_intel.db import (
     update_voiceprint_sample,
 )
 from audio_intel.gpu import compute_device_name, gpu_lease
-from audio_intel.model_registry import model_installation, resolve_asr_model
+from audio_intel.model_registry import asr_aligner_model, model_installation, resolve_asr_model
 from audio_intel.performance import resolve_acceleration
 from audio_intel.progress import progress_snapshot_paths
 from audio_intel.utils import atomic_json, timecode, waveform_peaks
@@ -638,7 +638,7 @@ def run_stage(
     budget = current_budget.get()
     if budget:
         payload["_resource_policy"] = budget.policy
-        budget.check(force=True)
+        budget.check_stage(operation)
     check_resources(memory=len(payload.get("chunks", [])) * 16384)
     if operation in {'transcribe', 'align'}:
         durations = sorted((max(0., item['end'] - item['start']) for item in payload.get('chunks', [])), reverse=True)
@@ -655,10 +655,10 @@ def run_stage(
     last_progress_sequence = 0
     try:
         while process.poll() is None:
-            check_resources()
             last_progress_sequence = _drain_stage_progress(
                 progress_path, progress_callback, last_progress_sequence,
             )
+            check_resources()
             time.sleep(0.2)
         _drain_stage_progress(progress_path, progress_callback, last_progress_sequence)
         if process.returncode:
@@ -670,7 +670,7 @@ def run_stage(
     check_resources(memory=output_path.stat().st_size * 20)
     result = json.loads(output_path.read_text(encoding="utf-8"))
     if "_resource_error" in result:
-        raise AsrResourceLimitError(result["_resource_error"])
+        raise AsrResourceLimitError(result["_resource_error"], result.get("_resource_diagnostic"))
     return result
 
 
@@ -1175,7 +1175,7 @@ def _process_job(context: JobContext) -> dict[str, Any]:
                 item["words"] = [{"text": unit, "start": round(item["start"] + i * step, 3), "end": round(item["start"] + (i + 1) * step, 3)} for i, unit in enumerate(units)]
         elif should_align:
             aligned = run_model_stage(context, "align", {
-                "model_path": str(settings.models_dir / "Qwen3-ForcedAligner-0.6B"),
+                "model_path": str(settings.models_dir / asr_aligner_model()["name"]),
                 "chunks": items,
                 "audio_source": audio_source,
                 "batch_size": alignment_batch_size,

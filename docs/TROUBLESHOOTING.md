@@ -281,11 +281,24 @@ English: Model discovery is optional; enter a model ID manually if unavailable. 
 
 所有 ASR 队列任务（音频、视频、兼容转写、参考分析和声纹入库）使用内存优先的 float32 音轨缓存和有界读取；缓存保留未量化采样供既有 VAD、说话人和波形分析使用，转写与对齐则沿用 PCM16 音频量化结果。缓存最多占任务内存预算的 25%，并受 `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` 限制（默认 4 GiB，0 为直接落盘）。超过额度或出现内存压力时仅淘汰需要释放的块，每个采样最多落盘一次；归一化在读取副本上计算，不重写缓存。视频补静音使用逻辑区间，仍按完整时间轴核算 PCM16 文件和 WAV 容量。波形提前计算，最后一个音频读取者结束后释放缓存。区间读取允许浮点秒端点换算产生的一个采样余量，保持旧切片内容。解码/归一化每块最多 65,536 采样，VAD 保持原有 60 秒边界、缓存和末尾刷新；说话人窗口与有效批量不变。全局聚类、增强统计和结果元数据仍需要内存，缓存额度不是恒定总内存保证。
 
-`AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES` 限制每任务新增主机内存，`AUDIO_INTEL_ASR_WORK_BUDGET_BYTES` 限制工作文件和生成产物（不含上传原件）。0 为自动值，正整数为管理员上限。自动内存额度为有效可用内存减去 max(1 GiB, 有效总内存的 10%) 后的一半；执行器起始进程树 RSS 加额度形成观察上限。Linux 可读取的 cgroup v2 余量参与计算，其他情况采用系统内存。自动空间额度为磁盘空闲减去未完成上传预留和现有磁盘安全水位后的一半。预算在任务开始冻结，运行时再次检查真实余量。跨目录盘符分别受实际剩余空间约束；建议临时目录与数据目录在同一文件系统。
+`AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES` 限制每次任务相对执行器起始进程树 RSS 新增的主机内存。`AUDIO_INTEL_ASR_WORK_BUDGET_BYTES` 限制工作文件和生成产物，不含上传原件。0 表示自动计算，正整数表示管理员上限。任务出队时确定预算，运行期间持续检查实际余量。Linux 上可读取的 cgroup v2 限额和余量也参与计算。
 
-资源不足时任务以 `AsrResourceLimitError` 明确失败，错误说明阶段、资源、需求和预算，上传原件保留。有效延迟和静音不裁剪，大时间戳间隙在写入前核算容量；原 PCM16 WAV 容量限制继续生效，不自动改用 RF64。必需步骤不降级算法、不跳过说话人、不自动重试；用户可调整预算/释放资源后完整重试。每次尝试的 `diagnostics/attempt-N-resource-budget.json` 最多 16 KiB，仅本地保存，不向全局列表/SSE 发布采样。RSS 进程树求和会保守计入共享页，一秒监督采样不是操作系统硬上限，外部进程仍可能造成 OOM。
+- 系统预留为有效总内存的 10%，至少 1 GiB。可用内存扣除预留后，默认取剩余量的一半。
+- 真实 CPU 转写还会考虑模型清单中的 FP32 任务峰值估计。0.6B 预计需 8 GiB，1.7B 预计需 15 GiB。自动预算取估计值与上述一半中的较大值，最多用到扣除预留后的余量。GPU 和模拟任务仍取一半。管理员设定的正数上限不会自动提高。
+- CPU 任务在解码前检查预计需求。启动转写和对齐子进程前，分别按对应模型复查可用内存，扣除任务已经使用的部分。估计值包含预处理和加载开销，无法保证所有输入都能完成。其他应用或并发 TTS 仍可能占用内存。
+- 自动空间额度为磁盘空闲减去未完成上传预留和磁盘安全水位后的一半。不同盘符分别受实际剩余空间约束。建议临时目录与数据目录在同一文件系统。
 
-English: All ASR queue paths use a memory-first unquantized float32 cache with bounded reads for existing VAD, speaker and waveform analysis; transcription/alignment retain their PCM16 audio quantization. Cache RAM is capped at 25% of the task RAM budget and AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES (4 GiB by default; zero selects disk). Evicted samples are written at most once, normalization never rewrites the cache, and timestamp padding uses logical zero intervals. `AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES` and `AUDIO_INTEL_ASR_WORK_BUDGET_BYTES` cap additional host RAM and generated workspace; zero selects automatic budgets, frozen at task start with live headroom checks. Memory defaults to half the available capacity after reserving max(1 GiB, 10% of effective total RAM); workspace defaults to half the free space after upload reservations and the disk safety margin. Preserve VAD state/boundaries, model identity, precision, batching, diarization and media timing. Exceeding a budget fails explicitly with AsrResourceLimitError and retains the original input. No request fields or database schema change; historical data is not rewritten. RSS monitoring is conservative and is not an OS hard limit. No automatic algorithm downgrade or partial resume is introduced.
+例如，32 GiB 电脑运行 1.7B 时预留约 3.2 GiB。当前可用 20 GiB 时，自动预算为 15 GiB。可用 15 GiB 时，还需释放约 3.2 GiB。若提示管理员上限不足，检查 `AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES`，按提示提高或改回 0 后重启服务。提高上限无法增加系统可用内存。
+
+资源不足时任务以 `AsrResourceLimitError` 失败，上传原件保留。释放资源后可以完整重试，也可另选较小模型重新提交。有效延迟和静音不裁剪，大时间戳间隙在写入前核算容量，原 PCM16 WAV 容量限制继续生效，不自动改用 RF64。必需步骤不降级算法、不跳过说话人、不自动重试。
+
+每次尝试的 `diagnostics/attempt-N-resource-budget.json` 最多 16 KiB，仅本地保存。失败时由监督进程在执行进程树退出后统一写入。`source` 标明采样进程，`phase` 区分预检、模型加载和推理，`trigger` 保存触发失败的采样。峰值是各阶段实际观察到的最大值，可能和触发值不同。RSS 求和会保守计入共享页，周期采样无法捕获所有瞬时峰值。原始采样不进入列表或 SSE。
+
+All ASR queue paths use a bounded float32 audio cache capped at 25% of the task RAM budget and `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` (4 GiB by default, zero selects disk). Normalization preserves cached samples and eviction writes each sample at most once. Transcription and alignment retain PCM16 quantization.
+
+With `AUDIO_INTEL_ASR_MEMORY_BUDGET_BYTES=0`, reserve the greater of 1 GiB and 10% of effective RAM, including readable Linux cgroup v2 limits. GPU and mock jobs get half the remaining available RAM. Real CPU jobs get the larger of that half and the manifest estimate (8 GiB for 0.6B, 15 GiB for 1.7B), capped by the remaining capacity. A positive administrator limit stays fixed. CPU jobs check both limits before decoding and recheck live headroom before transcription and alignment, accounting for memory already used. The automatic workspace budget is half the space left after upload reservations and the disk safety margin.
+
+If `AsrResourceLimitError` reports insufficient RAM, free memory and retry the entire job. For a low administrator cap, raise it or restore zero, restart the service and retry. Model identity, precision and batching are preserved. The supervisor records the triggering sample and its source in a local per-attempt diagnostic after the process tree exits. Sampled peak RSS may count shared pages more than once and can miss short spikes.
 
 缓存诊断在既有本地 attempt 文件中记录峰值缓存、累计浮点写入和淘汰原因。内存足够时浮点缓存写入为零；这不表示原有 PCM16、增强文件或任务总写入为零，也不等于 SSD NAND 实测写入量。可用 ASR 环境运行 `scripts/benchmark_asr_storage.py --source <media> --output-dir <new-directory>` 计量；测试应隔离运行目录并设置 `AUDIO_INTEL_LOAD_ENV=0`。
 

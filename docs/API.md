@@ -1204,9 +1204,9 @@ if os.environ.get("AUDIO_INTEL_RESUME_SUMMARIES") == "1":
     print(response.status_code, response.json())
 ```
 
-ASR 音轨采用内存优先、按需落盘缓存；服务端 `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` 默认 4 GiB，且不超过任务内存预算的 25%，0 为直接落盘。归一化不重写缓存；请求及结果结构保持兼容。资源不足仍返回任务错误 `AsrResourceLimitError`，原始输入保留。详见[资源预算](TROUBLESHOOTING.md#asr-resource-budgets--asr-资源预算)。
+ASR 音轨采用内存优先、按需落盘缓存。服务端 `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` 默认 4 GiB，且不超过任务内存预算的 25%，0 为直接落盘。归一化不重写缓存。真实 CPU 转写在出队后、解码前检查模型预计内存、系统预留及管理员上限。提交和重放状态码保持不变。若任务以 `AsrResourceLimitError` 失败，请按 `error_message` 提示释放内存或调整上限后完整重试，原始输入保留。详见[资源预算](TROUBLESHOOTING.md#asr-resource-budgets--asr-资源预算)。
 
-English: ASR uses memory-first audio caching with spill-on-demand. The server setting `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` defaults to 4 GiB, capped further at 25% of the task RAM budget; zero selects disk storage. Normalization never rewrites the cache. Request/result schemas are unchanged; `AsrResourceLimitError` still retains the original input for a full retry.
+ASR uses memory-first audio caching with spill-on-demand. The server setting `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` defaults to 4 GiB, capped further at 25% of the task RAM budget. Zero selects disk storage. Normalization never rewrites the cache. After dequeue and before decoding, real CPU jobs check the model estimate against available memory, the system reserve and any administrator cap. Submission and replay status codes are unchanged. On `AsrResourceLimitError`, follow `error_message` to free RAM or adjust the cap, then retry the complete job with its retained original input.
 
 ### 删除后的数据库维护 / Database maintenance after deletion
 

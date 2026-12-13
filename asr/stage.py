@@ -393,11 +393,13 @@ def main() -> None:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     payload = json.loads(args.input.read_text(encoding="utf-8"))
     if payload.get("_resource_policy"):
-        current_budget.set(Budget(payload["_resource_policy"]))
+        budget = Budget(payload["_resource_policy"], source="stage")
+        budget.stage = args.operation
+        current_budget.set(budget)
     try:
         result = {"transcribe": transcribe, "align": align, "enhance": enhance}[args.operation](payload)
     except AsrResourceLimitError as exc:
-        result = {"_resource_error": str(exc)}
+        result = {"_resource_error": str(exc), "_resource_diagnostic": exc.diagnostic}
     args.output.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 

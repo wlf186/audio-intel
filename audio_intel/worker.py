@@ -22,7 +22,7 @@ from .db import (
 )
 from .observability import stage_details
 from .executor_diagnostics import ExecutorDiagnostics
-from .asr_resources import AsrResourceLimitError, Budget, current_budget
+from .asr_resources import AsrResourceLimitError, Budget, current_budget, record_diagnostic
 from .utils import atomic_json, read_json
 
 
@@ -74,6 +74,9 @@ class JobContext:
         snapshot = get_job_control(self.job_id)
         if snapshot and snapshot.get("cancel_requested"):
             raise JobCancelled("Job cancellation requested")
+        budget = current_budget.get()
+        if budget:
+            budget.observe_progress(stage, completed, activity)
         detail = stage_details({
             "stage": stage, "stage_current": completed, "stage_total": total,
             "stage_progress": stage_progress, "stage_unit": unit,
@@ -107,7 +110,7 @@ def _run_one_job(
     worker_id: str,
     worker_pid: int,
     processor: Callable[[JobContext], dict[str, Any]],
-) -> dict[str, str | None]:
+) -> dict[str, Any]:
     job = get_job(job_id)
     if job is None or job["state"] != "running" or job.get("worker_id") != worker_id:
         return {"state": "skipped", "recycle_reason": None}
@@ -119,7 +122,7 @@ def _run_one_job(
     token = current_budget.set(None)
     try:
         if kind == 'asr':
-            budget = Budget.start(settings, os.getpid(), context.work_dir, context.output_dir)
+            budget = Budget.start(settings, os.getpid(), context.work_dir, context.output_dir, request=job['request'])
             current_budget.set(budget)
             atomic_json(context.work_dir / 'resource-policy.json', budget.policy)
         result = processor(context)
@@ -136,10 +139,9 @@ def _run_one_job(
         )
         state = "succeeded"
     except AsrResourceLimitError as exc:
-        if budget:
-            budget.record(settings.jobs_dir / job_id, job['attempts'], str(exc))
         resource_failure = True
-        return {"state": "resource_limited", "error_message": str(exc)[:2000]}
+        return {"state": "resource_limited", "error_message": str(exc)[:2000],
+                "diagnostic": exc.diagnostic or (budget.diagnostic() if budget else None)}
     except JobCancelled as exc:
         # The supervisor owns terminal cancellation. Keeping the row running here
         # ensures clients cannot observe ``cancelled`` before this executor and
@@ -354,7 +356,8 @@ def _complete_cancelled_executor(
     _executor_metadata_path(kind).unlink(missing_ok=True)
 
 
-def _complete_resource_failure(kind: str, process: Any, connection: Any, job: dict, message: str) -> None:
+def _complete_resource_failure(kind: str, process: Any, connection: Any, job: dict, message: str,
+                               diagnostic: dict[str, Any] | None) -> None:
     _retire_executor(kind, process, connection)
     current = get_job(job['id'])
     if current is None or current['state'] != 'running':
@@ -364,15 +367,16 @@ def _complete_resource_failure(kind: str, process: Any, connection: Any, job: di
         return
     from .document_store import clean_partials
     clean_partials(job['id'], settings.jobs_dir)
+    # Only the supervisor publishes a failed attempt. A competing sample during
+    # shutdown must not replace the one that caused the terminal error.
+    directory = settings.jobs_dir / job['id']
+    message = message[:2000]
+    evidence = diagnostic or {'stage': current['stage'], 'policy': None, 'source': 'executor'}
+    record_diagnostic(directory, current['attempts'], dict(evidence, error=message))
     shutil.rmtree(settings.temp_dir / job['id'], ignore_errors=True)
     _fail_voiceprint_import(current, message)
     try:
-        directory = settings.jobs_dir / job['id']
         (directory / 'error.log').write_text(message, encoding='utf-8')
-        diagnostic = directory / 'diagnostics' / f"attempt-{job['attempts']}-resource-budget.json"
-        if not diagnostic.exists():
-            diagnostic.parent.mkdir(parents=True, exist_ok=True)
-            atomic_json(diagnostic, {'error': message, 'stage': current['stage'], 'policy': None})
     except OSError:
         pass
     finish_job(job['id'], 'failed', stage='failed', error_code='AsrResourceLimitError',
@@ -481,7 +485,8 @@ def _run(kind: str) -> None:
             if completed is not None:
                 if completed.get("job_id") == current_job["id"]:
                     if completed.get("state") == "resource_limited":
-                        _complete_resource_failure(kind, process, connection, current_job, completed['error_message'])
+                        _complete_resource_failure(kind, process, connection, current_job,
+                                                   completed['error_message'], completed.get('diagnostic'))
                         process, connection = _spawn_executor(kind, worker_id, worker_pid)
                         current_job = None
                         resource_budget = None
@@ -558,14 +563,15 @@ def _run(kind: str) -> None:
                     if resource_budget is None:
                         policy = read_json(policy_path)
                         if policy:
-                            resource_budget = Budget(policy)
+                            resource_budget = Budget(policy, source='supervisor')
                     if resource_budget and process.is_alive() and policy_path.exists():
-                        resource_budget.stage = current['stage']
+                        resource_budget.observe_progress(current['stage'], current['stage_current'],
+                                                         current['progress_activity'])
                         try:
                             resource_budget.check(force=True)
                         except AsrResourceLimitError as exc:
-                            resource_budget.record(settings.jobs_dir / current['id'], current['attempts'], str(exc))
-                            _complete_resource_failure(kind, process, connection, current, str(exc))
+                            _complete_resource_failure(kind, process, connection, current, str(exc),
+                                                       exc.diagnostic or resource_budget.diagnostic())
                             process, connection = _spawn_executor(kind, worker_id, worker_pid)
                             current_job = None
                             resource_budget = None
@@ -591,7 +597,7 @@ def _run(kind: str) -> None:
                 completed = _receive_executor_message(connection, WORKER_MONITOR_SECONDS)
                 if completed is not None:
                     if completed.get("job_id") == current["id"]:
-                        cooperative_cancelled = completed.get("state") == "cancelled"
+                        cooperative_cancelled = completed.get("state") in {"cancelled", "resource_limited"}
                         if not cooperative_cancelled:
                             current_job = None
                             executor_dirty = True

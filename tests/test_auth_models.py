@@ -11,7 +11,7 @@ import audio_intel.api as api_module
 import audio_intel.db as db_module
 from audio_intel.config import settings
 from audio_intel.model_registry import (
-    asr_models, default_asr_model, default_tts_model, model_installation,
+    asr_aligner_model, asr_models, default_asr_model, default_tts_model, model_installation,
     resolve_asr_model, resolve_tts_checkpoint, resolve_tts_model,
     model_manifest, target_ready, tts_models,
 )
@@ -43,6 +43,8 @@ def test_asr_manifest_pins_both_public_models_and_split_large_weights() -> None:
     models = asr_models()
     assert [item["public_id"] for item in models] == ["qwen3-asr-0.6b", "qwen3-asr-1.7b"]
     assert default_asr_model()["public_id"] == "qwen3-asr-0.6b"
+    assert [model["cpu_memory_estimate_mib"] for model in models] == [8192, 15360]
+    assert asr_aligner_model()["cpu_memory_estimate_mib"] == 8192
     large = resolve_asr_model("Qwen/Qwen3-ASR-1.7B")
     assert large is not None
     assert large["revision"] == "7278e1e70fe206f11671096ffdd38061171dd6e5"

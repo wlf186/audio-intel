@@ -6,6 +6,8 @@
 
 建议资源：16 GB RAM 起步、32 GB RAM 推荐。默认 full 配置的 0.6B/1.7B 全部模型、隔离运行时和安装缓存约占 43 GiB，因此至少预留 55 GiB、建议 70 GiB 可用磁盘，为任务数据、升级和默认 5 GiB 准入保护留出空间。已验证的 4 GiB RTX A1000 可运行 0.6B GPU 路径；1.7B GPU 路径需要 8 GiB 档设备并另行实机验收。安装脚本固定 Python 3.12 和受控的模型 revision；full 配置固定 PyTorch 2.11.0 CUDA 13.0 wheel，CPU-only 配置固定官方 CPU wheel。
 
+CPU 转写还要看任务开始时的可用内存。除系统预留（总内存的 10%，至少 1 GiB）外，0.6B 预计需 8 GiB，1.7B 预计需 15 GiB。16 GB 内存的机器可优先选 0.6B。参见[内存预算与排查](TROUBLESHOOTING.md#asr-resource-budgets--asr-资源预算)。
+
 ## 2. 系统前提
 
 ```bash
