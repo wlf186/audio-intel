@@ -19,8 +19,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: macOS sdist Unicode exclusion rules are outside the supported Linux/Windows runtime; production does not build sdists. Torch requires setuptools<82.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -43,8 +43,8 @@
       "requirements-lock/windows/asr-cpu.txt",
       "requirements-lock/windows/tts-cpu.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script; models are fixed safetensors from the manifest.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -67,8 +67,8 @@
       "requirements-lock/windows/asr.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script; models are fixed safetensors from the manifest.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -98,8 +98,8 @@
       "requirements-lock/windows/asr-cpu.txt",
       "requirements-lock/windows/asr.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: no user checkpoints, repository/config inputs, Trainer, LightGlue, X-CLIP, remote custom_generate or tokenizer/processor export. Runtime loading is manifest-pinned and offline. Individual advisory boundaries are documented in docs/DEPENDENCIES.md.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -125,8 +125,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: no user checkpoints, repository/config inputs, Trainer, LightGlue, X-CLIP, remote custom_generate or tokenizer/processor export. Runtime loading is manifest-pinned and offline. Individual advisory boundaries are documented in docs/DEPENDENCIES.md.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -155,8 +155,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: no user checkpoint or shard-index inputs; fixed manifest and offline loading.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -193,8 +193,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Existing VEX: model environments receive audio or decoded PyAV/NumPy pixel arrays; no Pillow image decoding, PDF append, ImageMorph, GIF seek, TIFF/EPS operations or Gradio serving. API image readers use patched Pillow. Existing individual operation boundaries are documented in docs/DEPENDENCIES.md.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -225,8 +225,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: MIC/TIFF frame enumeration. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -259,8 +259,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: PDF page-tree parsing. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -294,8 +294,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: rank/median/min/max filtering. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -328,8 +328,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: TIFF encoding to memory. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -363,8 +363,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: P;2L/P;4L planar raw decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -398,8 +398,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: TIFF-tag encoding error cleanup. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -433,8 +433,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: FlashPix JPEG tile decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -467,8 +467,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: APNG background disposal. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -501,8 +501,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: GIF comment decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -536,8 +536,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: NEAREST pure-scale/translation Image.transform error path. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -571,8 +571,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: Image.merge with integer/float first bands or IPTC decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -605,8 +605,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: PDF page-tree rewriting. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -639,8 +639,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: GIF comment encoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -673,8 +673,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: MSP RLE decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -707,8 +707,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: FreeType glyph stroking. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -741,8 +741,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: multi-page PDF encoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -775,8 +775,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: quantization with an empty palette. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -809,8 +809,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: EPS/Ghostscript invocation. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -844,8 +844,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: XBM header parsing. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -877,8 +877,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: TIFF-tag encoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -912,8 +912,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: Arrow buffer export with PILLOW_ALIGNMENT. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -947,8 +947,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: MPO/DCX frame seeking. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -982,8 +982,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: SPIDER frame seeking. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1016,8 +1016,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: BMP RLE decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1051,8 +1051,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: multi-frame PSD/MPO/DCX/MIC decoding. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1085,8 +1085,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: PDF append page-tree traversal. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1120,8 +1120,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: PILfont negative-advance text measurement. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1155,8 +1155,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: TarIO archive member traversal. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1190,8 +1190,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: EXIF header parsing. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1225,8 +1225,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: WMF/EMF rendering on Windows. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1259,8 +1259,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: JPEG comment encoding after ICC metadata fills the buffer. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1291,8 +1291,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "Not reachable in the model environments: JPEG2000 decoding through bundled libopenjp2. Audio-only Qwen loading/inference does not start Gradio or decode images. Video frames come from PyAV as decoded RGB, use BICUBIC/LANCZOS resize and crop, and JPEG encoding without ICC/comment metadata; no font drawing, palette quantization, Arrow export, rank filtering, Image.merge, or file-format decoding is invoked. The affected NEAREST pure-scale/translation Image.transform path is not used. API image readers use Pillow 13.0.0. Reassess before adding any of these operations; this is not a fix to Pillow 12.3.0.",
     "evidence": [
       "audio_intel/video_frames.py",
@@ -1323,8 +1323,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-09",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "The affected Windows Wheel.install_as_egg -> _fix_namespace_packages legacy installer is never used by the service. Both bootstrap entrypoints install hash-verified locks through the standalone uv executable, not setuptools legacy wheel installation. Runtime does not accept or install wheel files. Setuptools 81.0.0 is retained only in model environments because Torch 2.11 requires <82; API/tool environments do not receive this exception.",
     "evidence": [
       "scripts/bootstrap.sh",
@@ -1355,8 +1355,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-13",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "TIFF/EXIF overlapping-tag IFD parsing is unreachable in these model runtimes: ASR/aligner/TTS accept local audio, Gradio is not served, and video paths consume PyAV-decoded RGB pixels without Pillow Image.open/getexif/EXIF parsing. JPEG output carries no EXIF/tiffinfo metadata. API image readers already use patched Pillow 13.0.0. This is a bounded non-reachability assessment, not a Pillow package fix.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -1390,8 +1390,8 @@
       "requirements-lock/windows/tts-cpu.txt",
       "requirements-lock/windows/tts.txt"
     ],
-    "reviewed_at": "2026-11-13",
-    "review_after": "2026-12-09",
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
     "reason": "libtiff TIFF encoding with inherited or caller-supplied image geometry/EXIF tags is unreachable in these model runtimes: video output is only JPEG from decoded RGB pixels without exif/tiffinfo/ICC/comment metadata, audio inference receives no images, and Gradio is not served. API already uses patched Pillow 13.0.0. The image/EXIF parsing and JPEG-only metadata boundaries are regression-tested. This is not a Pillow package fix.",
     "evidence": [
       "docs/DEPENDENCIES.md",
@@ -1401,6 +1401,142 @@
       "asr/stage.py",
       "tts/pipeline.py",
       "tests/test_video_detection.py"
+    ],
+    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+  },
+  {
+    "package": "orjson",
+    "version": "3.12.0",
+    "ids": [
+      "PYSEC-2026-4403",
+      "CVE-2026-111182",
+      "GHSA-8w9h-qcf8-jg86"
+    ],
+    "scopes": [
+      "requirements-lock/linux/aligner-cpu.txt",
+      "requirements-lock/linux/aligner.txt",
+      "requirements-lock/linux/asr-cpu.txt",
+      "requirements-lock/linux/asr.txt",
+      "requirements-lock/linux/tts-cpu.txt",
+      "requirements-lock/linux/tts.txt",
+      "requirements-lock/windows/aligner-cpu.txt",
+      "requirements-lock/windows/aligner.txt",
+      "requirements-lock/windows/asr-cpu.txt",
+      "requirements-lock/windows/asr.txt",
+      "requirements-lock/windows/tts-cpu.txt",
+      "requirements-lock/windows/tts.txt"
+    ],
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
+    "reason": "The service does not pass JSON object keys to orjson.loads. Only installed via Gradio in model environments. No demo server or Gradio routes run. The API locks exclude orjson. Reassess before enabling any such paths.",
+    "evidence": [
+      "docs/DEPENDENCIES.md",
+      "audio_intel/worker.py",
+      "asr/stage.py",
+      "tts/pipeline.py",
+      "tests/test_dependency_audit.py"
+    ],
+    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+  },
+  {
+    "package": "orjson",
+    "version": "3.12.0",
+    "ids": [
+      "PYSEC-2026-4404",
+      "CVE-2026-111186",
+      "GHSA-gxwc-9pfr-x84p"
+    ],
+    "scopes": [
+      "requirements-lock/linux/aligner-cpu.txt",
+      "requirements-lock/linux/aligner.txt",
+      "requirements-lock/linux/asr-cpu.txt",
+      "requirements-lock/linux/asr.txt",
+      "requirements-lock/linux/tts-cpu.txt",
+      "requirements-lock/linux/tts.txt",
+      "requirements-lock/windows/aligner-cpu.txt",
+      "requirements-lock/windows/aligner.txt",
+      "requirements-lock/windows/asr-cpu.txt",
+      "requirements-lock/windows/asr.txt",
+      "requirements-lock/windows/tts-cpu.txt",
+      "requirements-lock/windows/tts.txt"
+    ],
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
+    "reason": "No response strings or numeric data are serialized through orjson.dumps. Only installed via Gradio in model environments. No demo server or Gradio routes run. The API locks exclude orjson. Reassess before enabling any such paths.",
+    "evidence": [
+      "docs/DEPENDENCIES.md",
+      "audio_intel/worker.py",
+      "asr/stage.py",
+      "tts/pipeline.py",
+      "tests/test_dependency_audit.py"
+    ],
+    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+  },
+  {
+    "package": "orjson",
+    "version": "3.12.0",
+    "ids": [
+      "PYSEC-2026-4405",
+      "CVE-2026-111189",
+      "GHSA-xx49-6mph-j9xm"
+    ],
+    "scopes": [
+      "requirements-lock/linux/aligner-cpu.txt",
+      "requirements-lock/linux/aligner.txt",
+      "requirements-lock/linux/asr-cpu.txt",
+      "requirements-lock/linux/asr.txt",
+      "requirements-lock/linux/tts-cpu.txt",
+      "requirements-lock/linux/tts.txt",
+      "requirements-lock/windows/aligner-cpu.txt",
+      "requirements-lock/windows/aligner.txt",
+      "requirements-lock/windows/asr-cpu.txt",
+      "requirements-lock/windows/asr.txt",
+      "requirements-lock/windows/tts-cpu.txt",
+      "requirements-lock/windows/tts.txt"
+    ],
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
+    "reason": "No released memoryviews are supplied to orjson.loads. Only installed via Gradio in model environments. No demo server or Gradio routes run. The API locks exclude orjson. Reassess before enabling any such paths.",
+    "evidence": [
+      "docs/DEPENDENCIES.md",
+      "audio_intel/worker.py",
+      "asr/stage.py",
+      "tts/pipeline.py",
+      "tests/test_dependency_audit.py"
+    ],
+    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+  },
+  {
+    "package": "orjson",
+    "version": "3.12.0",
+    "ids": [
+      "PYSEC-2026-4406",
+      "CVE-2026-120506",
+      "GHSA-x24x-6cph-g679"
+    ],
+    "scopes": [
+      "requirements-lock/linux/aligner-cpu.txt",
+      "requirements-lock/linux/aligner.txt",
+      "requirements-lock/linux/asr-cpu.txt",
+      "requirements-lock/linux/asr.txt",
+      "requirements-lock/linux/tts-cpu.txt",
+      "requirements-lock/linux/tts.txt",
+      "requirements-lock/windows/aligner-cpu.txt",
+      "requirements-lock/windows/aligner.txt",
+      "requirements-lock/windows/asr-cpu.txt",
+      "requirements-lock/windows/asr.txt",
+      "requirements-lock/windows/tts-cpu.txt",
+      "requirements-lock/windows/tts.txt"
+    ],
+    "reviewed_at": "2026-12-14",
+    "review_after": "2027-01-13",
+    "reason": "No nested arrays are serialized through orjson.dumps. Only installed via Gradio in model environments. No demo server or Gradio routes run. The API locks exclude orjson. Reassess before enabling any such paths.",
+    "evidence": [
+      "docs/DEPENDENCIES.md",
+      "audio_intel/worker.py",
+      "asr/stage.py",
+      "tts/pipeline.py",
+      "tests/test_dependency_audit.py"
     ],
     "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
   }

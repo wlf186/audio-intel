@@ -52,6 +52,20 @@ GTCRN 50% remains the default. Neither optional denoiser is required for base AS
 
 ## 安全公告与 VEX
 
+### v0.1.50 依赖变更
+
+API 同步 [PyAV 18.1.1](https://pypi.org/project/av/18.1.1/)，替换因自定义声道布局解码问题被撤回的 18.1.0。模型环境的 PyAV 版本保持不变。
+
+2026-12-14 复核 [PYSEC-2026-4403](https://osv.dev/vulnerability/PYSEC-2026-4403)、[4404](https://osv.dev/vulnerability/PYSEC-2026-4404)、[4405](https://osv.dev/vulnerability/PYSEC-2026-4405)、[4406](https://osv.dev/vulnerability/PYSEC-2026-4406)。3.12.0 和 3.13.0 均受影响。仅在 12 份模型环境锁中对 orjson 3.12.0 分别记录例外，复查期限为 2027-01-13。该包由 Gradio 间接引入。服务未启动 Gradio 演示或路由，未通过 orjson 解析对象键或 memoryview，也未通过它序列化字符串、数字或嵌套数组。API 环境不安装该包。启用相关功能或更新推理依赖时须重新评估。静态导入回归检查见 `tests/test_dependency_audit.py`，不能覆盖动态调用。
+
+### v0.1.50 模型环境复核
+
+2026-12-14 逐项复核既有 42 条记录，下次复查日期为 2027-01-13。下文旧日期仅记录当时的复核。保留原公告、版本、锁范围和证据，API、前端和工具仍不使用例外。
+
+- 35 条 Pillow 记录涉及的解码、元数据、文件格式和绘图操作未进入模型路径。文档插图解析在 API 执行。ASR 的视频路径由 PyAV 解码，画面检测处理像素，导出 JPEG 时不接收用户的 EXIF、ICC 或注释参数。
+- 两条 setuptools 记录涉及 macOS 源码分发包构建及旧版 egg 安装流程。部署仍使用 Linux 或 Windows 的锁定环境，不运行这些流程。
+- 两条 Torch、两条 Transformers 和一条 Accelerate 记录覆盖不同锁定版本。模型来源与修订保持固定，推理不编译用户脚本，不接收外部检查点、分片索引或远程生成代码，也不导出用户提供的分词器。清单新增的 CPU 内存估值和对齐角色不改变模型来源。
+
 API 锁和前端锁要求审计无已知漏洞。Qwen/Torch 当前精确约束使部分包暂时无法安全提升，以下公告仅在模型运行时审计中显式放行：
 
 - `PYSEC-2026-3447` / `GHSA-h35f-9h28-mq5c`：仅影响 macOS 文件系统上构建 sdist 时的 Unicode 排除规则；项目仅支持 Linux/Windows 运行且运行时不构建发行包。修复版 setuptools 83 又与 Torch 2.11 的 `<82` 约束冲突。

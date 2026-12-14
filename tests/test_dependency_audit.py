@@ -156,3 +156,30 @@ def test_query_cache_is_per_invocation_and_validates_before_reuse(monkeypatch):
     with pytest.raises(ValueError, match="omitted"):
         audit.collect_python({"torch": "2.11.0+cpu"}, incomplete)
     assert incomplete == {}
+
+
+def test_orjson_exceptions_are_limited_to_unused_model_demo_dependency():
+    import ast
+
+    exceptions = json.loads((audit.ROOT / 'docs/dependency-exceptions.json').read_text(encoding='utf-8'))
+    records = [item for item in exceptions if item['package'] == 'orjson']
+    if not records:
+        return
+    locks = audit.scopes()
+    assert 'orjson' not in locks['tools']
+    assert all('orjson' not in pins for name, pins in locks.items() if name.endswith('/api.txt'))
+    for item in records:
+        for scope in item['scopes']:
+            assert 'gradio' in locks[scope]
+            assert locks[scope]['orjson'] == item['version']
+    for folder in ('audio_intel', 'asr', 'tts'):
+        for path in (audit.ROOT / folder).rglob('*.py'):
+            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    modules = [node.module or '']
+                    assert not any(alias.name == 'ORJSONResponse' for alias in node.names), path
+                else:
+                    continue
+                assert all(name.split('.')[0] not in {'orjson', 'gradio'} for name in modules), path

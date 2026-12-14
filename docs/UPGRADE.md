@@ -1,5 +1,13 @@
 # 升级指南
 
+## 从 v0.1.49 升级至 v0.1.50 / Upgrading from v0.1.49 to v0.1.50
+
+1. **仅数据库迁移，SQLite v28 → v31。** 先导出要保留的旧表达优化稿，另存浏览器本地脱敏规则。等待任务和导入结束，停服后按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性快照。自动升级不会改写媒体。首次创建导读表时会清理旧优化稿、检查点和待办。下文列出中间开发版的迁移行为。
+2. 更新到 v0.1.50，使用原部署配置依次执行 `./service.sh setup api`、`./service.sh setup asr` 和 `./service.sh setup tts`，同步 PDFium、前端、推理依赖和内部对齐环境。Windows 使用 `service.cmd`。按原配置恢复服务。
+3. 核验历史转写、有声书播放、已保存的模型配置和导读导出。将需要的脱敏规则录入资料库。CPU 转写在解码前检查内存，0.6B 和 1.7B 分别预计需要 8 和 15 GiB，另需系统预留。验收完成后清理此次临时备份。
+
+This is a database-only migration from SQLite v28 to v31. Export legacy optimization drafts and save browser-local redaction rules before upgrading. Drain jobs and imports, stop services and take a consistent SQLite snapshot. Initial guide setup clears old drafts, checkpoints and pending optimization requests. Original transcripts and media are preserved. Run the platform setup commands above for API, ASR and TTS with the existing profile, then restore the original services. Verify history, audiobook playback, saved model profiles and guide exports before removing the temporary backup. Re-enter redaction rules in the Library.
+
 ## 转写导读二级目录（SQLite v31）
 
 首次迁移前停服并按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性快照。从没有导读表的版本升级会一次性清理旧表达优化稿、相关检查点和待办；从早期平级导读升级会清理该版导读及检查点。原始转写、音视频、任务和外接模型配置保留。可在结果页重新提炼，已有 HTML 和 Word 文件仍可打开。升级后验证历史任务、已保存连接和导读导出，再清理这次临时备份。
