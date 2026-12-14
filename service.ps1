@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("start", "stop", "restart", "status", "logs", "setup", "doctor", "tls")]
+    [ValidateSet("start", "stop", "restart", "status", "diagnostics", "logs", "setup", "doctor", "tls")]
     [string]$Action = "status",
     [string]$Target = "all",
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -14,6 +14,7 @@ $RootDir = $PSScriptRoot
 . (Join-Path $RootDir "scripts\service_env.ps1")
 $ServiceEnvSource = Import-ServiceEnvironment (Join-Path $RootDir ".env")
 $RuntimeDir = Join-Path $RootDir ".runtime"
+$ApiControl = Join-Path $RootDir "scripts\api_supervisor.py"
 $ServiceHelper = Join-Path $RootDir "scripts\service_process.py"
 $StartTimeoutSeconds = 20
 $TlsEnvironmentExplicit = $false
@@ -294,17 +295,13 @@ function Start-One {
     }
 
     $python = if ((Get-ProcessEnvironment "AUDIO_INTEL_MOCK_MODE") -eq "1" -and $Component -ne "api") { Get-RuntimePython "api" } else { Get-RuntimePython $Component }
-    $arguments = if ($Component -eq "api") {
-        $apiArguments = @("-m", "uvicorn", "audio_intel.api:app", "--host", (Get-ProcessEnvironment "AUDIO_INTEL_HOST"), "--port", (Get-ProcessEnvironment "AUDIO_INTEL_PORT"))
-        if ((Get-ProcessEnvironment "AUDIO_INTEL_PROTOCOL") -eq "https") {
-            $certFile = '"{0}"' -f (Get-ProcessEnvironment "AUDIO_INTEL_TLS_CERT_FILE")
-            $keyFile = '"{0}"' -f (Get-ProcessEnvironment "AUDIO_INTEL_TLS_KEY_FILE")
-            $apiArguments += @("--ssl-certfile", $certFile, "--ssl-keyfile", $keyFile)
-        }
-        $apiArguments
-    } else {
-        @("-m", "audio_intel.worker", $Component)
+    if ($Component -eq "api") {
+        $result = & $python $ApiControl start
+        if ($LASTEXITCODE -ne 0) { throw "api failed to start; see api-supervisor.log" }
+        Write-Host $result
+        return $true
     }
+    $arguments = @("-m", "audio_intel.worker", $Component)
     $outputLog = Join-Path $LogDir "$Component.log"
     $errorLog = Join-Path $LogDir "$Component.error.log"
     $process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $RootDir -RedirectStandardOutput $outputLog -RedirectStandardError $errorLog -WindowStyle Hidden -PassThru
@@ -325,6 +322,11 @@ function Start-One {
 function Stop-One {
     param([string]$Component)
     $pidPath = Get-PidPath $Component
+    if ($Component -eq "api" -and (Test-Path (Join-Path $RunDir "api-supervisor.json"))) {
+        & (Get-RuntimePython "api") $ApiControl stop
+        if ($LASTEXITCODE -ne 0) { throw "failed to stop api supervisor" }
+        if (-not (Test-Path $pidPath)) { Write-Host "stopped api"; return }
+    }
     $trackedProcessId = Get-RawTrackedProcessId $Component
     if ($null -eq $trackedProcessId) {
         if ($Component -eq "asr" -or $Component -eq "tts") {
@@ -468,6 +470,11 @@ switch ($Action) {
         Invoke-StopTargets
         Invoke-StartTargets $false
     }
+    "diagnostics" {
+        if ($Target -ne "api") { throw "Use diagnostics api" }
+        & (Get-RuntimePython "api") $ApiControl diagnostics @ExtraArgs
+        exit $LASTEXITCODE
+    }
     "status" {
         Write-Host "Environment: $ServiceEnvSource"
         foreach ($component in @("api", "asr", "tts")) {
@@ -481,6 +488,9 @@ switch ($Action) {
             } else {
                 Write-Host "$component`: running (pid $($process.Id))"
             }
+        }
+        if (Test-Path (Join-Path $RunDir "api-supervisor.json")) {
+            & (Get-RuntimePython "api") $ApiControl status
         }
         $configured = Get-ConfiguredMode
         Write-Host "next start: $configured"

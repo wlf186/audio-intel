@@ -64,6 +64,7 @@ IP 变化时重新运行 `.\service.cmd tls enable`；根 CA 保持不变，已�
 .\service.cmd start tts
 
 .\service.cmd status
+.\service.cmd diagnostics api --json
 .\service.cmd logs all
 .\service.cmd stop all
 ```
@@ -71,6 +72,8 @@ IP 变化时重新运行 `.\service.cmd tls enable`；根 CA 保持不变，已�
 `start asr` 和 `start tts` 都会同时确保 API 已启动。启动命令会等待 API 健康检查和对应 worker 注册完成后才返回；失败时清理本次新建的进程。`restart all` 使用相同的就绪检查。关闭 PowerShell 窗口不会主动停止后台进程，Windows 不提供也不需要 Linux 的 `run` 前台动作。
 
 `stop` 会先校验 PID 对应的命令身份，再清理 supervisor、executor 和阶段子进程组成的完整进程树。陈旧或已经复用的 PID 不会被误杀；若仍有进程无法退出，命令返回非零而不会假报成功。
+
+后台 API 的限次恢复和退出状态码见[后台 API 退出与恢复](TROUBLESHOOTING.md#后台-api-退出与恢复)。
 
 ## 3. 代理与配置
 

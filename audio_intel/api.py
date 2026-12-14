@@ -3381,3 +3381,6 @@ def add_openai_routes(app: FastAPI) -> None:
 
 
 app = create_app()
+if os.getenv('AUDIO_INTEL_SUPERVISED_API') == '1':
+    from .api_diagnostics import RequestLog
+    app.add_middleware(RequestLog)

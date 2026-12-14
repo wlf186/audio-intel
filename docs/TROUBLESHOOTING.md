@@ -7,6 +7,7 @@
 ```bash
 ./service.sh doctor
 ./service.sh status
+./service.sh diagnostics api --json
 ./service.sh logs all
 BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
 curl -v "$BASE_URL/api/v1/health"
@@ -337,3 +338,17 @@ Replace the source with your saved WAV. `samples_equal` verifies identical decod
 - EPUB 报“Downloaded file is a web page, not an EPUB”时，原件实际是网页（例如下载站的错误页）。先取得可用的 EPUB 再上传。对同一份错误页重新解析会得到相同结果。
 - PDF 报“requires an opening password”时，需要可直接打开的副本；报“permissions restrict text reading”时，需要允许文本提取或辅助读取的副本。纯扫描件需先做 OCR。
 - 选择相同内容的文件时，可复用已有导入。就绪文档可从服务器原件重新分析，失败导入可重试。已有 TTS 任务使用提交时的快照。详见[文档合成指南](DOCUMENT_TTS.md)。
+
+## 后台 API 退出与恢复
+
+通过 `./service.sh start` 启动的 API 由独立监督器管理。首次启动失败直接返回错误。通过首次就绪检查后，API 意外退出会按 2、5、15 秒退避，滚动 10 分钟最多自动重启 3 次。每次等待就绪最多 20 秒。恢复沿用启动时的环境、端口、服务范围和 TLS 配置，不重新安装依赖。端口冲突、配置错误或无法确认旧进程树清理完成时停止恢复。设置 `AUDIO_INTEL_API_AUTO_RESTART=0` 并重新启动可以只记录诊断。前台 `run` 仍由容器平台管理。
+
+用 `./service.sh diagnostics api` 查看本机记录，增加 `--json` 获得单行 JSON。Windows 使用 `service.cmd diagnostics api --json`。默认运行目录中的 `api.pid` 标识 API，`api-supervisor.json` 记录监督进程、启动代次和最近状态。重试次数按本次监督器生命周期累计。不要编辑这些文件或直接杀掉进程。使用 `stop api` 可以中止待执行的自动重启。
+
+- `starting`、`recovering` 表示正在启动或等待重试。恢复期间 worker 会继续处理已接受的任务。浏览器会话在 API 重启后失效，需要重新认证。先查询任务，重试提交时复用原始幂等键和请求。
+- `healthy` 表示最近一次健康检查成功。每 10 秒检查一次，连续 3 次失败记录 `unhealthy` 并告警。进程仍存活时不会强制重启。检查本机负载、端口和证书，再决定是否维护。
+- `failed` 表示需要人工处理。检查最近一次退出、重试记录和监听端口。若后台 API 仍在但状态为 `supervisor_missing`，先确认是否由前台 `run` 管理。后台实例在确认没有正在上传或导入的工作并核实配置后可用 `restart api` 恢复监督，无需重启 worker。
+
+默认日志目录下的 `api-supervisor.log` 记录生命周期，`api.log` 记录 UTC 时间、进程号和请求路由模板，跳过健康探测。两者每份 20 MiB，保留 5 个历史文件。`api-native.log` 用于启动错误和底层崩溃堆栈，启动时检查轮转。诊断快照位于 `logs/diagnostics/`，每份不超过 1 MiB，写入时清理超过 30 天或最近 100 份之外的记录。每 5 秒采集一次进程和系统指标，快照最多回溯 10 分钟。日志仅供本机排障，分享前检查敏感内容。
+
+`SIGKILL` 无法由被终止的进程捕获。监督器记录的退出码可以识别信号，无法单凭信号确认发起者。共享 cgroup 的 OOM 计数增加仅构成线索。请按 UTC 时间和容器身份核对宿主机内核、崩溃转储和容器事件。整个容器退出时需由外部平台恢复。

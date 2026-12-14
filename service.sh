@@ -253,6 +253,14 @@ start_one() {
     echo "$component already running (pid $(read_pid "$component"))"
     return 0
   fi
+  if [[ "$component" == api && "$mode" == background ]]; then
+    if ! api_control start; then
+      echo "api failed to start; see $LOG_DIR/api-supervisor.log" >&2
+      return 1
+    fi
+    STARTED_NEW=1
+    return 0
+  fi
   if ! launch_component "$component" "$mode"; then
     echo "$component failed to launch; see $LOG_DIR/$component.log" >&2
     return 1
@@ -272,8 +280,19 @@ start_one() {
   echo "started $component (pid $pid)"
 }
 
+api_control() {
+  "$ROOT_DIR/.runtime/api/bin/python" "$ROOT_DIR/scripts/api_supervisor.py" "$@"
+}
+
 stop_one() {
   local component="$1" path pid deadline cleanup_status=0
+  if [[ "$component" == api && -f "$RUN_DIR/api-supervisor.json" ]]; then
+    api_control stop || return 1
+    if [[ ! -f "$RUN_DIR/api.pid" ]]; then
+      echo "stopped api"
+      return 0
+    fi
+  fi
   path="$(pid_path "$component")"
   if ! pid="$(read_pid "$component")"; then
     rm -f "$path"
@@ -403,6 +422,10 @@ run_action() {
   local component
   echo "Environment: $SERVICE_ENV_SOURCE"
   echo "configured listener: $AUDIO_INTEL_HOST:$AUDIO_INTEL_PORT"
+  if [[ -f "$RUN_DIR/api-supervisor.json" ]] && ! api_control check-foreground; then
+    echo "run cannot manage an active background API" >&2
+    return 1
+  fi
   RUN_COMPONENTS=()
   declare -gA RUN_PIDS=()
   RUN_CLEANED=0
@@ -488,6 +511,10 @@ case "$ACTION" in
     stop_list "${targets[@]}"
     ;;
   restart) restart_action ;;
+  diagnostics)
+    [[ "$TARGET" == api ]] || exit 2
+    api_control diagnostics "${3:-}"
+    ;;
   status)
     echo "Environment: $SERVICE_ENV_SOURCE"
     for component in api asr tts; do
@@ -504,6 +531,9 @@ case "$ACTION" in
         echo "$component: stopped"
       fi
     done
+    if [[ -f "$RUN_DIR/api-supervisor.json" || -f "$RUN_DIR/api.pid" ]]; then
+      api_control status
+    fi
     configured="$(configured_mode 2>/dev/null || echo 'invalid TLS profile')"
     echo "next start: $configured"
     echo "configured listener: $AUDIO_INTEL_HOST:$AUDIO_INTEL_PORT"
@@ -518,5 +548,5 @@ case "$ACTION" in
   logs) tail -n 120 -F "$LOG_DIR"/$( [[ "$TARGET" == all ]] && echo '*.log' || echo "$TARGET.log" ) ;;
   setup) "$ROOT_DIR/scripts/bootstrap.sh" "$TARGET" "${@:3}" ;;
   doctor) python3 "$ROOT_DIR/scripts/doctor.py" ;;
-  *) echo "Usage: ./service.sh {start|run|stop|restart|status|logs|doctor} [all|asr|tts|api] | setup [all|asr|tts|api] [--profile full|cpu] | tls {enable|disable|status|create|renew|fingerprint}" >&2; exit 2 ;;
+  *) echo "Usage: ./service.sh {start|run|stop|restart|status|diagnostics|logs|doctor} [all|asr|tts|api] | setup [all|asr|tts|api] [--profile full|cpu] | tls {enable|disable|status|create|renew|fingerprint}" >&2; exit 2 ;;
 esac
