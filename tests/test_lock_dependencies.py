@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,10 +73,11 @@ def test_compile_lock_only_upgrades_when_requested(
     calls: list[list[str]] = []
     monkeypatch.setattr(lock_dependencies, "ROOT", tmp_path)
     monkeypatch.setattr(lock_dependencies, "UV", uv)
-    monkeypatch.setattr(
-        lock_dependencies.subprocess, "run",
-        lambda command, **kwargs: calls.append(command),
-    )
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stderr=b"")
+
+    monkeypatch.setattr(lock_dependencies.subprocess, "run", fake_run)
 
     lock_dependencies.compile_lock(
         "asr", "requirements-asr.txt", "linux-target", tmp_path / "asr.txt",
@@ -121,6 +123,7 @@ def test_targeted_upgrade_preserves_lock_baseline(tmp_path, monkeypatch):
     def fake_run(command, **kwargs):
         assert destination.read_text(encoding="utf-8") == "unrelated==1.0\n"
         calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stderr=b"")
     monkeypatch.setattr(lock_dependencies.subprocess, "run", fake_run)
     monkeypatch.setattr(sys, "argv", ["lock_dependencies.py", "--upgrade-package", "certifi==2026.10.19", "--upgrade-package", "example"])
     lock_dependencies.main()

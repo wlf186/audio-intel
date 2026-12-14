@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     env:
       AUDIO_INTEL_LOAD_ENV: '0'
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
       AUDIO_INTEL_MOCK_MODE: '1'
     steps:
     - uses: actions/checkout@v4
@@ -25,6 +26,12 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
+    - uses: actions/cache@v4
+      with:
+        path: |
+          cache/uv
+          .pnpm-store
+        key: api-${{ runner.os }}-${{ runner.arch }}-py312-node24-${{ hashFiles('scripts/bootstrap.*', 'requirements-lock/*/api.txt', 'frontend/pnpm-lock.yaml') }}
     - name: Install API runtime and build frontend
       run: ./service.sh setup api
     - name: Verify dependency locks

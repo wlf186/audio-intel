@@ -357,13 +357,35 @@ def summary(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def review_alerts(exceptions: list[dict[str, Any]], today: date) -> list[str]:
+    alerts = []
+    dates = {item["review_after"] for item in exceptions}
+    for deadline in sorted(dates):
+        remaining = (date.fromisoformat(deadline) - today).days
+        for threshold in (3, 7, 14):
+            if remaining <= threshold:
+                count = sum(item["review_after"] == deadline for item in exceptions)
+                alerts.append(f"{count} dependency exceptions due {deadline} ({remaining} days, {threshold}-day alert)")
+                break
+    return alerts
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output", type=Path, default=ROOT / "tmp/dependency-audit.json"
     )
+    parser.add_argument("--deadlines", action="store_true", help="Check only exception review dates")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
+    if args.deadlines:
+        items = json.loads((ROOT / "docs/dependency-exceptions.json").read_text(encoding="utf-8"))
+        check_evidence(items)
+        for message in review_alerts(items, now.date()):
+            print("::warning::" + message)
+        if any(date.fromisoformat(i["review_after"]) <= now.date() for i in items):
+            raise SystemExit("Expired dependency exception")
+        return
     report = {
         "status": "failed",
         "date": now.date().isoformat(),
@@ -380,6 +402,9 @@ def main() -> None:
         exceptions = json.loads(
             (ROOT / "docs/dependency-exceptions.json").read_text(encoding="utf-8")
         )
+        report["review_alerts"] = review_alerts(exceptions, now.date())
+        for message in report["review_alerts"]:
+            print("::warning::" + message)
         check_evidence(exceptions)
         environments = scopes()
         if PROJECT == "audio" and any(

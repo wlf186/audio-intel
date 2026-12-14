@@ -2,7 +2,7 @@ import {capabilitiesFor,test,expect} from './fixtures'
 
 if(process.env.DOCUMENT_TEST_URL)test.use({baseURL:process.env.DOCUMENT_TEST_URL})
 
-test('document upload, lossless preview, reselection and streaming result links',async({page})=>{
+test('document upload, lossless preview, reselection and streaming result links',{tag:'@release-smoke'},async({page})=>{
  test.setTimeout(90000)
  const errors:string[]=[]
  page.on('pageerror',e=>errors.push(e.message))

@@ -5,6 +5,7 @@ import filecmp
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -39,7 +40,12 @@ def compile_lock(
         command.insert(3, "--upgrade")
     for package in upgrade_packages or []:
         command.extend(["--upgrade-package", package])
-    subprocess.run(command, cwd=ROOT, check=True)
+    result = subprocess.run(command, cwd=ROOT, stderr=subprocess.PIPE)
+    message = result.stderr.decode("utf-8", errors="replace")
+    print(message, file=sys.stderr, end="")
+    result.check_returncode()
+    if " is yanked" in message.lower():
+        raise SystemExit(f"Withdrawn dependency in {output.name}. Review uv diagnostics and update the pin.")
 
 
 def main() -> None:

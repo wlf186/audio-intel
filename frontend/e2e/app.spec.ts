@@ -455,7 +455,7 @@ test('one-off clone reference model controls use the available width',async({pag
  expect(errors).toEqual([])
 })
 
-test('ASR playback, seek and transcript search are interactive',async({page})=>{
+test('ASR playback, seek and transcript search are interactive',{tag:'@release-smoke'},async({page})=>{
  const errors:string[]=[]
  page.on('pageerror',error=>errors.push(error.message))
  page.on('console',message=>{if(message.type()==='error')errors.push(message.text())})
@@ -764,7 +764,7 @@ test('Auto-detected languages outside the aligner list explain segment-only time
  expect(errors).toEqual([])
 })
 
-test('navigation and mobile layout render without overflow',async({page})=>{
+test('navigation and mobile layout render without overflow',{tag:'@release-smoke'},async({page})=>{
  await page.setViewportSize({width:1440,height:900})
  await page.goto('/#jobs')
  await expect(page.getByRole('main',{name:'任务记录',exact:true})).toBeVisible()
@@ -1441,7 +1441,7 @@ test('running task shows safe cancellation and becomes deletable after shutdown'
  expect(errors).toEqual([])
 })
 
-for(const width of [1440,390])test(`first TTS submission appears immediately and survives a stale poll at ${width}px`,{tag:'@timing'},async({page,responseGate},testInfo)=>{
+for(const width of [1440,390])test(`first TTS submission appears immediately and survives a stale poll at ${width}px`,{tag:['@timing','@release-smoke']},async({page,responseGate},testInfo)=>{
  await page.setViewportSize({width,height:900})
  await page.clock.install()
  await page.clock.pauseAt(new Date())

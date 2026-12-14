@@ -101,9 +101,9 @@ Exit-diagnostic tests that emulate another platform must also supply that platfo
 
 ### Parallel CI and early Windows feedback
 
-Linux and native Windows each run independent `backend` and `browser` jobs. Both jobs install the locked API runtime and build the frontend in separate runners. Backend jobs run the complete pytest suite and lock verification; browser jobs run service lifecycle/smoke checks and the complete Playwright suite. Linux also calls the independent dependency-security workflow for all runtime locks, frontend and tools. The stable `linux` and `windows` summary checks require all their dependencies to succeed (Linux: backend/browser/security; Windows: backend/browser): failure, cancellation, a skipped job or a missing result cannot pass. Backend, browser and security diagnostics execute independently. Weekly security runs Monday 04:23 UTC; monthly full Linux/Windows runs execute on day 1 at 04:43 UTC. Existing push, PR, tag and manual full checks remain.
+Linux and native Windows each run independent `backend` and `browser` jobs. Both jobs install the locked API runtime and build the frontend in separate runners. By default, backend jobs run the complete pytest suite and lock verification; browser jobs run service lifecycle/smoke checks and the complete Playwright suite. Linux also calls the independent dependency-security workflow for all runtime locks, frontend and tools. The stable `linux` and `windows` summary checks require all their dependencies to succeed (Linux: backend/browser/security; Windows: backend/browser): failure, cancellation, a skipped job or a missing result cannot pass. Backend, browser and security diagnostics execute independently. Weekly security runs Monday 04:23 UTC; monthly full Linux/Windows runs execute on day 1 at 04:43 UTC. Tag pushes default to full coverage and support the [opt-in verification path](#ci-rollout-and-rollback).
 
-The complete workflows run for `main`, `v*` tags, pull requests, and `ci/**` development branches. Start native Windows feedback with the first reviewable development change, before release preparation. When PR creation is unavailable, pushing a `ci/**` branch provides the same full checks without changing token permissions. Prefer an ordinary feature branch for PR-only validation to avoid duplicate branch/PR runs. A temporary CI branch is an intermediate validation step for an authorized main delivery; follow [GitHub delivery](#github-delivery) through completion. All exact-SHA main and tag release gates remain required.
+The complete workflows run for `main`, pull requests, manual runs and `ci/**` development branches. Start native Windows feedback with the first reviewable development change, before release preparation. When PR creation is unavailable, pushing a `ci/**` branch provides the same full checks without changing token permissions. Prefer an ordinary feature branch for PR-only validation to avoid duplicate branch/PR runs. A temporary CI branch is an intermediate validation step for an authorized main delivery; follow [GitHub delivery](#github-delivery) through completion. All exact-SHA main and tag release gates remain required.
 
 The optional **Run workflow → stability_check** input adds five executions of every `@timing` browser test after the full suite. Alternatively, push the candidate to a `ci/stability/<topic>` branch to run the same extra checks on both platforms. This also works with credentials that permit workflow-file pushes but not Actions dispatch or PR creation. These runs supplement full coverage; they never replace the main/tag gates. A failure in any repetition fails the job; automatic test retries remain disabled.
 
@@ -114,7 +114,7 @@ AUDIO_INTEL_TEST_BASE_URL=http://127.0.0.1:20961 corepack pnpm@10.34.5 --dir fro
 git push origin HEAD:ci/stability/my-change
 ```
 
-Each job always uploads JUnit statistics as `<platform>-<job>-reports`; failed jobs additionally upload `<platform>-<job>-logs`, including available Playwright screenshots, traces and error contexts. Backend results are under `logs/ci/backend.xml`; browser results are `browser.xml`, with optional `stability.xml` alongside them. Stability traces use `logs/playwright-stability/` so they do not erase full-suite traces. Browser installation and test execution are separate steps. Compare job/step durations and test/skip counts; report queue wait separately. Parallel jobs add a small duplicate setup cost and require runner capacity, so measured wall-clock improvement is not a fixed guarantee.
+Windows backend artifact names include the group (`all`, `a` or `b`). Each test job uploads JUnit statistics as `<platform>-<job>-reports`; failed jobs additionally upload `<platform>-<job>-logs`, including available Playwright screenshots, traces and error contexts. Backend results are under `logs/ci/backend.xml`; browser results are `browser.xml`, with optional `stability.xml` alongside them. Stability traces use `logs/playwright-stability/` so they do not erase full-suite traces. Browser installation and test execution are separate steps. Compare job/step durations and test/skip counts; report queue wait separately. Parallel jobs add a small duplicate setup cost and require runner capacity, so measured wall-clock improvement is not a fixed guarantee.
 
 #### Browser sharding measurements
 
@@ -204,6 +204,45 @@ A request to publish authorizes diagnosis, fixes for clear release-blocking code
 GitHub publication and local deployment are separate completion results. For local development/release work, finish [local deployment acceptance](docs/UPGRADE.md#local-development-and-deployment) after the final source and tag changes, restoring the recorded service configuration and components. Do not treat an API version check as proof that the ASR/TTS supervisors and executors were refreshed. A remote-only inspection does not start or restart a local service; explicitly report a skipped, pending or failed local deployment instead of implying it succeeded.
 
 Between releases, source checkouts append local SemVer build metadata derived from `git describe`. This lookup is offline; do not add a runtime GitHub request to resolve the version. README release badges should remain dynamic rather than hard-coding a release number.
+
+### Release checks and timing
+
+Use Python 3.12 with Git, an authenticated GitHub CLI, Node 24, Corepack and Chromium system libraries. Run the commands from the repository root. GitHub reads use the current repository and process-scoped authentication. Review the remote, fetch tags and pick the commit that preceded the change as the base. The default `origin/main` is appropriate only before integration. For changes already on main, supply the previous release tag to include all intervening changes.
+
+```bash
+python scripts/release_checks.py risk --base origin/main
+python scripts/release_checks.py preflight --base origin/main --backup none
+```
+
+- Use a clean committed candidate. Only documentation, locale resources, CSS and isolated version edits qualify for the normal route. Check the reported files and reasons. Where authorized and permitted by branch protection, send a normal candidate directly to main. Validate high-risk candidates first through a PR or one `ci/**` branch. Use a PR whenever required. Keep the validated SHA where possible and always wait for full main checks.
+- Choose `none`, `database` or `files` after reviewing the upgrade path. The preflight checks version-specific notes for a matching declaration. It cannot decide the migration impact or create backups. Follow the [backup procedure](docs/UPGRADE.md#upgrade-backup-scope).
+- For an unused tag, preflight clones the exact commit into a temporary directory, tags only that clone, builds the UI, verifies locks and audits dependencies. It runs baseline and related tests, starts mock services on an isolated loopback port, checks all three live versions and runs the browser smoke and related scenarios. Unmapped changes select full tests. Continue to run any mandatory platform, real-model or migration checks. Recheck the candidate after main succeeds as described above.
+- For a corrected commit before tagging, add `--resume-from OLD_FULL_SHA` to preflight to carry forward timing and failures for the same version. Each new commit requires fresh checks. If the remote tag already exists, preflight stops. Follow [unpublished tag recovery](#unpublished-tag-recovery) and run the clean-source checks separately.
+
+Run each command at the corresponding release stage. Substitute the actual version for `vX.Y.Z`. These commands do not push, publish or deploy.
+
+```bash
+python scripts/release_checks.py watch --ref main
+python scripts/release_checks.py verify
+# After local tag verification
+python scripts/release_checks.py report --mark tag-check
+# After pushing the authorized tag
+python scripts/release_checks.py watch --ref vX.Y.Z
+python scripts/release_checks.py verify --tag vX.Y.Z
+# After publication, then after recorded local acceptance
+python scripts/release_checks.py report --mark published
+python scripts/release_checks.py report --mark deployed
+```
+
+For early feedback, use `watch --ref ci/topic` or `watch --ref BRANCH --event pull_request`. Watch records matching runs for HEAD, polls missing runs every 15 seconds, active jobs every 60 seconds, unchanged running stages every 90 seconds and final summaries every 20 seconds. Inspect the reported job and step on failure. Only an explicitly authorized `watch --retry-infra` may request one rerun of a single failed job on the first attempt with recognized infrastructure evidence. Stop on ambiguous failures or denied writes. Browser assertions have zero retries. Keep the relevant run URL and diagnosis.
+
+Inspect `python scripts/release_checks.py report` for per-ref wall time, summed runner and queue seconds, step costs and deployment time. Import the same JUnit suite and platform each time with `report --junit PATH [PATH ...]` for duration deltas. The ignored `logs/releases/` journal tracks attempts per SHA and reports the last ten completed releases by normal and recovery paths. Start measurement at preflight. Track publication separately from local acceptance. Target 20–30 minutes for routine publication and 35–50 minutes for high-risk changes. Validate these targets against observed median and p90, including runner queue delays.
+
+### CI rollout and rollback
+
+1. Leave repository variables unset for the initial full runs. Caches hold uv packages, the pnpm store and Chromium by OS, architecture and lock inputs. Every job still installs its runtime and builds from source. Daily dependency exception warnings start at 14, 7 and 3 days, with failure on the due date. Review withdrawn pins and regenerate affected locks before release. The weekly full audit remains required.
+2. To enable reduced tag tests, set the Actions variable `RELEASE_FORCE_FULL_CI=false`. Only a version-tag push with identical checked-out HEAD, local and remote peeled tag, remote main and matching successful main push runs started within 24 hours qualifies. Each job checks the newest Linux and Windows evidence independently. Missing, stale, skipped, cancelled or unreadable evidence selects the full suite. Both tag workflows remain mandatory. They retain builds, lock checks, Linux security audit, service smoke, live version checks, version/API/workflow tests and Playwright `@release-smoke`. Delete the variable or set it to true to restore full tests.
+3. For Windows, dispatch two separate `compare_shards=true` runs on the same branch SHA and wait for the first to finish before starting the second. Run `python scripts/release_checks.py compare RUN_ID_1 RUN_ID_2`. Each comparison runs full pytest alongside two file groups weighted by `scripts/windows_test_seconds.json` from v0.1.50 Windows JUnit. New files receive a one-second estimate. Check equal collection, exact execution and matching skipped IDs. Require both unretried runs to save at least 120 seconds including queue, setup and the unsplit browser job. Review added runner cost. Only then set `CI_WINDOWS_BACKEND_SHARDS=2`. Unset it to restore one backend. Tags always use a single backend. Keep the stable summary checks required throughout.
 
 ### Unpublished tag recovery
 

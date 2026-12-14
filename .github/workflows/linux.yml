@@ -17,6 +17,7 @@ name: Linux quality gates
         default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: linux-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -27,7 +28,9 @@ jobs:
     env:
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
       AUDIO_INTEL_LOAD_ENV: '0'
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
     steps:
     - uses: actions/checkout@v4
       with:
@@ -35,33 +38,47 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
+    - name: Select tag verification or full suite
+      if: github.event_name == 'push' && github.ref_type == 'tag'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_FORCE_FULL_CI: ${{ vars.RELEASE_FORCE_FULL_CI }}
+      run: python scripts/release_checks.py mode
+    - uses: actions/cache@v4
+      with:
+        path: |
+          cache/uv
+          .pnpm-store
+        key: api-${{ runner.os }}-${{ runner.arch }}-py312-node24-${{ hashFiles('scripts/bootstrap.*', 'requirements-lock/*/api.txt', 'frontend/pnpm-lock.yaml') }}
     - name: Install API runtime and build frontend
       run: ./service.sh setup api
     - name: Verify dependency locks
       run: .runtime/api/bin/python scripts/lock_dependencies.py --check
     - name: Backend checks
-      run: .runtime/api/bin/python -m pytest -q --durations=20 --junitxml=logs/ci/backend.xml
+      run: .runtime/api/bin/python scripts/ci_tests.py backend
     - name: Upload test reports
       if: always()
       uses: actions/upload-artifact@v4
       with:
         name: linux-backend-reports
         path: logs/ci/
-        if-no-files-found: ignore
+        if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
         name: linux-backend-logs
         path: logs/
-        if-no-files-found: ignore
+        if-no-files-found: error
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
       AUDIO_INTEL_LOAD_ENV: '0'
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
     steps:
     - uses: actions/checkout@v4
       with:
@@ -69,6 +86,18 @@ jobs:
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
+    - name: Select tag verification or full suite
+      if: github.event_name == 'push' && github.ref_type == 'tag'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_FORCE_FULL_CI: ${{ vars.RELEASE_FORCE_FULL_CI }}
+      run: python scripts/release_checks.py mode
+    - uses: actions/cache@v4
+      with:
+        path: |
+          cache/uv
+          .pnpm-store
+        key: api-${{ runner.os }}-${{ runner.arch }}-py312-node24-${{ hashFiles('scripts/bootstrap.*', 'requirements-lock/*/api.txt', 'frontend/pnpm-lock.yaml') }}
     - name: Install API runtime and build frontend
       run: ./service.sh setup api
     - name: Start and exercise services
@@ -77,11 +106,18 @@ jobs:
         .runtime/api/bin/python scripts/smoke_test.py
 
         '
+    - uses: actions/cache@v4
+      with:
+        path: cache/playwright
+        key: chromium-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+    - name: Verify live release versions
+      if: github.ref_type == 'tag'
+      run: .runtime/api/bin/python scripts/release_checks.py live
     - name: Install Chromium
       run: corepack pnpm@10.34.5 --dir frontend exec playwright install --with-deps
         chromium
     - name: Browser checks
-      run: corepack pnpm@10.34.5 --dir frontend test:e2e
+      run: .runtime/api/bin/python scripts/ci_tests.py browser
     - name: Repeat timing regressions
       run: corepack pnpm@10.34.5 --dir frontend test:e2e --grep '@timing' --repeat-each=5
         --output=../logs/playwright-stability
@@ -98,14 +134,14 @@ jobs:
       with:
         name: linux-browser-reports
         path: logs/ci/
-        if-no-files-found: ignore
+        if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
         name: linux-browser-logs
         path: logs/
-        if-no-files-found: ignore
+        if-no-files-found: error
   linux:
     needs:
     - backend

@@ -9,6 +9,10 @@ name: Native Windows smoke
   pull_request: null
   workflow_dispatch:
     inputs:
+      compare_shards:
+        description: Compare full pytest with two independent Windows shards
+        default: false
+        type: boolean
       stability_check:
         description: Repeat timing regressions five times after the full suite
         type: boolean
@@ -17,17 +21,24 @@ name: Native Windows smoke
   - cron: 43 4 1 * *
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: windows-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   backend:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(github.ref_type == 'tag' && '["all"]' || inputs.compare_shards && '["all","a","b"]' || vars.CI_WINDOWS_BACKEND_SHARDS == '2' && '["a","b"]' || '["all"]') }}
     runs-on: windows-latest
     timeout-minutes: 30
     env:
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
       AUDIO_INTEL_LOAD_ENV: '0'
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
     steps:
     - uses: actions/checkout@v4
       with:
@@ -38,6 +49,18 @@ jobs:
     - name: Native preflight
       shell: cmd
       run: service.cmd doctor
+    - name: Select tag verification or full suite
+      if: github.event_name == 'push' && github.ref_type == 'tag'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_FORCE_FULL_CI: ${{ vars.RELEASE_FORCE_FULL_CI }}
+      run: python scripts/release_checks.py mode
+    - uses: actions/cache@v4
+      with:
+        path: |
+          cache/uv
+          .pnpm-store
+        key: api-${{ runner.os }}-${{ runner.arch }}-py312-node24-${{ hashFiles('scripts/bootstrap.*', 'requirements-lock/*/api.txt', 'frontend/pnpm-lock.yaml') }}
     - name: Install API runtime and build frontend
       shell: cmd
       run: service.cmd setup api
@@ -50,7 +73,7 @@ jobs:
         '
     - name: Backend checks
       shell: powershell
-      run: '& .\.runtime\api\Scripts\python.exe -m pytest -q --durations=20 --junitxml=logs/ci/backend.xml
+      run: '& .\.runtime\api\Scripts\python.exe scripts/ci_tests.py backend --group ${{ matrix.group }}
 
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -59,23 +82,25 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: windows-backend-reports
+        name: windows-backend-${{ matrix.group }}-reports
         path: logs/ci/
-        if-no-files-found: ignore
+        if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: windows-backend-logs
+        name: windows-backend-${{ matrix.group }}-logs
         path: logs/
-        if-no-files-found: ignore
+        if-no-files-found: error
   browser:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
       AUDIO_INTEL_LOAD_ENV: '0'
+      npm_config_store_dir: ${{ github.workspace }}/.pnpm-store
     steps:
     - uses: actions/checkout@v4
       with:
@@ -86,6 +111,18 @@ jobs:
     - name: Native preflight
       shell: cmd
       run: service.cmd doctor
+    - name: Select tag verification or full suite
+      if: github.event_name == 'push' && github.ref_type == 'tag'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_FORCE_FULL_CI: ${{ vars.RELEASE_FORCE_FULL_CI }}
+      run: python scripts/release_checks.py mode
+    - uses: actions/cache@v4
+      with:
+        path: |
+          cache/uv
+          .pnpm-store
+        key: api-${{ runner.os }}-${{ runner.arch }}-py312-node24-${{ hashFiles('scripts/bootstrap.*', 'requirements-lock/*/api.txt', 'frontend/pnpm-lock.yaml') }}
     - name: Install API runtime and build frontend
       shell: cmd
       run: service.cmd setup api
@@ -112,6 +149,13 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         '
+    - uses: actions/cache@v4
+      with:
+        path: cache/playwright
+        key: chromium-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+    - name: Verify live release versions
+      if: github.ref_type == 'tag'
+      run: .\.runtime\api\Scripts\python.exe scripts/release_checks.py live
     - name: Install Chromium
       shell: powershell
       run: '& corepack.cmd pnpm@10.34.5 --dir frontend exec playwright install chromium
@@ -121,7 +165,7 @@ jobs:
         '
     - name: Browser checks
       shell: powershell
-      run: '& corepack.cmd pnpm@10.34.5 --dir frontend test:e2e
+      run: '& .\.runtime\api\Scripts\python.exe scripts/ci_tests.py browser
 
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -148,14 +192,14 @@ jobs:
       with:
         name: windows-browser-reports
         path: logs/ci/
-        if-no-files-found: ignore
+        if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
         name: windows-browser-logs
         path: logs/
-        if-no-files-found: ignore
+        if-no-files-found: error
   windows:
     needs:
     - backend
@@ -173,3 +217,13 @@ jobs:
           \ name of ['backend', 'browser']) {\n  if (results[name]?.result !== 'success')\
           \ {\n    core.setFailed(`${name}: ${results[name]?.result ?? 'missing'}`)\n\
           \  }\n}\n"
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: windows-backend-*-reports
+        path: logs/ci
+    - name: Verify exact pytest coverage
+      env:
+        SHARD_MODE: ${{ github.ref_type == 'tag' && '1' || inputs.compare_shards && 'trial' || vars.CI_WINDOWS_BACKEND_SHARDS == '2' && '2' || '1' }}
+      shell: pwsh
+      run: python scripts/ci_tests.py merge --mode $env:SHARD_MODE

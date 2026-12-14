@@ -1,5 +1,5 @@
 import {test as base} from '@playwright/test'
-import type {Page} from '@playwright/test'
+import type {Page,Request} from '@playwright/test'
 import type {Capabilities,ComputeCapability,DeploymentCapability,Health} from '../src/lib/types'
 
 export {expect} from '@playwright/test'
@@ -61,10 +61,22 @@ export const test=base.extend<{snapshotAccess:void;responseGate:ResponseGateFact
   }
   await use({capabilities:options=>read<CapabilitySnapshot>('/api/v1/capabilities',options),system:options=>read<Health>('/api/v1/system',options)})
  },{scope:'worker'}],
- snapshotAccess:[async({page,apiSnapshots,baseURL,extraHTTPHeaders},use)=>{
+ snapshotAccess:[async({page,apiSnapshots,baseURL,extraHTTPHeaders},use,info)=>{
+  const failures:string[]=[]
+  const failed=(request:Request)=>{
+   const reason=request.failure()?.errorText?.match(/ERR_[A-Z_]+/)?.[0]
+   if(reason&&failures.length<20)failures.push(request.resourceType()+' '+reason)
+  }
+  page.on('requestfailed',failed)
   const options={page,baseURL,extraHTTPHeaders}
   pageReaders.set(page,{capabilities:()=>apiSnapshots.capabilities(options),system:()=>apiSnapshots.system(options)})
-  try{await use()}finally{pageReaders.delete(page)}
+  try{await use()}finally{
+   page.off('requestfailed',failed)
+   pageReaders.delete(page)
+   if(info.status!==info.expectedStatus&&failures.length){
+    await info.attach('network-errors',{body:failures.join('\n'),contentType:'text/plain'})
+   }
+  }
  },{auto:true}],
 })
 

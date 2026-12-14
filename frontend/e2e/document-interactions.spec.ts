@@ -104,7 +104,7 @@ test('document sources preserve drafts while browsing and when an upload fails o
  expect(state.errors.filter(error=>!error.includes('status of 503'))).toEqual([])
 })
 
-test('applied split explanations and readable text retain the original source',async({page})=>{
+test('applied split explanations and readable text retain the original source',{tag:'@release-smoke'},async({page})=>{
  const state=await workspace(page,['paragraph','toc'])
  await expect(page.locator('.document-split-summary')).toContainText('章前正文按目标 10,000')
  await expect(page.locator('.document-sections li').first()).toContainText('字数分段 · 段落边界')
@@ -259,7 +259,7 @@ test('authentication loss stops the remaining removal requests',async({page})=>{
 })
 
 for(const [width,height] of [[1440,900],[1920,1080],[1280,720],[390,844]]){
- test(`document layout and reader remain reachable at ${width}x${height}`,async({page})=>{
+ test(`document layout and reader remain reachable at ${width}x${height}`,{tag:'@release-smoke'},async({page})=>{
   await page.setViewportSize({width,height})
   const state=await workspace(page)
   const panel=page.locator('.document-input'),settings=page.locator('.tts-settings')
