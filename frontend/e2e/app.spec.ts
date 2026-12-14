@@ -1492,7 +1492,7 @@ for(const width of [1440,390])test(`first TTS submission appears immediately and
  await staleGate.arrived
  await page.getByRole('button',{name:'生成语音'}).click()
  await page.getByRole('button',{name:'查看本次任务'}).click()
- const queueItem=page.locator(width===390?'.tts-task-status .job-mini':'.tts-recent-jobs .job-mini').filter({hasText:'首次合成即时入列'})
+ const queueItem=page.locator(width===390?'.tts-task-status':'.tts-recent-jobs .job-mini').filter({hasText:'首次合成即时入列'})
  await expect(queueItem).toBeVisible({timeout:1000})
  await expect(queueItem).toBeInViewport()
  await expect(queueItem).toContainText('等待处理')
@@ -1507,7 +1507,7 @@ for(const width of [1440,390])test(`first TTS submission appears immediately and
  const runningResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/jobs')
  await page.clock.runFor(5000)
  expect(await (await runningResponse).finished()).toBeNull()
- await expect(queueItem).toContainText('正在处理',{timeout:5000})
+ await expect(queueItem).toContainText(width===390?'生成中':'正在处理',{timeout:5000})
  if(width===390){
   const picker=page.locator('.tts-task-picker select')
   await expect(picker).toHaveValue(queued.id)
