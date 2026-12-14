@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+Minimizing unnecessary disk writes and SSD wear is a core design principle. Coalesce redundant writes, reuse existing data, prefer bounded memory and streaming, and bound log, cache and temporary file retention. Document and measure recurring or high-volume writes. Preserve durability, recovery, idempotency, required backups, diagnostics and inference quality. Follow the [storage guidelines](docs/ARCHITECTURE.md#persistence-and-cleanup).
+
 ## Project Structure & Module Organization
 
 `audio_intel/` contains the FastAPI gateway, SQLite job queue, submission admission control, progress/ETA observability, SSE fan-out, worker supervisors, GPU coordination, model manifest, and cleanup logic. Each ASR/TTS supervisor owns one reusable execution process so a cancelled task can be terminated without stopping its queue; terminal cancellation must only be recorded after the complete task process tree exits. A used executor may be recycled only after its same-kind queue has remained empty for the configured idle window, and its complete process tree must exit before a replacement starts. ASR and TTS pipelines live in `asr/` and `tts/`. The React 19/esbuild UI is under `frontend/src/`, browser tests are in `frontend/e2e/`, and backend tests are in `tests/`. Operational scripts belong in `scripts/`; `service.sh` is the supported service entrypoint.

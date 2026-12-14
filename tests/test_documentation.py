@@ -300,3 +300,9 @@ def test_locale_objects_have_unique_keys() -> None:
 
     for path in (ROOT / 'frontend/src/i18n/locales').glob('*.json'):
         json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
+
+
+def test_ssd_wear_principle_is_visible_in_project_guidance() -> None:
+    for name in ("README.md", "README_CN.md", "AGENTS.md", "CONTRIBUTING.md", "docs/ARCHITECTURE.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "SSD" in text and ("wear" in text or "磨损" in text), name

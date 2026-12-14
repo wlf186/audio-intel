@@ -34,6 +34,7 @@ STOP = cfg.run_dir / 'api-supervisor.stop'
 LOG = logger_for('api-supervisor')
 BACKOFF = (2, 5, 15)
 WINDOW = 600
+HEALTH_SNAPSHOT_SECONDS = 300
 WINDOWS = os.name == 'nt'
 DETACH = dict(creationflags=subprocess.CREATE_NO_WINDOW) if WINDOWS else dict(start_new_session=True)
 
@@ -189,10 +190,31 @@ class Supervisor:
         self.stopping = False
         self.ready_once = False
         self.down_since = None
+        self.saved_health = None
+        self.next_snapshot = 0.
+        self.snapshot_failed = False
+
+    def _save_state(self) -> None:
+        write(STATE, self.state)
+        self.saved_health = self.state.get('last_health')
+        self.next_snapshot = time.monotonic() + HEALTH_SNAPSHOT_SECONDS
+        self.snapshot_failed = False
+
+    def _refresh_health(self) -> None:
+        # A lifecycle publication on this probe already saved the latest result.
+        if (not self.snapshot_failed and self.saved_health == self.state['last_health']
+                and time.monotonic() < self.next_snapshot):
+            return
+        try:
+            self._save_state()
+        except OSError:
+            if not self.snapshot_failed:
+                record(LOG, event='health_metadata_unavailable')
+            self.snapshot_failed = True
 
     def publish(self, status: str, **fields) -> None:
         self.state.update(status=status, **fields)
-        write(STATE, self.state)
+        self._save_state()
         record(LOG, event=status, **fields)
 
     def stop(self, *_):
@@ -274,10 +296,7 @@ class Supervisor:
                             self.publish('unhealthy', unhealthy_at=timestamp())
                             evidence('health', self.state, samples, peak_rss=peak)
                     if ready:
-                        try:
-                            write(STATE, self.state)
-                        except OSError:
-                            record(LOG, event='health_metadata_unavailable')
+                        self._refresh_health()
                     next_probe = now + (10 if ready else .2)
                 time.sleep(.25 if ready else .1)
         finally:

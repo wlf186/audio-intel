@@ -435,3 +435,37 @@ def test_document_resource_retry_retains_slot_and_reaps_tree(tmp_path, monkeypat
     finally:
         supervisor.terminate();supervisor.join(timeout=10)
         if supervisor.is_alive():supervisor.kill();supervisor.join()
+
+
+@pytest.mark.parametrize("kind", ["asr", "tts"])
+def test_idle_heartbeat_coalesces_writes_and_preserves_details(tmp_path, monkeypatch, kind):
+    local = replace(settings, data_dir=tmp_path / "data")
+    monkeypatch.setattr(db_module, "settings", local)
+    db_module.init_db()
+    clock = 0
+    writes = []
+
+    def save(*args, **kwargs):
+        writes.append(clock)
+        # Sample the first two writes per executor against SQLite.
+        if clock in (0, 15, 3614, 3629):
+            db_module.upsert_worker(*args, **kwargs)
+
+    monkeypatch.setattr(worker_module, "upsert_worker", save)
+    monkeypatch.setattr(worker_module.time, "monotonic", lambda: clock)
+    heartbeat = worker_module._IdleHeartbeat("worker", kind, 42)
+    heartbeat.publish(100, recovered_jobs=2)
+    revision = db_module.event_revision()
+    for clock in range(3601):
+        heartbeat.refresh_if_due()
+    assert writes == list(range(0, 3601, 15))
+    assert db_module.event_revision() == revision
+
+    clock = 3614
+    heartbeat.publish(101, recycled_after="resource recovery")
+    changed = db_module.event_revision()
+    assert changed != revision
+    for clock in range(3614, 3630):
+        heartbeat.refresh_if_due()
+    assert writes[-2:] == [3614, 3629]
+    assert db_module.event_revision() == changed

@@ -346,7 +346,8 @@ Replace the source with your saved WAV. `samples_equal` verifies identical decod
 用 `./service.sh diagnostics api` 查看本机记录，增加 `--json` 获得单行 JSON。Windows 使用 `service.cmd diagnostics api --json`。默认运行目录中的 `api.pid` 标识 API，`api-supervisor.json` 记录监督进程、启动代次和最近状态。重试次数按本次监督器生命周期累计。不要编辑这些文件或直接杀掉进程。使用 `stop api` 可以中止待执行的自动重启。
 
 - `starting`、`recovering` 表示正在启动或等待重试。恢复期间 worker 会继续处理已接受的任务。浏览器会话在 API 重启后失效，需要重新认证。先查询任务，重试提交时复用原始幂等键和请求。
-- `healthy` 表示最近一次健康检查成功。每 10 秒检查一次，连续 3 次失败记录 `unhealthy` 并告警。进程仍存活时不会强制重启。检查本机负载、端口和证书，再决定是否维护。
+- 首次就绪后每 10 秒探测一次，连续 3 次失败才从 `healthy` 切换到 `unhealthy` 并告警。`last_health` 记录最近保存的探测结果，失败和恢复立即写入。结果稳定时约每 5 分钟刷新一次，`last_health_at` 是该次已保存探测的时间。需要实时确认时请访问 `/api/v1/health`。API 进程仍存活时不会强制重启。检查本机负载、端口和证书，再决定是否维护。
+- ASR 和 TTS worker 空闲时约每 15 秒更新一次 `heartbeat_at`，任务运行期间保持约每秒更新。状态或执行进程变化立即记录。
 - `failed` 表示需要人工处理。检查最近一次退出、重试记录和监听端口。若后台 API 仍在但状态为 `supervisor_missing`，先确认是否由前台 `run` 管理。后台实例在确认没有正在上传或导入的工作并核实配置后可用 `restart api` 恢复监督，无需重启 worker。
 
 默认日志目录下的 `api-supervisor.log` 记录生命周期，`api.log` 记录 UTC 时间、进程号和请求路由模板，跳过健康探测。两者每份 20 MiB，保留 5 个历史文件。`api-native.log` 用于启动错误和底层崩溃堆栈，启动时检查轮转。诊断快照位于 `logs/diagnostics/`，每份不超过 1 MiB，写入时清理超过 30 天或最近 100 份之外的记录。每 5 秒采集一次进程和系统指标，快照最多回溯 10 分钟。日志仅供本机排障，分享前检查敏感内容。

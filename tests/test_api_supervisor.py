@@ -211,3 +211,57 @@ def test_invalid_supervisor_birth_time_cannot_authorize_stop(tmp_path, monkeypat
     monkeypatch.setattr(guard, 'terminate', lambda *args: pytest.fail('wrong process targeted'))
     assert guard.control('stop') == 0
     assert unrelated.is_running()
+
+
+def test_probe_cadence_and_snapshot_writes(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    supervisor = guard.Supervisor('test')
+    child = Mock(pid=123)
+    child.poll.return_value = None
+    proc = Mock()
+    proc.children.return_value = []
+    clock = 0.
+    snapshots = []
+    probes = []
+    events = []
+
+    def advance(seconds):
+        nonlocal clock
+        clock += seconds
+
+    def probe():
+        probes.append(clock)
+        return clock not in (3610, 3630, 3640, 3650)
+
+    def write(path, state):
+        if path == guard.STATE:
+            if clock in (3960, 3970):
+                raise OSError('metadata unavailable')
+            snapshots.append((clock, state['status'], state['last_health']))
+
+    monkeypatch.setattr(guard, 'PID', tmp_path / 'api.pid')
+    monkeypatch.setattr(guard.time, 'monotonic', lambda: clock)
+    monkeypatch.setattr(guard.time, 'sleep', advance)
+    monkeypatch.setattr(guard.psutil, 'Process', lambda pid: proc)
+    monkeypatch.setattr(supervisor, 'launch', lambda: child)
+    monkeypatch.setattr(supervisor, 'requested', lambda: clock > 3990)
+    monkeypatch.setattr(guard, 'sample', lambda _: {})
+    monkeypatch.setattr(guard, 'probe', probe)
+    monkeypatch.setattr(guard, 'write', write)
+    monkeypatch.setattr(guard, 'record', lambda _, event, **kw: events.append(event))
+    monkeypatch.setattr(guard, 'evidence', lambda *args, **kw: events.append('evidence'))
+    assert not supervisor.monitor()
+    assert probes == list(range(0, 4000, 10))
+    assert snapshots == [
+        (0, 'starting', 'pending'),
+        *((t, 'healthy', 'ok') for t in range(0, 3601, 300)),
+        (3610, 'healthy', 'failed'),
+        (3620, 'healthy', 'ok'),
+        (3630, 'healthy', 'failed'),
+        (3650, 'unhealthy', 'failed'),
+        (3660, 'healthy', 'ok'),
+        (3980, 'healthy', 'ok'),
+    ]
+    assert events.count('evidence') == 1
+    assert events.count('health_metadata_unavailable') == 1

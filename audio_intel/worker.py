@@ -30,6 +30,7 @@ WORKER_MONITOR_SECONDS = 0.10
 EXECUTOR_TERMINATE_SECONDS = 0.75
 EXECUTOR_KILL_SECONDS = 0.50
 WORKER_HEARTBEAT_SECONDS = 1.0
+IDLE_HEARTBEAT_SECONDS = 15.0
 EXECUTOR_RECYCLE_ATTRIBUTE = "_audio_intel_executor_recycle_reason"
 
 
@@ -390,6 +391,29 @@ def run(kind: str) -> None:
         _run(kind)
 
 
+class _IdleHeartbeat:
+    """Persist idle transitions immediately and repeat only the timestamp while idle."""
+
+    def __init__(self, worker_id: str, kind: str, worker_pid: int) -> None:
+        self.worker_id = worker_id
+        self.kind = kind
+        self.worker_pid = worker_pid
+        self.details: dict[str, Any] = {}
+        self.next_refresh = 0.0
+
+    def publish(self, executor_pid: int, **details: Any) -> None:
+        self.details = {"executor_pid": executor_pid, **details}
+        self._write()
+
+    def refresh_if_due(self) -> None:
+        if time.monotonic() >= self.next_refresh:
+            self._write()
+
+    def _write(self) -> None:
+        upsert_worker(self.worker_id, self.kind, self.worker_pid, "idle", details=self.details)
+        self.next_refresh = time.monotonic() + IDLE_HEARTBEAT_SECONDS
+
+
 def _run(kind: str) -> None:
     worker_pid = os.getpid()
     worker_id = f"{kind}-{socket.gethostname()}-{worker_pid}"
@@ -404,12 +428,10 @@ def _run(kind: str) -> None:
     _cleanup_stale_executor(kind)
     recovered = recover_stale(kind)
     process, connection = _spawn_executor(kind, worker_id, worker_pid)
-    upsert_worker(worker_id, kind, worker_pid, "idle", details={
-        "recovered_jobs": recovered, "executor_pid": process.pid,
-    })
+    idle = _IdleHeartbeat(worker_id, kind, worker_pid)
+    idle.publish(process.pid, recovered_jobs=recovered)
     current_job: dict[str, Any] | None = None
     next_heartbeat = 0.0
-    next_idle_heartbeat = 0.0
     remaining_processes: list[int] = []
     executor_dirty = False
     idle_since: float | None = None
@@ -445,7 +467,7 @@ def _run(kind: str) -> None:
                 executor_dirty = False
                 idle_since = None
                 diagnostics = None
-                upsert_worker(worker_id, kind, worker_pid, "idle", details={"executor_pid": process.pid})
+                idle.publish(process.pid)
 
             if current_job is None:
                 current_job = claim_job(kind, worker_id)
@@ -461,14 +483,9 @@ def _run(kind: str) -> None:
                             process, connection = _spawn_executor(kind, worker_id, worker_pid)
                             executor_dirty = False
                             idle_since = None
-                            upsert_worker(
-                                worker_id, kind, worker_pid, "idle",
-                                details={"executor_pid": process.pid},
-                            )
+                            idle.publish(process.pid)
                             continue
-                    if time.monotonic() >= next_idle_heartbeat:
-                        upsert_worker(worker_id, kind, worker_pid, "idle", details={"executor_pid": process.pid})
-                        next_idle_heartbeat = time.monotonic() + 5.0
+                    idle.refresh_if_due()
                     time.sleep(settings.worker_poll_seconds)
                     continue
                 idle_since = None
@@ -492,7 +509,7 @@ def _run(kind: str) -> None:
                         resource_budget = None
                         executor_dirty = False
                         idle_since = None
-                        upsert_worker(worker_id, kind, worker_pid, 'idle', details={'executor_pid': process.pid})
+                        idle.publish(process.pid)
                         continue
                     if completed.get("state") == "retrying":
                         _retire_executor(kind, process, connection)
@@ -513,8 +530,13 @@ def _run(kind: str) -> None:
                         process, connection = _spawn_executor(kind, worker_id, worker_pid)
                         executor_dirty = False
                         idle_since = None
-                        upsert_worker(worker_id, kind, worker_pid, "running" if current_job else "idle", current_job["id"] if current_job else None, details={"executor_pid": process.pid})
-                        if current_job is not None:
+                        if current_job is None:
+                            idle.publish(process.pid)
+                        else:
+                            upsert_worker(
+                                worker_id, kind, worker_pid, "running", current_job["id"],
+                                details={"executor_pid": process.pid},
+                            )
                             update_job(current_job["id"], error_code=None, error_message=None)
                             diagnostics = ExecutorDiagnostics(process.pid)
                             connection.send(current_job["id"])
@@ -525,10 +547,7 @@ def _run(kind: str) -> None:
                         current_job = None
                         executor_dirty = False
                         idle_since = None
-                        upsert_worker(
-                            worker_id, kind, worker_pid, "idle",
-                            details={"executor_pid": process.pid},
-                        )
+                        idle.publish(process.pid)
                         continue
                     recycle_reason = completed.get("recycle_reason")
                     if isinstance(recycle_reason, str) and recycle_reason:
@@ -537,18 +556,12 @@ def _run(kind: str) -> None:
                         current_job = None
                         executor_dirty = False
                         idle_since = None
-                        upsert_worker(
-                            worker_id, kind, worker_pid, "idle",
-                            details={
-                                "executor_pid": process.pid,
-                                "recycled_after": recycle_reason,
-                            },
-                        )
+                        idle.publish(process.pid, recycled_after=recycle_reason)
                         continue
                     current_job = None
                     executor_dirty = True
                     idle_since = None
-                    upsert_worker(worker_id, kind, worker_pid, "idle", details={"executor_pid": process.pid})
+                    idle.publish(process.pid)
                 continue
 
             current = get_job_control(current_job["id"])
@@ -577,7 +590,7 @@ def _run(kind: str) -> None:
                             resource_budget = None
                             executor_dirty = False
                             idle_since = None
-                            upsert_worker(worker_id, kind, worker_pid, 'idle', details={'executor_pid': process.pid})
+                            idle.publish(process.pid)
                             continue
                 if diagnostics is not None:
                     diagnostics.sample()
@@ -608,7 +621,7 @@ def _run(kind: str) -> None:
                     current_job = None
                     break
             if current_job is None:
-                upsert_worker(worker_id, kind, worker_pid, "idle", details={"executor_pid": process.pid})
+                idle.publish(process.pid)
                 continue
 
             _complete_cancelled_executor(kind, process, connection, current)
@@ -616,7 +629,7 @@ def _run(kind: str) -> None:
             current_job = None
             executor_dirty = False
             idle_since = None
-            upsert_worker(worker_id, kind, worker_pid, "idle", details={"executor_pid": process.pid})
+            idle.publish(process.pid)
     finally:
         try:
             connection.close()

@@ -208,6 +208,10 @@ The global job list and global SSE stream are summary-only. They never read or s
 
 ## Persistence and cleanup
 
+Minimizing unnecessary disk writes and SSD wear is a core design principle. Reuse artifacts, stream large outputs, keep caches within memory budgets and spill only as needed. Prefer incremental updates to repeated full serialization. Coalesce unchanged state between required checkpoints. Bound temporary files, logs and disk caches by size and lifetime. Preserve SQLite durability, recovery checkpoints, idempotency, backups, incident evidence and inference quality.
+
+尽量减少不必要的磁盘写入和 SSD 磨损是核心设计原则。优先复用已有文件、流式处理大数据，在内存预算内缓存，必要时落盘。优先增量更新，合并两次必要检查点之间的重复写入。限制临时文件、日志和磁盘缓存的大小及保留时间。保障 SQLite 持久性、故障恢复、幂等性、备份、故障诊断和推理质量。
+
 Default project-local runtime state:
 
 ```text

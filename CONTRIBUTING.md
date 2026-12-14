@@ -44,6 +44,8 @@ Model identity and revision come only from `audio_intel/model_manifest.json`. Do
 
 ## Verification
 
+Minimizing unnecessary disk writes and SSD wear is a core project principle. For recurring or high-volume writes, explain the purpose, frequency, size limits and retention policy in the change description. Compare write counts and bytes on equivalent workloads, including idle time for background services. Verify recovery and diagnostics after coalescing writes. See [persistence and cleanup](docs/ARCHITECTURE.md#persistence-and-cleanup).
+
 Run the checks relevant to every code change. Full pytest can initialize default settings: disabling dotenv alone does not isolate the database. Set all runtime paths for that test process; never rewrite the deployment `.env`.
 
 ```bash

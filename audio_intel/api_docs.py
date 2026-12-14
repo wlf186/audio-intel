@@ -1055,7 +1055,7 @@ FIELD_DESCRIPTIONS = {
     "updated_at": "最后更新时间（ISO 8601） / Last update time in ISO 8601 format",
     "started_at": "开始处理时间（ISO 8601） / Processing start time in ISO 8601 format",
     "finished_at": "终态时间（ISO 8601） / Terminal time in ISO 8601 format",
-    "heartbeat_at": "worker 最近心跳时间（ISO 8601） / Latest worker heartbeat in ISO 8601 format",
+    "heartbeat_at": "worker 最近心跳时间（ISO 8601），空闲时约每 15 秒刷新 / Latest worker heartbeat in ISO 8601 format, refreshed about every 15 seconds when idle",
     "processing_as_of": "累计处理耗时的基准时间 / Reference time for accumulated processing duration",
     "processing_seconds": "累计实际处理秒数，不含排队 / Accumulated processing seconds excluding queue wait",
     "duration": "音频时长，单位秒 / Audio duration in seconds",
