@@ -28,7 +28,6 @@ STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
 INLINE_TAGS = ('sup', 'sub')
 SCRIPT_SOURCE = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉', '01234567890123456789')
 ENGLISH = {
-    '进度范围': 'Progress scope', '本章': 'Chapter', '全书': 'Book',
     '跳到播放器': 'Skip to player', '章节目录': 'Chapter directory', '目录': 'Contents',
     '全文搜索': 'Search book', '缩小字号': 'Decrease text size', '恢复默认字号': 'Reset text size',
     '放大字号': 'Increase text size', ' 段 · ': ' sections · ', '解析版本 ': 'Extraction version ',
@@ -40,6 +39,7 @@ ENGLISH = {
     '回听 10 秒': 'Back 10 seconds', '播放倍速': 'Playback speed', '倍速 ': 'Speed ',
     '更多': 'More', '恢复 1.0×': 'Reset to 1.0×', '慢放时让声音更低沉': 'Lower pitch at slower speeds',
     '上一片段': 'Previous cue', '重播本片段': 'Replay cue', '下一片段': 'Next cue',
+    '10 秒': '10s', '倍速': 'Speed',
     '返回跳播前': 'Undo jump', '关闭': 'Close',
 }
 
@@ -375,7 +375,7 @@ class Book:
         title = sections[0]['title'] if single else self.title
         if reading_only:
             title += ' · ' + localize('参考资料', locale)
-        js = (ASSETS/'book.js').read_text(encoding='utf-8')
+        js = '\n'.join((ASSETS/name).read_text(encoding='utf-8') for name in ('stream.js', 'book.js'))
         css = stylesheet() + (ASSETS/'book.css').read_text(encoding='utf-8')
         digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
         media = "'self'" if online else "data: blob:"
@@ -548,23 +548,27 @@ class Book:
         controls = localize("""</main>
 <footer>
 <div class="now">
-<span id="status" role="status">
-</span>
-<button id="follow" hidden>回到正在朗读</button>
-</div>
-<div class="timeline">
-<div id="scope" role="group" aria-label="进度范围" hidden>
-<button id="chapter-mode" aria-pressed="true">本章</button>
-<button id="book-mode" aria-pressed="false">全书</button>
+<span id="status" role="status"></span>
+<button id="scope" hidden>
+<span id="scope-name"></span><time></time>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4M20 16H4l4 4"/></svg>
+</button>
 </div>
 <input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置">
-<time></time>
-</div>
 <div class="buttons">
-<button id="play">开始听</button>
-<button id="back">回听 10 秒</button>
-<button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">倍速 1.0×</button>
-<button id="more" aria-expanded="false">更多</button>
+<button id="play">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path class="start" d="M6 4l13 8-13 8z"/><path class="pause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+<span id="play-label">开始听</span></button>
+<button id="back" aria-label="回听 10 秒" title="回听 10 秒">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7"/></svg>10 秒</button>
+<button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">
+<span id="rate"></span><span class="wide">倍速</span>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+<button id="follow" hidden aria-label="回到正在朗读" title="回到正在朗读">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+<span class="wide">回到正在朗读</span></button>
+<button id="more" aria-expanded="false" aria-controls="extras" aria-label="更多" title="更多">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
 </div>
 <div id="speed-panel" hidden>
 <label for="speed">播放倍速</label>

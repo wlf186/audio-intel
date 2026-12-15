@@ -13,7 +13,7 @@
   const key = 'audio-intel:book:1:' + document.body.dataset.book +
     (document.body.dataset.single === '1' ? ':' + sections[0].dataset.id : '')
   let objectUrl
-  let index = -1, revision = 0, current, picked, returning, following = true, lastSave = 0
+  let index = -1, revision = 0, current, picked, returning, following = true, lastSave = Date.now()
   let cues = [], resume, chosenStart, finished = false
   try { resume = JSON.parse(localStorage.getItem(key)) } catch {}
   function clock(t){
@@ -28,8 +28,25 @@
   for(const length of lengths)offsets.push(Math.round((offsets.at(-1)+length)*1000)/1000)
   const available=lengths.length>1 && lengths.every(n=>Number.isFinite(n)&&n>0)
   let whole=available && resume?.whole===true, dragging=false
-  el('scope').hidden=!available
-  const snapshot = () => ({id:sections[index]?.dataset.id, time:audio.currentTime, ended:finished, speed:Number(el('speed').value)})
+  const scope=el('scope')
+  if(available)scope.hidden=false
+  else scope.replaceWith(remaining)
+  let stream, prepared, lastStored, intent=0
+  let Source=null
+  if(available && el('audio0')){
+    for(const type of [window.MediaSource,window.ManagedMediaSource]){
+      try{if(type?.isTypeSupported?.('audio/mpeg')){Source=type;break}}catch{}
+    }
+  }
+  function localTime(){
+    if(!audio.readyState)return pendingTime
+    return Math.max(0,audio.currentTime-(stream?.start(index)??0))
+  }
+  function snapshot(){
+    const i=stream && audio.readyState?stream.chapter(audio.currentTime):index
+    const time=i===index?localTime():audio.currentTime-stream.start(i)
+    return {id:sections[i]?.dataset.id,time,ended:finished,speed:Number(speed.value)}
+  }
   const speed = el('speed')
   let font = Number.isInteger(resume?.font) ? Math.max(80,Math.min(200,resume.font)) : 100
   speed.value = Number.isFinite(resume?.speed) ? Math.round(resume.speed*10)/10 : 1
@@ -41,7 +58,8 @@
     if(audio.defaultPlaybackRate!==rate)audio.defaultPlaybackRate=rate
     if(audio.playbackRate!==rate)audio.playbackRate=rate
     if('preservesPitch' in audio)audio.preservesPitch=!(rate<1 && pitch.checked)
-    el('speed-toggle').textContent=label('倍速 ','Speed ')+rate.toFixed(1)+'×'
+    el('rate').textContent=rate.toFixed(1)+'×'
+    el('speed-toggle').setAttribute('aria-label',label('倍速 ','Speed ')+el('rate').textContent)
     speed.setAttribute('aria-valuetext',rate.toFixed(1)+label('倍','×'))
   }
   function applyFont(){
@@ -51,7 +69,11 @@
     el('smaller').disabled=font<=80
   }
   function persist(state){
-    try { localStorage.setItem(key,JSON.stringify({...state,whole,speed:Number(speed.value),font,lowerPitch:pitch.checked})) } catch {}
+    const value=JSON.stringify({...state,whole,speed:Number(speed.value),font,lowerPitch:pitch.checked})
+    if(value===lastStored)return
+    lastStored=value
+    lastSave=Date.now()
+    try { localStorage.setItem(key,value) } catch {}
   }
   function preferences(){persist(index>=0 && audio.readyState ? snapshot() : resume)}
   for(const [id,delta] of [['smaller',-10],['larger',10],['font-reset',0]]){
@@ -64,9 +86,12 @@
     const state = snapshot()
     resume=state
     persist(state)
-    lastSave = Date.now()
   }
-  const message = value => { el('status').textContent = value }
+  function message(value,error=false){
+    el('status').textContent=value
+    el('status').classList.toggle('error',error)
+  }
+  message(sections[0].dataset.title)
   function reveal(node) {
     node = el(node.dataset.picture) || node
     const box = node.getBoundingClientRect()
@@ -93,15 +118,18 @@
     return low-1
   }
   function displayTime(value,total){
-    remaining.textContent=label('剩余 ','Remaining ')+clock(Math.max(0,total-value)/Number(speed.value))
+    const left=clock(Math.max(0,total-value)/Number(speed.value))
+    remaining.textContent=available?label(left,left+' left'):label('剩余 ','Remaining ')+left
+    seek.style.setProperty('--progress',(100*value/total)+'%')
     seek.setAttribute('aria-valuetext',clock(value)+' / '+clock(total))
   }
   function progress(i,t){
-    const duration=index===i && audio.readyState && Number.isFinite(audio.duration)?audio.duration:lengths[i]
+    const duration=!stream && index===i && audio.readyState && Number.isFinite(audio.duration)?audio.duration:lengths[i]
     const total=whole?offsets.at(-1):duration
     seek.disabled=!(total>0)
     if(seek.disabled){
       remaining.textContent=''
+      seek.style.setProperty('--progress','0%')
       seek.value=seek.max=0
       seek.removeAttribute('aria-valuetext')
       return
@@ -119,17 +147,24 @@
   }
   function mode(bookMode){
     whole=bookMode
-    el('chapter-mode').setAttribute('aria-pressed',String(!whole))
-    el('book-mode').setAttribute('aria-pressed',String(whole))
+    if(available){
+      el('scope-name').textContent=whole?label('全书剩余','Book'):label('本章剩余','Chapter')
+      scope.title=whole?label('切换到本章进度','Show chapter progress'):label('切换到全书进度','Show book progress')
+      scope.setAttribute('aria-description',scope.title)
+    }
     seek.setAttribute('aria-label',whole?label('全书播放位置','Book playback position'):label('播放位置','Playback position'))
     refresh()
   }
-  el('chapter-mode').onclick=()=>{mode(false);preferences()}
-  el('book-mode').onclick=()=>{mode(true);preferences()}
+  scope.onclick=()=>{mode(!whole);preferences()}
   mode(whole)
   function sync() {
     if(index < 0) return
-    const t = audio.readyState ? audio.currentTime : pendingTime
+    if(stream && audio.readyState){
+      const i=stream.chapter(audio.currentTime)
+      if(i!==index)select(i)
+      stream.pump()
+    }
+    const t=localTime()
     const times = starts[index]
     const pos = cueIndex(times,t)
     el('prev').disabled = index===0 && pos<=0
@@ -146,28 +181,38 @@
       }
     }
     if(!dragging) progress(index,t)
-    if(Date.now()-lastSave>5000) save()
-  }
-  async function play(){
-    try { await audio.play() } catch(e){ if(e.name!=='AbortError') message(label('播放未开始，请点播放重试。','Playback could not start. Press Play to try again.')) }
-  }
-  function open(i,time=0,start=true,follow=true){
-    if(i<0 || i>=sections.length)return
-    following=follow
-    el('follow').hidden=follow
-    if(follow){pinned=true;markChapter(i)}
-    pendingTime=time
-    if(i===index){
-      finished=false
-      if(audio.readyState)audio.currentTime=time
-      if(start)void play()
-      sync()
-      return
+    if(!audio.paused && Date.now()-lastSave>=30000)save()
+    if(!stream && !audio.paused && audio.duration-t<45 && prepared!==false){
+      try{prepareNext()}catch{prepared=false}
     }
-    save()
-    const token=++revision
-    audio.onpause=null
-    audio.pause()
+  }
+  // On browsers without MP3 streaming, prepare at most 4 MiB of the next
+  // chapter, one block per timeupdate. Never persist the decoded bytes.
+  function prepareNext(){
+    const node=el('audio'+(index+1))
+    if(!node)return
+    if(!prepared)prepared={node,input:embeddedAudio(node),parts:[],pos:0}
+    if(prepared.pos<prepared.input.length && prepared.parts.length<21){
+      prepared.parts.push(prepared.input.read(prepared.pos,262144))
+      prepared.pos+=262144
+    }
+  }
+  async function play(automatic=false){
+    const request=++intent
+    try{await audio.play()}catch(e){
+      if(request!==intent || audio.ended)return
+      if(automatic && e.name==='AbortError' && audio.paused && !audio.error){
+        // Never resume a user pause or a source superseded by a later seek.
+        setTimeout(()=>{if(intent===request && audio.paused && !audio.error)void play()},150)
+        return
+      }
+      el('play').classList.remove('playing')
+      el('play-label').textContent=label('继续','Resume')
+      message(label('播放未开始，请点播放重试。','Playback could not start. Press Play to try again.'),true)
+    }
+  }
+  function select(i){
+    if(following){pinned=true;markChapter(i)}
     document.querySelectorAll('.active,.listening').forEach(n=>n.classList.remove('active','listening'))
     index=i
     finished=false
@@ -180,27 +225,78 @@
     el('restart').disabled=false
     links[i]?.classList.add('listening')
     message(sections[i].dataset.title+(cues.length?'':label(' · 本段支持按时间定位',' · Seek by time')))
-    const embedded=el('audio'+i)
-    if(objectUrl) URL.revokeObjectURL(objectUrl)
-    objectUrl=null
-    if(embedded){
-      const encoded=embedded.textContent, parts=[]
-      for(let pos=0;pos<encoded.length;pos+=262144){
-        const binary=atob(encoded.slice(pos,pos+262144))
-        parts.push(Uint8Array.from(binary,c=>c.charCodeAt(0)))
-      }
-      objectUrl=URL.createObjectURL(new Blob(parts,{type:'audio/mpeg'}))
+  }
+  function open(i,time=0,start=true,follow=true,automatic=false,force=false){
+    if(i<0 || i>=sections.length)return
+    following=follow
+    el('follow').hidden=follow
+    pendingTime=time
+    finished=false
+    if(!force && i===index && (!stream || stream.contains(i,time))){
+      if(follow){pinned=true;markChapter(i)}
+      if(audio.readyState)audio.currentTime=time+(stream?.start(i)??0)
+      if(start && audio.paused)void play()
+      sync()
+      return
     }
+    const token=++revision
+    intent++
+    stream?.close()
+    stream=null
+    audio.onpause=null
+    el('play').classList.remove('playing')
+    audio.pause()
+    select(i)
+    const embedded=el('audio'+i)
+    if(objectUrl)URL.revokeObjectURL(objectUrl)
+    objectUrl=null
+    if(Source){
+      try{
+        stream=bookStream(audio,Source,lengths,i,time,()=>{
+          if(token===revision)fallback()
+        })
+        objectUrl=stream.url
+      }catch{Source=null}
+    }
+    if(embedded && !stream){
+      const cached=prepared?.node===embedded?prepared:null
+      const parts=cached?.parts??[]
+      const input=cached?.input??embeddedAudio(embedded)
+      try{
+        for(let pos=cached?.pos??0;pos<input.length;pos+=262144)parts.push(input.read(pos,262144))
+        objectUrl=URL.createObjectURL(new Blob(parts,{type:'audio/mpeg'}))
+      }catch{
+        prepared=null
+        audio.removeAttribute('src')
+        audio.load()
+        showAudioError()
+        return
+      }
+    }
+    prepared=null
+    if('disableRemotePlayback' in audio)audio.disableRemotePlayback=!!stream && Source===window.ManagedMediaSource
     audio.src=objectUrl||sections[i].dataset.src
     applyRate()
     audio.onloadedmetadata=()=>{
       if(token!==revision)return
-      audio.currentTime=Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
+      const target=pendingTime+(stream?.start(i)??0)
+      if(target>0)audio.currentTime=stream?target:Math.min(target,audio.duration||target)
       sync()
     }
-    audio.onpause=()=>{el('play').textContent=finished?label('重听','Replay'):label('继续','Resume');save()}
+    audio.onpause=()=>{
+      if(audio.ended || !audio.paused)return
+      intent++
+      el('play').classList.remove('playing')
+      el('play-label').textContent=label('继续','Resume')
+      save()
+    }
     sync()
-    if(start)void play()
+    if(start)void play(automatic)
+  }
+  function fallback(){
+    Source=null
+    const time=audio.readyState?localTime():pendingTime
+    open(index,time,!audio.paused,following,false,true)
   }
   function restore(state){
     const i=sections.findIndex(s=>s.dataset.id===state?.id)
@@ -213,7 +309,7 @@
   }
   function jump(i,t){if(index>=0){returning=snapshot();el('undo').disabled=false}open(i,t)}
   if(resume && sections.some(s=>s.dataset.id===resume.id)){
-    el('play').textContent=resume.ended ? label('重听','Replay') : label('继续 ','Resume ')+clock(resume.time)
+    el('play-label').textContent=resume.ended ? label('重听','Replay') : label('继续 ','Resume ')+clock(resume.time)
     message(sections.find(s=>s.dataset.id===resume.id).dataset.title)
   }
   el('play').onclick=()=>{
@@ -222,13 +318,42 @@
       else if(!restore(resume))open(0)
     } else if(finished)open(index)
     else if(audio.paused)void play()
-    else audio.pause()
+    else {intent++;audio.pause()}
   }
-  audio.onplay=()=>{el('play').textContent=label('暂停','Pause')}
+  audio.onplay=()=>{
+    el('play').classList.add('playing')
+    el('play-label').textContent=label('暂停','Pause')
+    if(el('status').classList.contains('error'))message(sections[index].dataset.title)
+  }
   audio.ontimeupdate=audio.onseeked=sync
-  audio.onended=()=>{if(index+1<sections.length)open(index+1,0,true,following);else{finished=true;sync();el('play').textContent=label('重听','Replay');save()}}
-  audio.onerror=()=>message(label('音频无法播放，请重新打开文件或下载当前分段。','Audio unavailable. Reopen the file or download this section again.'))
-  el('back').onclick=()=>{if(index>=0)audio.currentTime=Math.max(0,audio.currentTime-10)}
+  audio.onended=()=>{
+    if(!audio.ended)return
+    sync()
+    if(index+1<sections.length)open(index+1,0,true,following,true)
+    else{
+      finished=true
+      el('play').classList.remove('playing')
+      el('play-label').textContent=label('重听','Replay')
+      sync()
+      save()
+    }
+  }
+  audio.onwaiting=()=>stream?.pump()
+  audio.onerror=()=>{if(audio.error)stream?fallback():showAudioError()}
+  function showAudioError(){message(label('音频无法播放，请重新打开文件或下载当前分段。','Audio unavailable. Reopen the file or download this section again.'),true)}
+  el('back').onclick=()=>{if(index>=0)open(index,Math.max(0,localTime()-10),!audio.paused,following)}
+  if(navigator.mediaSession){
+    const actions={
+      play:()=>{if(audio.paused)el('play').click()},
+      pause:()=>{intent++;audio.pause()},
+      seekbackward:()=>el('back').click(),
+      nexttrack:()=>open(index+1,0,!audio.paused,following),
+      previoustrack:()=>open(index-1,0,!audio.paused,following)
+    }
+    for(const [action,handler] of Object.entries(actions)){
+      try{navigator.mediaSession.setActionHandler(action,handler)}catch{}
+    }
+  }
   seek.oninput=()=>{
     dragging=true
     displayTime(Number(seek.value),Number(seek.max))
@@ -243,7 +368,7 @@
     const time=whole?value-offsets[i]:value
     const playing=!audio.paused
     open(i,time,playing,following)
-    if(!playing)el('play').textContent=label('继续','Resume')
+    if(!playing)el('play-label').textContent=label('继续','Resume')
   }
   const panel=el('speed-panel')
   el('speed-toggle').onclick=()=>{
@@ -264,7 +389,7 @@
   function move(direction){
     if(index<0)return
     const times=starts[index]
-    const pos=cueIndex(times,audio.readyState?audio.currentTime:pendingTime)
+    const pos=cueIndex(times,localTime())
     if(direction===0){open(index,times[Math.max(0,pos)]??0);return}
     const target=times[pos+direction]
     if(target!==undefined){open(index,target);return}
@@ -277,7 +402,7 @@
   el('next').onclick=()=>move(1)
   el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;const node=sections[index]?.querySelector('.active')||sections[index];(el(node?.dataset.picture)||node)?.scrollIntoView({block:'center'})}
   el('undo').onclick=()=>{restore(returning);el('undo').disabled=true}
-  el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden));save()}
+  el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden))}
   const nav = el('toc')
   const mobile = matchMedia('(max-width:1199px)')
   function menu(show){
@@ -320,7 +445,7 @@
       const cue=target.closest('[data-at]') || cues.find(node=>target.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING)
       chosenStart=target===sections[i]&&resume?.id===sections[i].dataset.id ? undefined :
         {index:i,time:cue?Number(cue.dataset.at):0}
-      el('play').textContent=chosenStart ? label('从这里听','Listen here') : label('继续 ','Resume ')+clock(resume.time)
+      el('play-label').textContent=chosenStart ? label('从这里听','Listen here') : label('继续 ','Resume ')+clock(resume.time)
       message(sections[i].dataset.title)
       refresh()
     }

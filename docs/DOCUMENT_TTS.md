@@ -209,9 +209,19 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 在成功的文档任务中点击「打开有声书」即可在线听读。下载完整 HTML 可离线跨段连播，分段 HTML ZIP 中每个文件都含本段音频，当前分段也可单独下载。手机需使用支持脚本和音频播放的浏览器打开文件。长书可解压 ZIP 后逐章打开。删除任务后在线页失效，已下载文件仍可独立使用。新合成分段使用采样边界高亮，历史录音支持章节定位。续听位置和倍速保存在当前浏览器的本地存储，清除网站数据会清除进度。「更多」可直接跳到上一片段、重播本片段或跳到下一片段。整书可跨章节跳转，缺少时间索引的历史录音按章跳转。
 
-多章有声书可在进度条旁切换「本章」和「全书」。全书进度覆盖本次合成的音轨，跳过仅阅读章节。拖动可跨章定位，剩余收听时间随倍速更新。首次默认本章，选择随续听位置保存在当前浏览器本地存储中，清除网站数据后恢复默认。单章文件及缺少有效章节时长的历史任务只显示本章进度。重新打开在线阅读器或重新下载完整 HTML 即可使用。
+多章有声书点击章节名右侧的「本章剩余」或「全书剩余」即可切换进度条和剩余时间的范围，播放不会中断。全书进度覆盖本次合成的音轨，跳过仅阅读章节。拖动可跨章定位，剩余收听时间随倍速更新。首次默认本章，选择随续听位置保存在当前浏览器本地存储中，清除网站数据后恢复默认。单章文件及缺少有效章节时长的历史任务只显示本章进度。重新打开在线阅读器或重新下载完整 HTML 即可使用。
 
-The Chapter and Book selector switches both the seek bar and the speed-adjusted time remaining. Book mode seeks across narrated chapters. The reader stores this preference with the resume position in local storage, defaulting to Chapter.
+Click the remaining time next to the chapter title to switch the seek bar and speed-adjusted time between Chapter and Book. Book mode seeks across narrated chapters. The reader stores this preference with the resume position in local storage, defaulting to Chapter.
+
+### 手机离线连播与续听 / Mobile offline playback
+
+将原版或轻量版完整 HTML 保存到手机本地，用允许脚本和音频播放的浏览器打开。文件内已包含播放器、正文和音频，播放无需联网。支持 MP3 连续缓冲的浏览器按需准备后续音频，换章时沿用同一个播放源。通常向前缓冲约 120 秒，保留约 30 秒已播音频，空间不足时缩小缓冲。部分 iPhone 浏览器使用 Managed Media Source 时会禁用远程播放。浏览器不支持或初始化失败时自动改为逐章播放，最多提前准备下一章的 4 MiB 数据。锁屏、省电策略、系统回收页面或其他应用接管声音仍可能中断播放，此时回到页面点「继续」。重新下载完整 HTML 即可更新旧书，无需重新合成。
+
+播放器不改写下载的 HTML，也不主动将音频保存到浏览器持久存储。浏览器仍可能自行使用临时文件。正常播放约每 30 秒保存一次简短的续听记录，暂停、修改偏好、切到后台、离开页面或整书播完时也会尝试保存，跳过相同记录。每小时定期保存约 120 次，另计操作和退出。系统强制关闭可能丢失最近的位置。本地文件的存储权限因浏览器而异，移动或重命名文件、换浏览器、无痕浏览或清除网站数据可能影响续听。
+
+Complete HTML files include all audio for offline playback. Compatible browsers buffer across chapters with a single media source. Others fall back to chapter playback. Managed Media Source can disable remote playback. Device suspension and audio interruptions may require Resume. Playback saves a small local position record about every 30 seconds and on pause, preference changes, hiding, exit or completion when storage is available. Identical records are skipped. Browser-managed temporary storage may still be used.
+
+### 阅读操作 / Reading controls
 
 阅读器支持全文搜索、插图放大、目录定位和打印。使用 Tab 可跳到播放器或进入每章的朗读片段，再用方向键在片段间移动。选择目录中的一章后，可从所选位置开始播放。听完整本后，播放器提供「重听」。整本 HTML 和分章 ZIP 的预计大小包含文字、图片和内嵌音频。
 
