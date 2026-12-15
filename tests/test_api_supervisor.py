@@ -52,6 +52,9 @@ def test_recover_and_stop_during_backoff(instance, tmp_path):
     command, wait, _, url = instance
     command('start')
     first = wait('healthy')
+    assert psutil.Process(first['api']).ppid() == first['supervisor']
+    startup = json.loads((tmp_path / 'LOG/api.log').read_text(encoding='utf-8').splitlines()[0])
+    assert startup['event'] == 'startup' and startup['pid'] == first['api']
     with httpx.Client(trust_env=False) as client:
         assert client.get(url + '/system?secret=do-not-log').status_code == 200
         assert client.get(url + '/jobs/private-name').status_code == 404
@@ -115,13 +118,17 @@ def test_retry_limit_with_fake_clock(monkeypatch):
     assert delays == ['starting', 2, 5, 15, 'failed']
 
 
-def test_signal_and_oom_evidence(monkeypatch):
-    monkeypatch.setattr(guard, 'WINDOWS', False)
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX signal numbers')
+def test_signal_and_oom_evidence():
     assert guard.exit_details(-9, 0, 1)['possible_oom']
     for code, before, after in [(-9, None, 3), (-9, 3, 3), (-11, 3, 4)]:
         assert not guard.exit_details(code, before, after)['possible_oom']
+
+
+def test_windows_exit_evidence(monkeypatch):
     monkeypatch.setattr(guard, 'WINDOWS', True)
     assert guard.exit_details(-1073741819, None, None)['windows_status'] == '0xC0000005'
+    assert not guard.exit_details(-9, 0, 1)['possible_oom']
 
 
 def test_retention_and_identity(tmp_path, monkeypatch):

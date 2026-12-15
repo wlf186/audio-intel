@@ -39,6 +39,17 @@ WINDOWS = os.name == 'nt'
 DETACH = dict(creationflags=subprocess.CREATE_NO_WINDOW) if WINDOWS else dict(start_new_session=True)
 
 
+def launch_python(args: list[str], *, env: dict[str, str] | None = None, **streams) -> subprocess.Popen:
+    # Match multiprocessing on Windows. A venv redirector would give us the
+    # launcher's PID instead of the process serving requests and writing logs.
+    executable = sys.executable
+    if WINDOWS and sys.prefix != sys.base_prefix:
+        executable = sys._base_executable
+        env = dict(os.environ if env is None else env, __PYVENV_LAUNCHER__=sys.executable)
+    return subprocess.Popen([executable, *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                            **streams, **DETACH)
+
+
 def read(path: Path = STATE) -> dict:
     try:
         obj = json.loads(path.read_text(encoding='utf-8'))
@@ -229,7 +240,7 @@ class Supervisor:
             if not WINDOWS:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((cfg.host, cfg.port))
-        cmd = [sys.executable, '-m', 'uvicorn', 'audio_intel.api:app', '--host', cfg.host,
+        cmd = ['-m', 'uvicorn', 'audio_intel.api:app', '--host', cfg.host,
                '--port', str(cfg.port), '--no-access-log', '--workers', '1']
         if cfg.protocol == 'https':
             cmd.extend(['--ssl-certfile', str(cfg.tls_cert_file), '--ssl-keyfile', str(cfg.tls_key_file)])
@@ -244,8 +255,7 @@ class Supervisor:
         except OSError:
             stream = open(os.devnull, 'ab')
         with stream as output:
-            return subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=output, stderr=subprocess.STDOUT, **DETACH)
+            return launch_python(cmd, env=env, stdout=output, stderr=subprocess.STDOUT)
 
     def monitor(self) -> bool:
         before = oom_kills()
@@ -397,9 +407,8 @@ def control(action: str) -> int:
     if owner or api:
         raise RuntimeError('API already managed or recovering')
     generation = uuid.uuid4().hex
-    process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'serve', generation],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               cwd=ROOT, **DETACH)
+    process = launch_python([str(Path(__file__).resolve()), 'serve', generation],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 24
     while process.poll() is None and time.monotonic() < deadline:
         state = read()
@@ -409,6 +418,15 @@ def control(action: str) -> int:
             return 0
         time.sleep(.1)
     if process.poll() is None:
+        if state.get('generation') == generation and state.get('status') == 'healthy':
+            try:
+                candidate = psutil.Process(state['api'])
+                record(LOG, event='startup_identity_mismatch',
+                       created_matches=abs(candidate.create_time() - state['api_created']) < .01,
+                       cwd_matches=Path(candidate.cwd()).resolve() == ROOT,
+                       command_matches=candidate.cmdline()[1:4] == ['-m', 'uvicorn', 'audio_intel.api:app'])
+            except (psutil.Error, OSError, KeyError, ValueError, TypeError):
+                pass
         write(STOP, dict(generation=generation))
         process.wait(timeout=22)
     raise RuntimeError('See api-supervisor.log and api-native.log')
