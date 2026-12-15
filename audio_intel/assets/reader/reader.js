@@ -69,7 +69,10 @@
   let feedbackTimer
   for(const button of document.querySelectorAll('[data-copy-version]')){
     button.onclick=async()=>{
-      const text=transcriptText(button.dataset.copyVersion)
+      const body=transcriptText(button.dataset.copyVersion)
+      const stamp=get('source-time')
+      const original=button.dataset.copyVersion==='original'||button.dataset.original==='1'
+      const text=body && original && stamp ? stamp.textContent+'\n\n'+body : body
       const en=document.documentElement.lang==='en-US'
       const status=get('copy-status')
       clearTimeout(feedbackTimer)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -67,6 +68,10 @@ def submit(args: argparse.Namespace) -> None:
     else:
         state = {'file': identity, 'create_key': uuid.uuid4().hex, 'job_key': uuid.uuid4().hex,
                  'parameters': {'language': args.language, 'compute_device': args.device, **({'voiceprint_group_ids': args.voiceprint_group} if getattr(args, 'voiceprint_group', None) else {})}}
+        stat = source.stat()
+        for key, timestamp in [('modified', stat.st_mtime), ('created', getattr(stat, 'st_birthtime', None))]:
+            if timestamp and timestamp > 0:
+                state['parameters'][f'source_{key}_at'] = datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec='seconds')
         if getattr(args, 'optimize', None):
             state['parameters']['optimization_after_transcription'] = {'rewrite_mode': args.optimize, 'analyze_topics': args.analyze_topics}
         controls = {key: getattr(args, argument) for key, argument in (

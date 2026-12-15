@@ -129,6 +129,7 @@ def test_video_end_to_end_edit_pdf_and_idempotency(client,local,tmp_path):
     item=upload(client,data)
     controls={'min_change_percent':4,'min_stable_seconds':1.5}
     body={'upload_id':item['id'],'compute_device':'cpu','use_voiceprint_library':False,'video_scene_detection':controls}
+    body['source_modified_at']='2024-03-02T09:08:07-05:00'
     headers={'Idempotency-Key':'video-job-0001'}
     response=client.post('/api/v1/asr/video-jobs',json=body,headers=headers)
     assert response.status_code==202,response.text
@@ -147,6 +148,7 @@ def test_video_end_to_end_edit_pdf_and_idempotency(client,local,tmp_path):
     assert video['scene_detection']==controls
     root='/api/v1/jobs/'+job['id']
     document = client.post(root+'/transcript-export',json={})
+    assert '文件修改时间：2024-03-02 09:08:07 UTC-05:00' in document.text
     assert document.content.startswith(b'<!doctype html>')
     assert document.headers['content-type'].startswith('text/html')
     assert client.head(root+'/transcript.pdf').status_code == 410
@@ -371,3 +373,36 @@ def test_video_strength_snapshot_validation_and_replay(client, local, tmp_path):
     replay_body = {k: v for k, v in body.items() if not k.endswith('_strength')}
     assert client.post('/api/v1/asr/video-jobs', json=replay_body, headers=headers).status_code == 200
     assert client.post('/api/v1/asr/video-jobs', json={**body, 'background_denoise_strength': 0}, headers=headers).status_code == 409
+
+
+def test_file_time_contract(client, tmp_path):
+    from audio_intel.recording_time import source_time
+
+    headers = {'Idempotency-Key': 'audio-file-date-1234'}
+    url = '/api/v1/asr/jobs'
+    fields = {'compute_device': 'cpu', 'source_created_at': '2024-03-02T09:08:07+05:30'}
+    files = {'file': ('voice.wav', b'bad tags')}
+    def submit(**overrides):
+        return client.post(url, headers=headers, data={**fields, **overrides}, files=files)
+
+    assert submit(source_created_at='2024-02-31T09:08:07Z').status_code == 422
+    response = submit()
+    assert response.status_code == 202
+    assert submit().status_code == 200
+    assert submit(source_created_at='2024-03-02T09:08:08Z').status_code == 409
+    job = response.json()
+    path = Path(job['request']['input_path'])
+    root = path.parent.parent
+    assert source_time(job, root, False) == '文件创建时间：2024-03-02 09:08:07 UTC+05:30'
+    del job['request']['source_created_at']
+    assert source_time(job, root, True).startswith('Job submitted: ')
+    with av.open(str(path), 'w') as media:
+        media.metadata['date'] = '2022-03-02T09:08:07-04:00'
+        stream = media.add_stream('pcm_s16le', rate=16000)
+        stream.layout = 'mono'
+        frame = av.AudioFrame.from_ndarray(np.zeros((1, 1600), dtype='int16'), format='s16', layout='mono')
+        frame.sample_rate = 16000
+        for packet in stream.encode(frame):
+            media.mux(packet)
+    job['request'].update(fields)
+    assert source_time(job, root, True) == 'Recorded: 2022-03-02 09:08:07 UTC-04:00'

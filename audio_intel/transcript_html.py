@@ -253,6 +253,9 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
     copy_label = tr('复制原文', 'Copy original') if original else tr('复制优化稿', 'Copy draft')
     if result.get('guide_view') == 'overview':
         copy_label = tr('复制导读', 'Copy guide')
+    stamp = escape(result.get('_source_time', ''))
+    stamp_html = f'<span id="source-time">{stamp}</span>' if stamp else ''
+    copy_original = int(original and result.get('guide_view') != 'overview')
     secondary = (f'<button data-copy-version="original">{tr("复制原文","Copy original")}</button>'
                  if result.get('text_version') == 'comparison' else '')
     add(f'''<!doctype html><html lang="{locale}"><head>
@@ -266,8 +269,8 @@ def render(title: str, result: dict, output_dir: Path, locale: str = 'zh-CN') ->
 <button id="find" aria-expanded="false" aria-controls="searchbox">{search_icon}{tr("搜索","Search")}</button>
 <div id="searchbox">{search_icon}<input id="query" type="search" aria-label="{tr("搜索文稿","Search transcript")}" placeholder="{tr("搜索文稿","Search transcript")}">
 <output id="count"></output><button id="prev" hidden aria-label="{tr("上一处","Previous match")}">↑</button><button id="next" hidden aria-label="{tr("下一处","Next match")}">↓</button></div>
-<button id="copy" data-copy-version="primary">{copy_label}</button>{summary_control}<button id="more" aria-expanded="false" aria-controls="options">··· {tr("更多","More")}</button><div id="options" hidden>{secondary}<button id="print">{print_icon}{tr("打印","Print")}<span> / {tr("另存为 PDF","Save as PDF")}</span></button></div></div>
-<output id="copy-status" role="status"></output><dialog id="copy-manual"><label>{tr("请手动复制已选文字","Copy the selected text manually")}<textarea readonly></textarea></label><button>{tr("关闭","Close")}</button></dialog><div class="masthead"><h1>{title}</h1><small>{version}{duration}</small></div>
+<button id="copy" data-original="{copy_original}" data-copy-version="primary">{copy_label}</button>{summary_control}<button id="more" aria-expanded="false" aria-controls="options">··· {tr("更多","More")}</button><div id="options" hidden>{secondary}<button id="print">{print_icon}{tr("打印","Print")}<span> / {tr("另存为 PDF","Save as PDF")}</span></button></div></div>
+<output id="copy-status" role="status"></output><dialog id="copy-manual"><label>{tr("请手动复制已选文字","Copy the selected text manually")}<textarea readonly></textarea></label><button>{tr("关闭","Close")}</button></dialog><div class="masthead"><h1>{title}</h1><small>{stamp_html}<span>{version}{duration}</span></small></div>
 <article>{escape(result.get("review_notice") or "")}''')
     parts.append(body)
     add(f'</article></main><dialog id="lightbox" aria-label="{tr("查看画面","View frame")}"><div class="viewer-tools"><button id="frame-close" autofocus>{tr("关闭","Close")}</button><button id="zoom" data-fit="{tr("适应屏幕","Fit to screen")}" data-actual="{tr("原始尺寸","Actual size")}"></button></div><div class="frame-view"><img alt=""></div></dialog><script>{js}</script></html>')

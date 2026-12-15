@@ -55,6 +55,10 @@ curl --fail-with-body -sS -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
 
 ## On-demand redacted transcript export / 按需脱敏导出
 
+`POST /api/v1/asr/jobs` 表单及 `POST /api/v1/asr/video-jobs` JSON 可传原文件的 `source_created_at` 和 `source_modified_at`，例如 `2025-04-03T14:15:16+08:00`。两者均可省略，提供时必须是含秒和时区偏移的 ISO 8601 时间，否则返回 422。重放时保持原值。HTML 标题区和「复制原文」依次选用录制元数据、文件创建时间、文件修改时间、任务提交时间。脱敏导出也包含该时间。
+
+Optional original file creation and modification timestamps on audio and video job submissions use ISO 8601 with seconds and UTC offset. Keep them unchanged on retries. HTML and Copy original include one labeled timestamp even with redaction, preferring recording metadata over file creation, modification and finally job submission.
+
 `POST /api/v1/jobs/{job_id}/transcript-export` is a protected synchronous download for successful audio/video ASR. It needs no Idempotency-Key; cookie clients retain same-origin write checks. Body: `format` (`html`, `docx`, `json`, `txt`, `srt`, `vtt`; default `html`), `redact` (default `true`), and optional `replacements` (omission uses shared library settings, at most 100 unique `{source,target}` pairs, 8000 characters per value). Undeclared fields and invalid/duplicate rules return `422`. HTML/DOCX renderer saturation returns `429` with Retry-After; oversized exports return `413`.
 
 Names use uppercase Latin word or Chinese pinyin initials: Vince Carter → VC, 刘亦菲 → LYF, Liu Yifei → LY, Marco → M. Collisions become VC-1, VC-2 in speaker order. Generic speaker numbers remain. Notes mask the middle `ceil(n/2)` Unicode characters: 01234567 → 01****67, 广东移动有限公司 → 广东****公司. Literal keyword replacements affect transcript text and timed words, are case-sensitive, longest-first and single-pass without chaining. Matched word spans merge in the export copy and retain their full time range. Empty targets delete the matched text.

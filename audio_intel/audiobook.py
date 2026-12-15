@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -27,6 +28,7 @@ STYLE_ORDER = ('note_reference', 'url', 'page_number', 'running_header_footer',
 INLINE_TAGS = ('sup', 'sub')
 SCRIPT_SOURCE = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉', '01234567890123456789')
 ENGLISH = {
+    '进度范围': 'Progress scope', '本章': 'Chapter', '全书': 'Book',
     '跳到播放器': 'Skip to player', '章节目录': 'Chapter directory', '目录': 'Contents',
     '全文搜索': 'Search book', '缩小字号': 'Decrease text size', '恢复默认字号': 'Reset text size',
     '放大字号': 'Increase text size', ' 段 · ': ' sections · ', '解析版本 ': 'Extraction version ',
@@ -276,6 +278,11 @@ def reflow_pdf_slice(text, start, end):
     return ''.join(parts)
 
 
+def _duration(section: dict) -> float | None:
+    value = section.get('duration')
+    return value if type(value) in (int, float) and value > 0 and math.isfinite(value) else None
+
+
 class Book:
     def __init__(self, job, root, files, section_id=None, limits=(5_000_000, 256*1024**2)):
         self.id = job['id']
@@ -403,7 +410,11 @@ class Book:
         heading = '<small>'+escape(self.title)+'</small>' if single and title!=self.title else ''
         show_title = not single or self.text[entries[0][0]['start']:entries[0][0]['end']].split('\n',1)[0].strip() != title
         masthead = f'<h1>{escape(title)}</h1>' if show_title else ''
-        seconds = round(sum(s['duration'] for s in sections))
+        durations = [_duration(s) for s in sections]
+        total = ''
+        if all(durations):
+            seconds = round(sum(durations))
+            total = f'{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}'
         version = self.manifest.get('extraction_version')
         revision = self.manifest.get('analysis_revision') or (self.manifest.get('narration_options') or {}).get('analysis_revision')
         detail = f'解析版本 {version}' if version else '历史解析'
@@ -422,7 +433,7 @@ class Book:
 <button id="larger" aria-label="放大字号">A+</button>
 </div></header>
 <nav id="toc" aria-label="章节目录"><strong>目录</strong><button id="close-toc" aria-label="关闭">×</button>""", locale)
-        info = localize(f'<small>{len(sections)} 段 · {seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02}</small>'
+        info = localize(f'<small>{len(sections)} 段 · {total or "—"}</small>'
                         f'<small class="book-provenance" title="{escape(revision or "")}">{detail}</small>', locale)
         reference_class = ' class="reference-material"' if reading_only else ''
         if reading_only:
@@ -488,6 +499,7 @@ class Book:
                 subtitle = '' if single or chapter_heading or self.replace_directory and i != 0 else f'<h2>{escape(s["title"])}</h2>'
                 track_title = next((h['title'] for h in subheads[low] if h['level']==1), f'第{i+1}段') if self.replace_directory else s['title']
                 attributes = f'data-id="{escape(s["id"])}" data-src="{src}" data-title="{escape(track_title)}"'
+                attributes += f' data-duration="{durations[i] or ""}"'
                 action = f'<button class="chapter" lang="{locale}">{localize("从本段听",locale)}</button>'
             else:
                 subtitle = '' if chapter_heading else f'<h2>{escape(s["title"])}</h2>'
@@ -540,13 +552,18 @@ class Book:
 </span>
 <button id="follow" hidden>回到正在朗读</button>
 </div>
+<div class="timeline">
+<div id="scope" role="group" aria-label="进度范围" hidden>
+<button id="chapter-mode" aria-pressed="true">本章</button>
+<button id="book-mode" aria-pressed="false">全书</button>
+</div>
 <input type="range" id="seek" step=".1" min="0" max="0" value="0" aria-label="播放位置">
+<time></time>
+</div>
 <div class="buttons">
 <button id="play">开始听</button>
 <button id="back">回听 10 秒</button>
 <button id="speed-toggle" aria-expanded="false" aria-controls="speed-panel">倍速 1.0×</button>
-<time>
-</time>
 <button id="more" aria-expanded="false">更多</button>
 </div>
 <div id="speed-panel" hidden>
@@ -639,7 +656,8 @@ class Book:
                            if any(a <= image['offset'] < b or b == len(self.text) == image['offset'] for a,b in ranges))
 
         original = sum(b64(path.stat().st_size) + 84 for path in self.paths.values())
-        compact = sum(b64(round(s['duration']*4000) + 1024) + 84 for s in self.sections)
+        compact = sum(b64(round(duration*4000) + 1024 if (duration := _duration(s))
+                          else self.paths[s['artifact_name']].stat().st_size) + 84 for s in self.sections)
         sources = [self.source[s['id']] for s in self.sections]
         overhead = images(sources + self.read_only_sections) + sum(len(chunk) for chunk in self.html(self.sections, locale=locale, metadata_only=True))
         zip_overhead = sum(sum(len(chunk) for chunk in self.html([s], single=True, locale=locale, metadata_only=True))

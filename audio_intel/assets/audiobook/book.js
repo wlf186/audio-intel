@@ -16,7 +16,19 @@
   let index = -1, revision = 0, current, picked, returning, following = true, lastSave = 0
   let cues = [], resume, chosenStart, finished = false
   try { resume = JSON.parse(localStorage.getItem(key)) } catch {}
-  const clock = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2,'0')
+  function clock(t){
+    const minutes=Math.floor(t/60)
+    const pad=n=>String(n).padStart(2,'0')
+    return (minutes>=60?Math.floor(minutes/60)+':'+pad(minutes%60):minutes)+':'+pad(Math.floor(t%60))
+  }
+  const seek=el('seek')
+  const remaining=document.querySelector('time')
+  const lengths=sections.map(section=>Number(section.dataset.duration))
+  const offsets=[0]
+  for(const length of lengths)offsets.push(Math.round((offsets.at(-1)+length)*1000)/1000)
+  const available=lengths.length>1 && lengths.every(n=>Number.isFinite(n)&&n>0)
+  let whole=available && resume?.whole===true, dragging=false
+  el('scope').hidden=!available
   const snapshot = () => ({id:sections[index]?.dataset.id, time:audio.currentTime, ended:finished, speed:Number(el('speed').value)})
   const speed = el('speed')
   let font = Number.isInteger(resume?.font) ? Math.max(80,Math.min(200,resume.font)) : 100
@@ -39,7 +51,7 @@
     el('smaller').disabled=font<=80
   }
   function persist(state){
-    try { localStorage.setItem(key,JSON.stringify({...state,speed:Number(speed.value),font,lowerPitch:pitch.checked})) } catch {}
+    try { localStorage.setItem(key,JSON.stringify({...state,whole,speed:Number(speed.value),font,lowerPitch:pitch.checked})) } catch {}
   }
   function preferences(){persist(index>=0 && audio.readyState ? snapshot() : resume)}
   for(const [id,delta] of [['smaller',-10],['larger',10],['font-reset',0]]){
@@ -80,6 +92,41 @@
     }
     return low-1
   }
+  function displayTime(value,total){
+    remaining.textContent=label('剩余 ','Remaining ')+clock(Math.max(0,total-value)/Number(speed.value))
+    seek.setAttribute('aria-valuetext',clock(value)+' / '+clock(total))
+  }
+  function progress(i,t){
+    const duration=index===i && audio.readyState && Number.isFinite(audio.duration)?audio.duration:lengths[i]
+    const total=whole?offsets.at(-1):duration
+    seek.disabled=!(total>0)
+    if(seek.disabled){
+      remaining.textContent=''
+      seek.value=seek.max=0
+      seek.removeAttribute('aria-valuetext')
+      return
+    }
+    const elapsed=whole?offsets[i]+Math.min(t,lengths[i]):Math.min(t,total)
+    const value=finished?total:elapsed
+    seek.max=total
+    seek.value=value
+    displayTime(value,total)
+  }
+  function refresh(){
+    if(index>=0){sync();return}
+    const saved=sections.findIndex(s=>s.dataset.id===resume?.id)
+    progress(chosenStart?.index??Math.max(0,saved),chosenStart?.time??(saved>=0&&!resume.ended?resume.time:0))
+  }
+  function mode(bookMode){
+    whole=bookMode
+    el('chapter-mode').setAttribute('aria-pressed',String(!whole))
+    el('book-mode').setAttribute('aria-pressed',String(whole))
+    seek.setAttribute('aria-label',whole?label('全书播放位置','Book playback position'):label('播放位置','Playback position'))
+    refresh()
+  }
+  el('chapter-mode').onclick=()=>{mode(false);preferences()}
+  el('book-mode').onclick=()=>{mode(true);preferences()}
+  mode(whole)
   function sync() {
     if(index < 0) return
     const t = audio.readyState ? audio.currentTime : pendingTime
@@ -98,11 +145,7 @@
         if(following) reveal(matches[0])
       }
     }
-    if(Number.isFinite(audio.duration)){
-      el('seek').max=audio.duration
-      el('seek').value=t
-      document.querySelector('time').textContent=label('剩余 ','Remaining ')+clock(Math.max(0,audio.duration-t)/audio.playbackRate)
-    }
+    if(!dragging) progress(index,t)
     if(Date.now()-lastSave>5000) save()
   }
   async function play(){
@@ -152,8 +195,7 @@
     applyRate()
     audio.onloadedmetadata=()=>{
       if(token!==revision)return
-      const last = i === sections.length-1 && Number.isFinite(audio.duration) && pendingTime >= audio.duration-.25
-      audio.currentTime=last ? 0 : Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
+      audio.currentTime=Math.min(pendingTime,Number.isFinite(audio.duration)?audio.duration:pendingTime)
       sync()
     }
     audio.onpause=()=>{el('play').textContent=finished?label('重听','Replay'):label('继续','Resume');save()}
@@ -162,7 +204,11 @@
   }
   function restore(state){
     const i=sections.findIndex(s=>s.dataset.id===state?.id)
-    if(i>=0 && Number.isFinite(state.time) && state.time>=0){open(i,state.ended?0:state.time);return true}
+    if(i>=0 && Number.isFinite(state.time) && state.time>=0){
+      const atEnd=i===sections.length-1 && lengths[i]>0 && state.time>=lengths[i]
+      open(i,state.ended||atEnd?0:state.time)
+      return true
+    }
     return false
   }
   function jump(i,t){if(index>=0){returning=snapshot();el('undo').disabled=false}open(i,t)}
@@ -180,20 +226,35 @@
   }
   audio.onplay=()=>{el('play').textContent=label('暂停','Pause')}
   audio.ontimeupdate=audio.onseeked=sync
-  audio.onended=()=>{if(index+1<sections.length)open(index+1,0,true,following);else{finished=true;el('play').textContent=label('重听','Replay');save()}}
+  audio.onended=()=>{if(index+1<sections.length)open(index+1,0,true,following);else{finished=true;sync();el('play').textContent=label('重听','Replay');save()}}
   audio.onerror=()=>message(label('音频无法播放，请重新打开文件或下载当前分段。','Audio unavailable. Reopen the file or download this section again.'))
   el('back').onclick=()=>{if(index>=0)audio.currentTime=Math.max(0,audio.currentTime-10)}
-  el('seek').oninput=()=>{if(index>=0)audio.currentTime=Number(el('seek').value)}
+  seek.oninput=()=>{
+    dragging=true
+    displayTime(Number(seek.value),Number(seek.max))
+  }
+  seek.onpointercancel=()=>{dragging=false;refresh()}
+  seek.onchange=()=>{
+    dragging=false
+    const value=Number(seek.value)
+    const saved=sections.findIndex(s=>s.dataset.id===resume?.id)
+    const i=whole?Math.min(sections.length-1,cueIndex(offsets,value)):
+      index>=0?index:chosenStart?.index??Math.max(0,saved)
+    const time=whole?value-offsets[i]:value
+    const playing=!audio.paused
+    open(i,time,playing,following)
+    if(!playing)el('play').textContent=label('继续','Resume')
+  }
   const panel=el('speed-panel')
   el('speed-toggle').onclick=()=>{
     panel.hidden=!panel.hidden
     el('speed-toggle').setAttribute('aria-expanded',String(!panel.hidden))
     if(!panel.hidden)speed.focus()
   }
-  speed.oninput=()=>{applyRate();sync()}
+  speed.oninput=()=>{applyRate();refresh()}
   speed.onchange=preferences
   pitch.onchange=()=>{applyRate();preferences()}
-  el('speed-reset').onclick=()=>{speed.value=1;applyRate();sync();preferences()}
+  el('speed-reset').onclick=()=>{speed.value=1;applyRate();refresh();preferences()}
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape' && !panel.hidden){el('speed-toggle').click();el('speed-toggle').focus()}
   })
@@ -261,6 +322,7 @@
         {index:i,time:cue?Number(cue.dataset.at):0}
       el('play').textContent=chosenStart ? label('从这里听','Listen here') : label('继续 ','Resume ')+clock(resume.time)
       message(sections[i].dataset.title)
+      refresh()
     }
     markChapter(i, link?.classList.contains('section-link') ? link : links[i])
   }
@@ -415,6 +477,7 @@
           const i=sections.indexOf(entry.section)
           markChapter(i,i<0?anchors.get('#'+entry.section.id):links[i])
           if(i>=0&&index<0)chosenStart={index:i,time:Number(node.closest('[data-at]')?.dataset.at||0)}
+          refresh()
           const note=node.closest('details')
           if(note)note.open=true
           node.setAttribute('tabindex',node.getAttribute('tabindex')||'-1')

@@ -12,7 +12,7 @@ from audio_intel.transcript_html import render
 p=Path(sys.argv[1])
 p.parent.mkdir(parents=True,exist_ok=True)
 rows=[dict(speaker="林悦", start=n*300, end=n*300+30, text="我们将分批上线，首周跟踪反馈。", original_text="Source passage "+str(n), group_summary=dict(state="ready",sentences=["团队将分批上线。"],subgroups=[dict(state='ready',start=n*300,end=n*300+30,sentences=['Fine detail '+str(n)])]),review_status="needs_review",review_note="核对说明") for n in range(8)]
-p.write_bytes(render("产品评审会议", dict(_optimized=True, text_version="comparison",optimization_policy=6, duration=2130, segments=rows), p.parent))
+p.write_bytes(render("产品评审会议", dict(_source_time="录制时间：2024-03-02 09:08:07 UTC+08:00", _optimized=True, text_version="comparison",optimization_policy=6, duration=2130, segments=rows), p.parent))
 `
 for(const width of [1680,1440,1280,1200,1199,960,959,768,767,390])test('offline HTML search, disclosure and print at '+width,async({page,context},info)=>{
  const file=info.outputPath('reading.html')
@@ -148,7 +148,7 @@ test('copies each transcript version as plain text offline',async({page,context}
  await expect(page.locator('html')).toHaveAttribute('data-copied',expected(false))
  await page.locator('#more').click()
  await page.getByRole('button',{name:'复制原文'}).click()
- await expect(page.locator('html')).toHaveAttribute('data-copied',expected(true))
+ await expect(page.locator('html')).toHaveAttribute('data-copied','录制时间：2024-03-02 09:08:07 UTC+08:00\n\n'+expected(true))
  await page.evaluate(()=>{
   Object.defineProperty(navigator,'clipboard',{value:undefined})
   document.execCommand=()=>false
@@ -219,4 +219,20 @@ p.write_bytes(render('会议',dict(segments=[],guide_view='overview',guide_secti
  await page.emulateMedia({media:'print'})
  await expect(summary).toBeVisible()
  expect(errors).toEqual([])
+})
+
+test('original copy includes the same timestamp when clipboard is unavailable',async({page,context},info)=>{
+ const file=info.outputPath('original.html')
+ const program=fixture.replace('text_version="comparison"','text_version="original"')
+ execFileSync(python,['-c',program,file],{cwd:root})
+ await context.setOffline(true)
+ await page.goto(pathToFileURL(file).href)
+ await page.evaluate(()=>{
+  Object.defineProperty(navigator,'clipboard',{value:undefined})
+  document.execCommand=()=>false
+ })
+ await page.getByRole('button',{name:'复制原文'}).click()
+ const text=await page.locator('#copy-manual textarea').inputValue()
+ expect(text.split('\n')[0]).toBe(await page.locator('#source-time').textContent())
+ expect(text).toContain('[00:00] 林悦：')
 })

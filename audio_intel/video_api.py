@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import db, video_detail, video_uploads as store
+from .recording_time import SourceTime, source_time
 from .api_models import JobResponse, JobResultResponse, VideoSceneResponse
 from .asr_speakers import speaker_update_lock
 from .document_download import reader_lease
@@ -87,6 +88,8 @@ class VideoRegion(StrictModel):
 
 
 class VideoJobRequest(StrictModel):
+    source_created_at: SourceTime | None = Field(None, description="原文件创建时间，含时区 / Original file created time, ISO 8601 with offset")
+    source_modified_at: SourceTime | None = Field(None, description="原文件修改时间，含时区 / Original file modified time, ISO 8601 with offset")
     upload_id: str = Field(pattern=r'^[a-f0-9]{32}$', description='上传创建接口返回的 ID / ID returned by upload creation', json_schema_extra={'example': '0123456789abcdef0123456789abcdef'})
     model: str = 'qwen3-asr-0.6b'
     language: str = 'Auto'
@@ -334,6 +337,9 @@ def register(app: Any, api: Any) -> None:
         if body.guide_after_transcription is not None and body.optimization_after_transcription is not None:
             raise HTTPException(422, 'Choose one transcript follow-up')
         caller = body.model_dump(mode='json')
+        for field in ('source_created_at', 'source_modified_at'):
+            if caller[field] is None:
+                caller.pop(field)
         if body.guide_after_transcription is None:
             caller.pop('guide_after_transcription', None)
         if body.optimization_after_transcription is None:
@@ -460,7 +466,9 @@ def register(app: Any, api: Any) -> None:
                 title = transcript_basename(job['request'].get('original_name') or job['display_name'], job_id)
                 if body.format == 'html':
                     locale = 'en-US' if request.headers.get('accept-language', '').lower().startswith('en') else 'zh-CN'
-                    payload = download(title, result, config.jobs_dir / job_id / 'output', locale)
+                    root = config.jobs_dir / job_id
+                    result = {**result, '_source_time': source_time(job, root, locale == 'en-US')}
+                    payload = download(title, result, root / 'output', locale)
                 elif body.format == 'docx':
                     variant = hashlib.sha256(json.dumps([job['updated_at'], body.model_dump()], sort_keys=True).encode()).hexdigest()
                     from .transcript_docx import download as download_docx
