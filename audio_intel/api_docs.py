@@ -394,6 +394,7 @@ A concrete `voiceprint_sample_id` is required; a person ID alone never auto-sele
 import os
 import time
 import uuid
+from datetime import datetime
 import httpx
 
 base_url = os.getenv("AUDIO_INTEL_BASE_URL", "http://127.0.0.1:20810")
@@ -404,7 +405,8 @@ with httpx.Client(base_url=base_url, headers=headers, timeout=120) as client:
     with open("meeting.wav", "rb") as audio:
         response = client.post(
             "/api/v1/asr/jobs", headers={"Idempotency-Key": idempotency_key},
-            files={"file": audio}, data={"language": "Auto", "audio_enhancement": "auto"},
+            files={"file": audio}, data={"language": "Auto", "audio_enhancement": "auto",
+                "source_modified_at": datetime.fromtimestamp(os.fstat(audio.fileno()).st_mtime).astimezone().isoformat(timespec="seconds")},
         )
         response.raise_for_status()
         job = response.json()
@@ -561,6 +563,8 @@ The stream immediately emits `event: job`, continues on changes, and closes at a
 
 
 ## 视频续传与简洁导出 / Video uploads and concise exports
+
+音频任务表单和视频任务 JSON 可选传 `source_created_at`、`source_modified_at`（ISO 8601，含时区）。HTML 和复制原文按录制元数据、文件创建、文件修改、任务提交的顺序显示一项并注明来源。Optional original file timestamps require a UTC offset. HTML and Copy original show the recording time, falling back to file creation, modification or job submission.
 
 音频默认 4 GiB，视频通过独立接口默认 25 GiB。读取 `asr.audio_formats`、`asr.video` 获取格式、大小和分片限制。新建视频上传：`POST /api/v1/asr/video-uploads`（Idempotency-Key，JSON name/size_bytes）；顺序 PATCH `/api/v1/asr/video-uploads/{upload_id}`（Upload-Offset、Upload-Checksum，原始分片）；完成后 POST `/api/v1/asr/video-jobs`（独立 Idempotency-Key，JSON upload_id 与转写设置）。首次任务提交 202，幂等重放 200，冲突 409，队列/磁盘限制 429。
 
@@ -1107,7 +1111,7 @@ REQUEST_EXAMPLES: dict[tuple[str, str], dict[str, dict[str, Any]]] = {
         "long_name": {"summary": "完整保留较长人员姓名 / Retain a longer person name in full", "value": {"name": "会议人员" * 24, "note": "研发一部"}},
     },
     ("/api/v1/asr/jobs", "post"): {
-        "meeting": {"summary": "默认模型会议转写 / Meeting transcription with the default model", "value": {"file": "meeting.wav", "model": "qwen3-asr-0.6b", "language": "Auto", "speaker_count": "auto", "diarize": True, "align": True, "compute_device": "gpu", "accelerate_single_task": True}},
+        "meeting": {"summary": "默认模型会议转写 / Meeting transcription with the default model", "value": {"file": "meeting.wav", "source_modified_at": "2025-04-03T14:15:16+08:00", "model": "qwen3-asr-0.6b", "language": "Auto", "speaker_count": "auto", "diarize": True, "align": True, "compute_device": "gpu", "accelerate_single_task": True}},
         "large_model_hotwords": {"summary": "1.7B CPU 与场景热词 / 1.7B CPU with scenario hotwords", "value": {"file": "meeting.wav", "model": "qwen3-asr-1.7b", "language": "Chinese", "context": "项目会议", "hotword_list_ids": "hotwords_0123456789abcdef", "speaker_count": "auto", "compute_device": "cpu", "accelerate_single_task": True}},
     },
     ("/api/v1/asr/hotword-lists", "post"): {
@@ -1468,7 +1472,7 @@ REQUEST_EXAMPLES.update({
     },
     ("/api/v1/asr/video-uploads", "post"): {"lecture": {"summary": "创建上传 / Create upload", "value": {"name": "lecture.mp4", "size_bytes": 33554432}}},
     ("/api/v1/asr/video-jobs", "post"): {"lecture": {"summary": "替换为已完成上传的 ID / Replace with a completed upload ID", "value": {
-        "upload_id": VIDEO_UPLOAD_EXAMPLE["id"], "language": "Auto", "compute_device": "cpu", "hotword_list_ids": [], "audio_enhancement": "auto",
+        "upload_id": VIDEO_UPLOAD_EXAMPLE["id"], "source_created_at": "2025-04-03T14:15:16+08:00", "language": "Auto", "compute_device": "cpu", "hotword_list_ids": [], "audio_enhancement": "auto",
         "video_roi": {"x": 0.0, "y": 0.0, "width": 0.8, "height": 1.0},
     }}},
     ("/api/v1/jobs/{job_id}/video-scenes", "patch"): {

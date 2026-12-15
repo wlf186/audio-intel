@@ -209,6 +209,10 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 在成功的文档任务中点击「打开有声书」即可在线听读。下载完整 HTML 可离线跨段连播，分段 HTML ZIP 中每个文件都含本段音频，当前分段也可单独下载。手机需使用支持脚本和音频播放的浏览器打开文件。长书可解压 ZIP 后逐章打开。删除任务后在线页失效，已下载文件仍可独立使用。新合成分段使用采样边界高亮，历史录音支持章节定位。续听位置和倍速保存在当前浏览器的本地存储，清除网站数据会清除进度。「更多」可直接跳到上一片段、重播本片段或跳到下一片段。整书可跨章节跳转，缺少时间索引的历史录音按章跳转。
 
+多章有声书可在进度条旁切换「本章」和「全书」。全书进度覆盖本次合成的音轨，跳过仅阅读章节。拖动可跨章定位，剩余收听时间随倍速更新。首次默认本章，选择随续听位置保存在当前浏览器本地存储中，清除网站数据后恢复默认。单章文件及缺少有效章节时长的历史任务只显示本章进度。重新打开在线阅读器或重新下载完整 HTML 即可使用。
+
+The Chapter and Book selector switches both the seek bar and the speed-adjusted time remaining. Book mode seeks across narrated chapters. The reader stores this preference with the resume position in local storage, defaulting to Chapter.
+
 阅读器支持全文搜索、插图放大、目录定位和打印。使用 Tab 可跳到播放器或进入每章的朗读片段，再用方向键在片段间移动。选择目录中的一章后，可从所选位置开始播放。听完整本后，播放器提供「重听」。整本 HTML 和分章 ZIP 的预计大小包含文字、图片和内嵌音频。
 
 - **使用新版阅读器**。重新打开已完成任务的有声书，或重新下载 HTML。播放器使用任务已有的音频和时间索引，旧录音中读过的注号仍会听到。

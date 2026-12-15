@@ -38,20 +38,25 @@ footer{position:fixed;bottom:0;left:0;right:0;background:var(--reader-paper);bor
 #extras{padding:8px;max-height:30vh;overflow:auto}
 button:disabled{opacity:.45;cursor:default;text-decoration:none}
 #play{background:var(--green);color:white;border-radius:6px}
-#seek{accent-color:var(--green);width:100%;height:44px;margin:0;display:block}
-#status{font-size:14px;color:var(--muted)}
-time{margin-left:auto;font-variant-numeric:tabular-nums}
+.timeline{display:flex;align-items:center;gap:10px}
+#scope:not([hidden]){display:flex;background:color-mix(in srgb,var(--green) 6%,transparent);border-radius:9px}
+#scope button{background:none;font-size:14px;border-radius:9px;min-width:44px;white-space:nowrap}
+#scope [aria-pressed=true]{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green);font-weight:600}
+#seek{min-width:44px;flex:1;accent-color:var(--green);width:100%;height:44px;margin:0;display:block}
+#status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;color:var(--muted)}
+#more{margin-left:auto}
+time{white-space:nowrap;font-variant-numeric:tabular-nums}
 .chapter{font-size:14px;color:var(--green);padding-left:0}
 @media(min-width:1200px){nav{display:block;top:16px;left:max(16px,calc(50% - 690px));width:190px}#menu{display:none}header{min-height:20px}}
-@media(max-width:959px){body{font-size:17px}main{padding-top:24px}.buttons{gap:0}button,select{min-width:44px}.buttons time{font-size:12px}}
+@media(max-width:959px){body{font-size:17px}main{padding-top:24px}.buttons{gap:0}button,select{min-width:44px}.timeline{gap:6px}.timeline time,#scope button{font-size:13px}#scope button{padding:0 6px}.buttons button{padding-inline:6px}}
 h3{color:var(--muted);font-size:19px;font-weight:550;line-height:1.5;margin:1.4em 0 .55em;scroll-margin-top:54px}
 nav .section-link[data-level="2"]{padding-left:26px}
 nav .subhead{padding-left:26px;color:var(--muted)}
 nav .subhead:is([data-level="3"],[data-level="4"],[data-level="5"],[data-level="6"]){padding-left:38px}
 .now{display:flex;align-items:center;justify-content:space-between}
-#follow{color:var(--green);font-size:14px}
+#follow{flex-shrink:0;color:var(--green);font-size:14px}
 article h1,article h2{margin-bottom:.5em}
-#status{max-width:75%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:75%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 header,.font-tools{display:flex;align-items:center}
 .font-tools{margin-left:auto;font:15px var(--font-reading)}

@@ -65,7 +65,9 @@ h3 {
   margin: 32px 0 28px;
 }
 .masthead small {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
   margin-top: 8px;
 }
 small,

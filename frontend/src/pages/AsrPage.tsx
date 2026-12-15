@@ -551,6 +551,15 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       const data = new FormData()
       if(options)data.set('guide_after_transcription',JSON.stringify(options))
       data.set('file', file)
+      const modified=new Date(file.lastModified)
+      const offset=-modified.getTimezoneOffset()
+      const two=(v:number)=>String(v).padStart(2,'0')
+      const fileTimes:Record<string,string>={}
+      if(Number.isFinite(offset)&&file.lastModified>0){
+        const local=new Date(modified.getTime()+offset*60000).toISOString().slice(0,19)
+        fileTimes.source_modified_at=local+(offset<0?'-':'+')+two(Math.floor(Math.abs(offset)/60))+':'+two(Math.abs(offset)%60)
+        data.set('source_modified_at',fileTimes.source_modified_at)
+      }
       data.set('model', model)
       data.set('language', language)
       data.set('speaker_count', speakers)
@@ -565,7 +574,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       const strengthParams=gainStrengthCapability&&noiseStrengthCapability?{speech_enhancement_strength:preferences.speechEnhancementStrength,background_denoise_strength:preferences.backgroundDenoiseStrength}:{}
       for(const [name,value] of Object.entries(strengthParams))data.set(name,String(value))
       if (selectedHotwordIds.size) data.set('hotword_list_ids', [...selectedHotwordIds].join(','))
-      const job = isVideoTab?await submitVideo(file,{...(options?{guide_after_transcription:options}:{}),model,language,speaker_count:speakers==='auto'?null:Number(speakers),diarize:true,align,use_voiceprint_library:useVoiceprints,...(manualGroups?{voiceprint_group_ids:preferences.voiceprintGroupIds}:{}),compute_device:effectiveComputeDevice,accelerate_single_task:accelerateSingleTask,audio_enhancement:preferences.audioEnhancement,...strengthParams,hotword_list_ids:[...selectedHotwordIds],video_roi:videoRoi||null,...(videoCapability?.scene_detection?(sceneMode==='auto'?{video_scene_mode:'auto',...(sceneCapability?.detail_levels?{video_scene_detail:sceneDetail}:{})}:{video_scene_detection:sceneSettings}):{})},{signal:controller.signal,onProgress:setUploadProgress}):await api.submitAsr(data,{signal:controller.signal,onProgress:setUploadProgress})
+      const job = isVideoTab?await submitVideo(file,{...fileTimes,...(options?{guide_after_transcription:options}:{}),model,language,speaker_count:speakers==='auto'?null:Number(speakers),diarize:true,align,use_voiceprint_library:useVoiceprints,...(manualGroups?{voiceprint_group_ids:preferences.voiceprintGroupIds}:{}),compute_device:effectiveComputeDevice,accelerate_single_task:accelerateSingleTask,audio_enhancement:preferences.audioEnhancement,...strengthParams,hotword_list_ids:[...selectedHotwordIds],video_roi:videoRoi||null,...(videoCapability?.scene_detection?(sceneMode==='auto'?{video_scene_mode:'auto',...(sceneCapability?.detail_levels?{video_scene_detail:sceneDetail}:{})}:{video_scene_detection:sceneSettings}):{})},{signal:controller.signal,onProgress:setUploadProgress}):await api.submitAsr(data,{signal:controller.signal,onProgress:setUploadProgress})
       onJobSubmitted(job)
       setLastSubmitted(job)
       onSelect(job)

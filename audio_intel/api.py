@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from . import __version__, reference_ranges
+from .recording_time import SourceTime
 from .document_api import capabilities as document_capabilities
 from .video_api import capabilities as video_capabilities
 from .config import settings
@@ -1527,6 +1528,8 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
     )
     async def submit_asr(
         response: Response,
+        source_created_at: SourceTime | None = Form(None, description="原文件创建时间，含时区 / Original file created time, ISO 8601 with offset"),
+        source_modified_at: SourceTime | None = Form(None, description="原文件修改时间，含时区 / Original file modified time, ISO 8601 with offset"),
         file: UploadFile = File(..., description="待转写音频或视频 / Audio or video to transcribe"),
         model: str = Form(DEFAULT_ASR_MODEL_ID, description="ASR 模型 ID / ASR model ID", json_schema_extra={"enum": [item["public_id"] for item in asr_models()]}),
         language: str = Form("Auto", description="识别语言；Auto 可检测其他语种，但只有公开清单支持字词对齐 / Recognition language; Auto may detect other languages, while only the public list supports word alignment", json_schema_extra={"enum": ASR_LANGUAGES}),
@@ -1589,6 +1592,8 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
         if not formats or any(item not in {"json", "srt", "vtt", "txt"} for item in formats):
             raise HTTPException(status_code=422, detail="Unsupported export format")
         request_data = {
+            **({"source_created_at": source_created_at} if source_created_at else {}),
+            **({"source_modified_at": source_modified_at} if source_modified_at else {}),
             "input_path": str(input_path), "original_name": original_name, "size_bytes": size,
             "model": selected_model["public_id"],
             "language": language, "speaker_count": speaker_value, "diarize": diarize,

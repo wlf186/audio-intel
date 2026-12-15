@@ -70,6 +70,8 @@ historical jobs without a saved original WAV show an unavailable explanation and
 
 ## 简洁导出与磁盘 / Concise export and disk use
 
+音视频转写 HTML 在标题下显示录制时间，保留媒体提供的时区，无时区时保留原值。没有完整录制时间时优先显示原文件创建时间，其次显示修改时间。浏览器通常只提供修改时间，按上传设备在该日期的时区显示。均不可用时标明任务提交时间（UTC）。「复制原文」会带上这一行。旧任务重新下载即可使用，已下载的文件不会自动更新。
+
 导出转写默认生成自包含 HTML，也可选择 Word（DOCX）。已生成导读时，全文将章节标题和小结插在对应原稿前，视频画面按时间排列。只看标题与小结的导出仅包含导读。两种视图都使用同一套脱敏规则。HTML 支持离线搜索、目录、放大截图及打印。JSON、TXT、SRT 和 VTT 继续提供原始转写明细。
 
 Use Export transcript to download self-contained HTML or editable Word (DOCX). The full view places guide titles and summaries at their source positions and follows the original order of speech and export-visible pictures. The overview includes only the guide. Both views use the same redaction rules. HTML supports an offline directory, search, enlarged pictures and printing. JSON, TXT, SRT and VTT export the original transcription details. See the [transcript guide API](API.md#转写导读--transcript-guide).
