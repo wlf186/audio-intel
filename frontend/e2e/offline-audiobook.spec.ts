@@ -210,6 +210,9 @@ test('offline directory starts the chosen track and completion can replay',async
  await expect(menu).toBeFocused()
  await page.locator('#play').click()
  await expect(page.locator('#toc .listening')).toHaveText('第二章')
+ await expect.poll(()=>page.locator('audio').evaluate((audio:HTMLAudioElement)=>
+  !audio.paused&&Number.isFinite(audio.duration)&&audio.duration>.05&&audio.currentTime>0
+ )).toBe(true)
  await page.locator('audio').evaluate((audio:HTMLAudioElement)=>{audio.currentTime=audio.duration-.05})
  await expect(page.locator('#play')).toHaveText('重听')
  await page.reload()
