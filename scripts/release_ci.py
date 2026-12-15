@@ -219,6 +219,11 @@ def compare_trials(ids: list[int]) -> list[Record]:
         finish = {key: epoch(job['completed_at']) - epoch(run['created_at']) for key, job in names.items()}
         full = max(finish['browser'], finish['backend (all)'])
         pair = max(finish['browser'], finish['backend (a)'], finish['backend (b)'])
+        runtime = {key: epoch(job['completed_at']) - epoch(job['started_at'])
+                   for key, job in names.items() if job.get('started_at')}
+        extra = (runtime['backend (a)'] + runtime['backend (b)'] - runtime['backend (all)']
+                 if len(runtime) == len(names) else None)
         results.append(dict(sha=sha, run_id=run_id, full_seconds=full, pair_seconds=pair,
-                            saved_seconds=full-pair, qualified=full-pair >= 120))
+                            extra_runner_seconds=extra,
+                            saved_seconds=full-pair, qualified=extra is not None and full-pair >= 120))
     return results

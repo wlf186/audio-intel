@@ -179,12 +179,16 @@ def test_two_windows_trials_include_browser(monkeypatch):
     run = dict(event='workflow_dispatch', path='.github/workflows/windows.yml', conclusion='success',
                run_attempt=1, head_sha=SHA, created_at=start)
     monkeypatch.setattr(ci, 'api', lambda path: run)
-    jobs = [dict(name=name, conclusion='success', completed_at=f'2026-12-14T09:{minute:02d}:00Z', steps=[])
+    jobs = [dict(name=name, conclusion='success', started_at=start, completed_at=f'2026-12-14T09:{minute:02d}:00Z', steps=[])
             for name, minute in [('backend (all)', 15), ('backend (a)', 9), ('backend (b)', 10),
                                  ('browser', 13), ('windows', 16)]]
     jobs[-1]['steps'].append(dict(name='Verify exact pytest coverage', conclusion='success'))
     monkeypatch.setattr(ci, 'pages', lambda *a, **kw: jobs)
     assert all(t['qualified'] for t in ci.compare_trials([1, 2]))
+    assert ci.compare_trials([1, 2])[0]['extra_runner_seconds'] == 240
+    del jobs[0]['started_at']
+    assert not any(t['qualified'] for t in ci.compare_trials([1, 2]))
+    jobs[0]['started_at'] = start
     jobs[3]['completed_at'] = '2026-12-14T09:14:00Z'
     assert not any(t['qualified'] for t in ci.compare_trials([1, 2]))
     jobs[-1]['steps'].clear()
@@ -216,3 +220,26 @@ def test_retry_requires_positive_diagnosis(monkeypatch):
     result.stdout = b'net::ERR_NO_BUFFER_SPACE'
     ci.rerun_infrastructure(dict(id=123))
     assert writes == [('actions/jobs/123/rerun', True)]
+
+
+def test_delivery_counts_only_matching_pushes_and_bounds_history(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(checks, 'HISTORY', tmp_path)
+    start = '2026-12-15T09:00:'
+    step = dict(name='Backend checks', started_at=start+'03Z', completed_at=start+'12Z')
+    job = dict(name='backend', created_at=start+'00Z', started_at=start+'02Z',
+               completed_at=start+'13Z', steps=[step])
+    main = dict(id=1, event='push', head_branch='main', created_at=start+'00Z',
+                updated_at=start+'14Z', run_attempt=1, conclusion='success', jobs=[job])
+    for i in range(11):
+        sha = f'{i:040x}'
+        push = dict(main, head_sha=sha)
+        record = dict(sha=sha, runs={'main': push, 'tag': dict(push, id=2, head_branch='v1.0.0'),
+                                     'trial': dict(push, id=3, event='workflow_dispatch'),
+                                     'other': dict(push, id=4, head_sha='unrelated')})
+        checks.track_delivery(record, 'direct')
+    checks.track_delivery(record, 'direct')
+    rows = json.loads((tmp_path/'deliveries.json').read_text())
+    assert len(rows) == 10 and rows[0]['sha'] == f'{1:040x}'
+    assert rows[-1]['runner_seconds'] == 11 and rows[-1]['queue_seconds'] == 2
+    assert rows[-1]['total_seconds'] == 14 and rows[-1]['backend_runner_seconds'] == 9
+    assert 'p90' in capsys.readouterr().out

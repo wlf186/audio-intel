@@ -22,7 +22,7 @@ from scripts.release_preflight import ROOT, check_candidate, git, isolated_check
 HISTORY = ROOT / 'logs/releases'
 
 
-def save(path: Path, record: dict) -> None:
+def save(path: Path, record: dict | list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(record, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
@@ -58,8 +58,8 @@ def watch(ref: str, sha: str, record: dict, path: Path, retry: bool, event: str)
                                [(j['name'], j['status'], j['conclusion'],
                                  [s['name'] for s in j['steps'] if s['status'] == 'in_progress' or s['conclusion'] == 'failure'])
                                 for j in run['jobs']]]
-        save(path, record)
         if state != last:
+            save(path, record)
             print(json.dumps(state), flush=True)
             unchanged = 0
             last = state
@@ -149,6 +149,36 @@ def history(records: list[dict]) -> dict:
     return result
 
 
+def delivery_metrics(record: dict, route: str) -> dict:
+    # Only include CI pushes for this candidate, never tag or comparison runs.
+    runs = {key: r for key, r in record['runs'].items()
+            if r['event'] == 'push' and r['head_sha'] == record['sha']
+            and (r['head_branch'] == 'main' or r['head_branch'].startswith('ci/'))}
+    totals = ci.timing(runs)
+    start = min(ci.epoch(r['created_at']) for r in runs.values())
+    end = max(ci.epoch(r['updated_at']) for r in runs.values() if r['head_branch'] == 'main')
+    steps = totals.pop('steps')
+    for key, label in [('setup', 'Install API runtime and build frontend'),
+                       ('backend', 'Backend checks'), ('browser', 'Browser checks')]:
+        totals[key + '_runner_seconds'] = sum(t for name, t in steps.items() if name.endswith(' / ' + label))
+    recovery = any(r['run_attempt'] > 1 or r['conclusion'] != 'success' for r in runs.values())
+    return dict(sha=record['sha'], route=route, completed=end, total_seconds=end-start,
+                recovery=recovery, **totals)
+
+
+def track_delivery(record: dict, route: str) -> None:
+    path = HISTORY / 'deliveries.json'
+    current = delivery_metrics(record, route)
+    rows = json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+    recent = [r for r in rows if r['sha'] != current['sha']] + [current]
+    recent = sorted(recent, key=lambda r: r['completed'])[-10:]
+    if rows != recent:
+        save(path, recent)
+    stats = {name: history([r for r in recent if r['route'] == name])
+             for name in ('direct', 'quick', 'full')}
+    print(json.dumps(dict(current=current, last_ten=stats), indent=2))
+
+
 def resume(record: dict, previous: str) -> None:
     if len(previous) != 40 or any(c not in '0123456789abcdef' for c in previous) or record['sha'] == previous:
         raise ValueError('Expected a different full candidate SHA')
@@ -177,6 +207,7 @@ def main() -> None:
             cmd.add_argument('--tag')
         if action == 'watch':
             cmd.add_argument('--ref', required=True)
+            cmd.add_argument('--route', choices=['direct', 'quick', 'full'])
             cmd.add_argument('--event', choices=['push', 'pull_request', 'workflow_dispatch'], default='push')
             cmd.add_argument('--retry-infra', action='store_true')
         if action == 'report':
@@ -209,7 +240,11 @@ def main() -> None:
     record = json.loads(path.read_text(encoding='utf-8')) if path.exists() else dict(
         sha=sha, version=version(), started=time.time(), runs={}, stages={})
     if args.action == 'watch':
+        if args.route and (args.ref != 'main' or args.event != 'push'):
+            raise ValueError('--route requires a main push')
         watch(args.ref, sha, record, path, args.retry_infra, args.event)
+        if args.route:
+            track_delivery(record, args.route)
     elif args.action == 'preflight':
         check_candidate('v' + version(), args.backup)
         if 'selection' not in record:
