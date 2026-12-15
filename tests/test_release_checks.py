@@ -1,4 +1,5 @@
-from datetime import date, datetime, timezone
+from datetime import date
+from types import SimpleNamespace
 import json
 from pathlib import Path
 import subprocess
@@ -26,7 +27,7 @@ def success():
         else:
             jobs[-1]['steps'].append(dict(name='Verify exact pytest coverage', conclusion='success'))
         runs[platform] = dict(status='completed', jobs=jobs, head_branch='main', event='push', conclusion='success', html_url=platform,
-                              created_at=datetime.now(timezone.utc).isoformat())
+                              created_at='2026-12-14T09:00:00Z')
     return runs
 
 
@@ -35,6 +36,9 @@ def tag(monkeypatch):
     for k, v in dict(GITHUB_SHA=SHA, GITHUB_EVENT_NAME='push', GITHUB_REF_TYPE='tag',
                      GITHUB_REF_NAME='v1.2.3', RELEASE_FORCE_FULL_CI='false').items():
         monkeypatch.setenv(k, v)
+    # Avoid comparing two different Windows clocks at the zero-age boundary.
+    now = ci.epoch('2026-12-14T09:01:00Z')
+    monkeypatch.setattr(ci, 'time', SimpleNamespace(time=lambda: now))
     runs = success()
     monkeypatch.setattr(ci.subprocess, 'check_output', lambda *a, **kw: SHA)
     monkeypatch.setattr(ci, 'api', lambda path: {'object': {'sha': SHA, 'type': 'commit'}})
@@ -57,6 +61,13 @@ def test_smoke_is_opt_in_and_tag_only(tag, monkeypatch, key, value):
 def test_never_trust_success_summary_alone(tag, state):
     tag['windows']['jobs'][0]['conclusion'] = state
     assert ci.tag_mode() == 'full'
+
+
+@pytest.mark.parametrize('age,mode', [(-1, 'full'), (0, 'tag'), (86400, 'tag'), (86401, 'full')])
+def test_evidence_age_bounds(tag, monkeypatch, age, mode):
+    now = ci.epoch(tag['linux']['created_at']) + age
+    monkeypatch.setattr(ci, 'time', SimpleNamespace(time=lambda: now))
+    assert ci.tag_mode() == mode
 
 
 def test_missing_or_stale_evidence(tag, monkeypatch):
