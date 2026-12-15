@@ -1,5 +1,13 @@
 # 升级指南
 
+## 从 v0.1.50 升级至 v0.1.51 / Upgrading from v0.1.50 to v0.1.51
+
+- 无需数据迁移。SQLite 保持 v31，不改写历史音视频、文档、声纹或导出文件，无需额外升级备份。更早版本请先检查下文的迁移要求。
+- 等待任务和导入结束，用旧版本的 `./service.sh stop all` 停服。更新源码后运行 `./service.sh setup api`，按原配置恢复服务。Windows 使用 `service.cmd`。推理依赖和模型保持不变。
+- 检查健康接口版本、API 守护状态和历史任务。重新下载 HTML 即可使用录制时间、全书播放进度和离线连播优化，无需重新转写或合成。播放中约每 30 秒保存续听位置，浏览器被强制结束时可能需要回听一小段。
+
+No migration or extra upgrade backup is required from v0.1.50. Drain work, stop with the old service script, update the checkout, run API setup and restore the existing configuration. Verify the version, supervisor and job history. Download fresh HTML to use the new offline controls. Existing exports remain unchanged.
+
 ## 从 v0.1.49 升级至 v0.1.50 / Upgrading from v0.1.49 to v0.1.50
 
 1. **仅数据库迁移，SQLite v28 → v31。** 先导出要保留的旧表达优化稿，另存浏览器本地脱敏规则。等待任务和导入结束，停服后按[升级备份范围](#upgrade-backup-scope)创建 SQLite 一致性快照。自动升级不会改写媒体。首次创建导读表时会清理旧优化稿、检查点和待办。下文列出中间开发版的迁移行为。
