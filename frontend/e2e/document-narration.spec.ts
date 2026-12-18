@@ -28,7 +28,7 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
   if(action==='reanalyze'){reanalyzed++;revision='analysis2'}
   return route.fulfill({status:action==='reanalyze'?202:200,json:{id:'narration',name:'朗读测试.pdf',state:'ready',size_bytes:100,storage_bytes:100,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),metadata:{narration_version:1}}})
  })
- await page.addInitScript(()=>sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({version:3,importId:'narration',section_ids:['s1']})))
+ await page.addInitScript(()=>sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({version:3,importId:'narration'})))
  await page.goto('/#tts')
  await page.getByRole('tab',{name:'文档合成',exact:true}).click()
  await expect(page.locator('.document-sections li')).toHaveCount(2)
@@ -91,9 +91,9 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
  await expect.poll(()=>reanalyzed).toBe(1)
  await expect(page.locator('.document-sections li')).toHaveCount(2)
  await expect(page.locator('.document-sections input').first()).toBeChecked()
- await expect(page.locator('.document-sections input').last()).not.toBeChecked()
- await expect(page.getByRole('button',{name:/生成语音|开始合成/})).toBeDisabled()
- await page.getByRole('button',{name:'确认选段',exact:true}).click()
+ await expect(page.locator('.document-sections input').last()).toBeChecked()
+ await expect(page.getByRole('button',{name:/生成语音|开始合成/})).toBeEnabled()
+ await expect(page.locator('.document-selection-review')).toHaveCount(0)
  const captured=page.waitForRequest(r=>r.url().endsWith('/tts/document-jobs')&&r.method()==='POST')
  const now=new Date().toISOString()
  const job={id:'test-document',kind:'tts',purpose:'tts_document',display_name:'朗读测试',state:'queued',stage:'queued',progress:0,created_at:now,updated_at:now,request:{}}
@@ -102,7 +102,7 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
  await page.getByRole('button',{name:/生成语音|开始合成/}).click()
  const req=await captured
  const form=await new Response(new Uint8Array(req.postDataBuffer()!),{headers:{'content-type':req.headers()['content-type']}}).formData()
- expect(form.getAll('section_ids')).toEqual(['new1'])
+ expect(form.getAll('section_ids')).toEqual(['new1','new2'])
  expect(JSON.parse(String(form.get('narration_options'))).skip_kinds.sort()).toEqual(['note_reference','page_number'])
  expect(errors).toEqual([])
 })
@@ -150,4 +150,117 @@ for(const [width,height,minRows] of [[1440,900,4],[1280,720,2]])test(`document s
  expect(await list.evaluate(el=>el.scrollTop)).toBe(scroll)
  await expect(list.locator('input').first()).not.toBeChecked()
  await expect(page.locator('.document-selection-bar')).toContainText('6,440')
+})
+
+for(const width of [1440,390])test('partial reanalysis keeps only unique matches and never expands an empty draft at '+width,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ let revision=0
+ const options={skip_enabled:true,skip_kinds:['page_number'],natural_pauses:true}
+ await page.route('**/api/v1/tts/document-imports/select/*',async route=>{
+  const item={id:'select',name:'sample.epub',state:'ready',metadata:{}}
+  if(route.request().url().endsWith('/reanalyze')){
+   revision++
+   return route.fulfill({status:202,json:item})
+  }
+  const hashes=revision===1?['b','a','c']:revision===2?['a','b','b']:['x','y','z']
+  const sections=(revision?hashes:['a','b','c']).map((content_hash,i)=>({
+   id:revision+'-'+i,index:i+1,title:'章节 '+i,start:i*10,end:10+i*10,char_count:10,basis:'heading',content_hash,speakable:revision!==5
+  }))
+  return route.fulfill({json:{preview_revision:'v'+revision,segmentation_mode:'auto',target_section_chars:10000,sections,total_chars:30,title:item.name,warnings:[],narration_options:options}})
+ })
+ await page.route('**/api/v1/tts/document-imports/select',r=>r.fulfill({json:{id:'select',name:'sample.epub',state:'ready',metadata:{}}}))
+ await page.addInitScript(()=>{
+  if(!sessionStorage.getItem('audio-intel:document-draft'))sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({importId:'select'}))
+ })
+ const open=async()=>{
+  await page.goto('/#tts')
+  await page.getByRole('tab',{name:'文档合成',exact:true}).click()
+  await expect(page.locator('.document-sections li')).toHaveCount(3)
+ }
+ await open()
+ const checks=page.locator('.document-sections input')
+ const submit=page.locator('.primary.synth')
+ const update=async()=>{
+  const nextRevision=revision+1
+  await page.getByRole('button',{name:/^朗读处理 ·/}).click()
+  await page.getByRole('button',{name:'重新分析文档',exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('audio-intel:document-draft')!).preview_revision)).toBe('v'+nextRevision)
+ }
+ await checks.last().uncheck()
+ await update()
+ await expect(submit).toBeEnabled()
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(2)
+ await update()
+ await expect(submit).toBeDisabled()
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(1)
+ await expect(page.locator('#tts-submit-reason')).toContainText('核对')
+ await page.reload()
+ await page.getByRole('tab',{name:'文档合成',exact:true}).click()
+ await page.getByRole('button',{name:'前往核对选段'}).click()
+ const confirm=page.getByRole('button',{name:'确认选段',exact:true})
+ await expect(confirm).toBeFocused()
+ await confirm.click()
+ await expect(submit).toBeEnabled()
+ await update()
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(0)
+ await expect(page.locator('#tts-submit-reason')).toContainText('请选择需要生成的分段')
+ await checks.first().check()
+ await expect(submit).toBeEnabled()
+ await checks.first().uncheck()
+ await update()
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(0)
+ await update()
+ await expect(page.locator('#tts-submit-reason')).toContainText('没有可朗读内容')
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ expect(errors).toEqual([])
+})
+
+test('whole book survives a reload during reanalysis and a failed repeat',async({page})=>{
+ let phase:'old'|'running'|'updated'|'failed'='old'
+ await page.addInitScript(()=>{
+  if(!sessionStorage.getItem('audio-intel:document-draft'))sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({importId:'book'}))
+ })
+ await page.route('**/tts/document-imports/book**',route=>{
+  const url=route.request().url()
+  if(url.endsWith('/reanalyze'))phase=phase==='old'?'running':'failed'
+  if(url.endsWith('/preview')){
+   const version=phase==='old'?8:9
+   const sections=Array.from({length:version===8?24:12},(_,i)=>({
+    id:version+'-'+i,title:'Chapter '+i,index:i+1,start:i*10,end:i*10+10,char_count:10,
+    basis:'heading',content_hash:version+'-'+i,speakable:version===8||i<11
+   }))
+   return route.fulfill({json:{preview_revision:'v'+version,extraction_version:version,sections,
+    total_chars:sections.length*10,segmentation_mode:'auto',target_section_chars:10000,
+    warnings:[],narration_options:{skip_enabled:true,skip_kinds:['bibliography'],natural_pauses:true}}})
+  }
+  return route.fulfill({status:url.endsWith('/reanalyze')?202:200,json:{id:'book',name:'book.pdf',
+   state:phase==='running'?'running':'ready',metadata:{reanalysis_error:phase==='failed'?'Failed to parse again':null}}})
+ })
+ await page.goto('/#tts')
+ const tab=page.getByRole('tab',{name:'文档合成',exact:true})
+ await tab.click()
+ const reanalyze=async()=>{
+  await page.getByRole('button',{name:/^朗读处理 ·/}).click()
+  await page.getByRole('button',{name:'重新分析文档',exact:true}).click()
+ }
+ await page.locator('.document-pagination button').last().click()
+ await expect(page.locator('.document-sections li')).toHaveCount(4)
+ await reanalyze()
+ await expect(page.locator('#tts-submit-reason')).toContainText('正在重新分析')
+ await page.reload()
+ await tab.click()
+ await expect(page.locator('.primary.synth')).toBeDisabled()
+ await expect(page.locator('#tts-submit-reason')).toContainText('正在重新分析')
+ phase='updated'
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(11)
+ await expect(page.locator('.document-sections input').last()).toBeDisabled()
+ await expect(page.locator('.primary.synth')).toBeEnabled()
+ await page.locator('.document-sections input').first().uncheck()
+ await reanalyze()
+ await expect(page.getByText('Failed to parse again')).toBeVisible()
+ await expect(page.locator('.document-sections input:checked')).toHaveCount(10)
+ await expect(page.locator('.primary.synth')).toBeEnabled()
 })

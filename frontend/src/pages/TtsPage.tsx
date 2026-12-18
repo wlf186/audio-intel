@@ -30,7 +30,8 @@ import { ReferenceRangeControl } from '../components/ReferenceRangeControl'
 import {loadReferenceRanges,saveReferenceRanges,rangeError,referenceTime,type ReferenceRange} from '../lib/referenceRanges'
 import { DocumentInput } from '../components/DocumentInput'
 import { DocumentResults } from '../components/DocumentResults'
-import type { DocumentCapability, DocumentSelection } from '../lib/types'
+import type { DocumentInputState } from '../lib/documentSelection'
+import type { DocumentCapability } from '../lib/types'
 import { JobMini } from '../components/JobMini'
 import { AudioTransport } from '../components/AudioTransport'
 import { ResourceStatePanel } from '../components/ResourceStatePanel'
@@ -169,7 +170,8 @@ export function TtsPage({
   }
   const [settingsOpen, setSettingsOpen] = useState(false)
   const compactWorkspace=useCompactWorkspace()
-  const [documentSelection, setDocumentSelection] = useState<DocumentSelection>()
+  const [documentInput, setDocumentInput] = useState<DocumentInputState>({reason:'chooseDocument'})
+  const documentSelection=documentInput.selection
   const [preferences, setPreferences] =
     useState<TtsPreferences>(()=>loadTtsPreferences(defaultComputeDevice))
   const [content, setContent] = useState<TtsContent>(()=>loadTtsContent(t('tts.defaultText')))
@@ -276,7 +278,14 @@ export function TtsPage({
   const referenceGpu=selectedReferenceModel?.compute_devices.find(item=>item.id==='gpu')
   const effectiveReferenceDevice:ComputeDevice=referenceAsrDevice==='gpu'&&(referenceGpu?.available===false||gpuAvailable===false)?'cpu':referenceAsrDevice
   const referenceBusyReason=referenceUploadProgress?.phase==='creating'?t('tts.reference.creating'):referenceUploadProgress?t('tts.reference.uploading'):t('tts.reference.analyzing')
-  const submitBlockReason=referenceRangeError?t(`referenceRange.${referenceRangeError}`):busy?t('tts.validation.submitting'):referenceBusy?referenceBusyReason:(inputMode==='document'?!documentSelection?.section_ids.length:!draft.text.trim())?t(inputMode==='document'?'document.chooseSections':'tts.validation.textRequired'):!selectedTtsModel?.installed?t('tts.validation.modelMissing'):instructionRequired&&!draft.instruct.trim()?t('tts.validation.instructionRequired'):draft.mode==='inline_clone'&&draft.cloneSource==='upload'&&(!referenceReady||!draft.refText.trim())?t('tts.validation.referenceRequired'):draft.mode==='inline_clone'&&draft.cloneSource==='voiceprint'&&(voiceprintsState!=='ready'||!sample)?t('tts.validation.sampleRequired'):''
+  const inputReason=inputMode==='document'
+    ?(documentInput.reason?t(`document.${documentInput.reason}`):'')
+    :(draft.text.trim()?'':t('tts.validation.textRequired'))
+  const submitBlockReason=referenceRangeError?t(`referenceRange.${referenceRangeError}`)
+    :busy?t('tts.validation.submitting')
+    :referenceBusy?referenceBusyReason
+    :inputReason?inputReason
+    :!selectedTtsModel?.installed?t('tts.validation.modelMissing'):instructionRequired&&!draft.instruct.trim()?t('tts.validation.instructionRequired'):draft.mode==='inline_clone'&&draft.cloneSource==='upload'&&(!referenceReady||!draft.refText.trim())?t('tts.validation.referenceRequired'):draft.mode==='inline_clone'&&draft.cloneSource==='voiceprint'&&(voiceprintsState!=='ready'||!sample)?t('tts.validation.sampleRequired'):''
 
   useEffect(() => {
     saveTtsContent(content)
@@ -497,7 +506,7 @@ export function TtsPage({
   const submit = async () => {
     if(referenceRangeError){setError(t(`referenceRange.${referenceRangeError}`));return}
     if (inputMode==='document'?!documentSelection?.section_ids.length:!draft.text.trim()) {
-      setError(t(inputMode==='document'?'document.chooseSections':'tts.validation.textRequired'))
+      setError(inputReason)
       return
     }
     if (!selectedTtsModel?.installed) {
@@ -661,7 +670,7 @@ export function TtsPage({
         >
           <div className="tts-input-content" id="tts-input-pane">
             <div hidden={inputMode!=='document'} className="tts-document-input">
-              {documentVisited&&documentCapability?<DocumentInput capability={documentCapability} onChange={setDocumentSelection}/>:null}
+              {documentVisited&&documentCapability?<DocumentInput capability={documentCapability} onChange={setDocumentInput}/>:null}
             </div>
             <label className="text-editor" hidden={inputMode!=='text'}>
               {t('tts.text')}
@@ -1236,6 +1245,11 @@ export function TtsPage({
               </p>
             ) : null}
             {lastSubmitted[inputMode]?<div className="tts-submitted" role="status"><span>{t('tts.notices.submitted')} · {lastSubmitted[inputMode]!.display_name}</span><button type="button" className="button" onClick={()=>{onSelect(lastSubmitted[inputMode]!);setWorkspaceView('results')}}>{t('tts.workspace.viewSubmitted')}</button></div>:null}
+            {inputMode==='document'&&!busy&&documentInput.reason==='checkSelection'?(
+              <button type="button" className="button" onClick={()=>document.getElementById('document-confirm-selection')?.focus()}>
+                {t('document.goToSelection')}
+              </button>
+            ):null}
             {submitBlockReason&&!busy?<p id="tts-submit-reason" className="submit-block-reason" role="status">{submitBlockReason}</p>:null}
             <button
               className="primary synth"
