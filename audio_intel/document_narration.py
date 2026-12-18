@@ -161,7 +161,13 @@ def finish_analysis(document: dict[str, Any]) -> None:
     boundaries = {b['offset']: b['kind'] for b in document['boundaries']}
     for heading in document.get('headings', []):
         boundaries[heading['offset']] = 'chapter'
-        end = text.find('\n', heading['offset'])
+        if 'line_end' in heading:
+            for at in range(heading['offset']+1, heading['line_end']):
+                if boundaries.get(at) == 'paragraph':
+                    del boundaries[at]
+        if 'title_offset' in heading:
+            boundaries.setdefault(heading['title_offset'], 'paragraph')
+        end = text.find('\n', heading.get('line_end', heading.get('title_offset', heading['offset'])))
         if end >= 0:
             boundaries.setdefault(end + 1, 'paragraph')
     document['boundaries'] = [{'offset': offset, 'kind': kind} for offset, kind in sorted(boundaries.items())]

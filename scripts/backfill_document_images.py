@@ -32,11 +32,14 @@ def backfill(root: Path, max_chars: int, archive_limit: int, *, dry_run=False, i
                  (False, False, True, True), (False, False, False, True), (True, True, False, True))
         if source.suffix != '.pdf':
             modes = modes[:1]
-        for legacy, preserve, legacy_figures, legacy_order in modes:
+        attempts = [(mode, False) for mode in modes]
+        if source.suffix == '.pdf':
+            attempts.insert(2, (modes[1], True))
+        for (legacy, preserve, legacy_figures, legacy_order), pdf_v8 in attempts:
             pending = Path(temporary) / "images.zip"
             with ImageBundle(pending, archive_limit) as media:
                 parsed = extract(source, max_chars, archive_limit, media=media, legacy_text=legacy,
-                                 preserve_text=preserve, legacy_figure_text=legacy_figures, legacy_order=legacy_order)
+                                 preserve_text=preserve, legacy_figure_text=legacy_figures, legacy_order=legacy_order, pdf_v8=pdf_v8)
                 if parsed["text_hash"] == checksum:
                     media.finish(checksum)
             if parsed["text_hash"] == checksum:

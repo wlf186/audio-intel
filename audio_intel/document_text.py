@@ -20,7 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 VERSION = 3
 BOOK_VERSION = 7
-PDF_BOOK_VERSION = 8
+PDF_BOOK_VERSION = 9
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig", "no", "e.g", "i.e"}
@@ -455,8 +455,9 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
 
 
 def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False,
-            preserve_text: bool = False, legacy_figure_text: bool = False, legacy_order: bool = False) -> dict[str, Any]:
+            preserve_text: bool = False, legacy_figure_text: bool = False, legacy_order: bool = False, pdf_v8: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
+    modern = suffix == ".pdf" and not (legacy_text or legacy_order or preserve_text or pdf_v8)
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
     if suffix in {".docx", ".xlsx", ".pptx"}:
@@ -466,6 +467,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         result = _epub(path, max_chars, archive_limit, media)
     elif suffix == ".pdf":
         from pypdf import PdfReader
+        from .document_pdf_lines import normalize, pair_columns
         reader = PdfReader(path)
         if reader.is_encrypted:
             from pypdf.constants import UserAccessPermissions as Access
@@ -492,9 +494,16 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                 text, layout = page_text(page)
                 if not legacy_text:
                     bounds = (lambda rows: text_bounds(rendered, number - 1, rows)) if rendered is not None else None
+                    previous_contents = contents_continues
+                    original = text
                     text, layout, contents_continues, uncertain = repair_order(
                         text, layout, page, contents_continues=contents_continues, column_bounds=bounds,
                         legacy_order=legacy_order)
+                    # Give proven contents, lists and multi-column repairs precedence.
+                    if modern and not contents_continues and original == text:
+                        paired = pair_columns(text, layout, page, previous_contents)
+                        if paired:
+                            text, layout, contents_continues, uncertain = paired
                     if uncertain:
                         warnings.append(f"Page {number}: uncertain list layout / 此页列表顺序有待核对")
                 layouts.append(layout)
@@ -523,6 +532,8 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                 layouts[number-1] = layout
                 text += "\n\n"
                 text = re.sub(r"[\u2f00-\u2fdf]", lambda m: unicodedata.normalize("NFKC", m[0]), text)
+                if modern:
+                    text = normalize(text)
                 if (not text.strip() and rendered is not None
                         and not (media and media.images and media.images[-1]["offset"] == length)
                         and page_has_scan(rendered, number-1)):
@@ -551,7 +562,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
         result = {"text": text, "headings": headings or _plain_headings(text, pdf=True), "warnings": warnings, "page_offsets": offsets}
         if legacy_order or preserve_text:
             result['display_moves'] = margin_moves({"text": text, "page_offsets": offsets}, layouts)
-        analyze(result, layouts, reader=reader)
+        analyze(result, layouts, reader=reader, modern=modern)
         from .document_pdf_structure import (linked_pdf_notes, linked_web_addresses, numbered_sections, recover_contents,
                                              recover_layout_headings, reject_furniture_headings, superscript_references,
                                              math_scripts, warn_printed_page_gaps, warn_unlinked_chapter_notes)
@@ -585,7 +596,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    book_versions = {".pdf": PDF_BOOK_VERSION, ".epub": BOOK_VERSION}
+    book_versions = {".pdf": PDF_BOOK_VERSION if modern else 8, ".epub": BOOK_VERSION}
     result["version"] = book_versions.get(suffix, VERSION) if not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
     if media is not None and media.omitted:

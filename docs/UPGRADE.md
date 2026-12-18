@@ -1,5 +1,11 @@
 # 升级指南
 
+## PDF 解析 v9 / PDF extraction v9
+
+本次解析器更新无需数据库迁移、依赖变更或重写历史文件。依照[本地维护流程](#local-development-and-deployment)重启原有服务。旧 PDF 继续使用已保存的解析，重复上传同一文件可能复用旧记录。要应用新版，在「朗读处理」中重新分析原件，检查分章和跳读范围后新建合成任务。旧任务重试和重新下载 HTML 沿用原朗读计划。详见[文档 TTS](DOCUMENT_TTS.md)。
+
+No migration is required. Restart the previously enabled services, reanalyze selected PDFs and submit new jobs to use the revised reading order.
+
 ## 从 v0.1.50 升级至 v0.1.51 / Upgrading from v0.1.50 to v0.1.51
 
 - 无需数据迁移。SQLite 保持 v31，不改写历史音视频、文档、声纹或导出文件，无需额外升级备份。更早版本请先检查下文的迁移要求。

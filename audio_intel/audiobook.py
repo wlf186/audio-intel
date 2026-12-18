@@ -102,7 +102,7 @@ def heading_extent(text, at, title):
 
 
 def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=(),
-                image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=()):
+                image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=(), breaks=(), verified_titles=None):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -119,7 +119,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                 if cursor == len(text) or (text[cursor] != char and
                         not (offset+cursor in scripts and text[cursor] == char.translate(SCRIPT_SOURCE))):
                     return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors,
-                                       image_text, note_links, display_moves, reflow, note_destinations)
+                                       image_text, note_links, display_moves, reflow, note_destinations, breaks, verified_titles)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -148,7 +148,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     titles = {}
     for position, (at, title) in enumerate(headings):
         at -= offset
-        if end := heading_extent(text, at, title):
+        if end := (verified_titles or {}).get(at) or heading_extent(text, at, title):
             titles.setdefault(at, (end, f'h{offset}-{position}'))
     stops = defaultdict(list)
     for at, anchor in anchors:
@@ -223,7 +223,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         if reflow and not kinds and not closing:
             # Only unwrap prose continuations. Preserve indented code, lists,
             # displayed equations and lines separated by a paragraph boundary.
-            source = reflow_pdf_slice(text, a, b)
+            source = reflow_pdf_slice(text, a, b, breaks)
         value = '' if hidden or a in removed else escape(''.join(source.split()) if 'url' in kinds else source)
         if at_cue:
             _,_,start,end = ranges[cue]
@@ -256,11 +256,11 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     return ''.join(parts)
 
 
-def reflow_pdf_slice(text, start, end):
+def reflow_pdf_slice(text, start, end, breaks=()):
     parts = []
     cursor = start
     for at in range(start, end):
-        if text[at] != '\n' or not 0 < at < len(text)-1:
+        if text[at] != '\n' or at+1 in breaks or not 0 < at < len(text)-1:
             continue
         before = text[text.rfind('\n', 0, at)+1:at]
         stop = text.find('\n', at+1)
@@ -445,6 +445,8 @@ class Book:
                f'<title>{escape(title)}</title><style>{css}</style>'
                f'<body{reference_class} data-book="{escape(self.id)}" data-single="{int(single)}">'
                f'{header}{nav}</nav><main>{heading}{masthead}{info}').encode()
+        modern_pdf = self.is_pdf and self.manifest.get('extraction_version', 0) >= 9
+        breaks = [b['offset'] for b in self.manifest.get('boundaries', [])] if modern_pdf else []
         published = [(source['start'], source['end']) for source, _, _ in entries]
         external_notes = set()
         for source, i, s in entries:
@@ -465,8 +467,19 @@ class Book:
             heads = list(dict.fromkeys((h['offset'],h['title']) for h in subheads[low] if
                                        low < h['offset']))
             anchors = list(dict.fromkeys((h['offset'],f'p{h["offset"]}-{h["level"]}') for h in subheads[low]))
+            verified = {}
+            if modern_pdf:
+                from .document_pdf_lines import key
+                for h in subheads[low]:
+                    at = h['offset']-low
+                    end = h.get('line_end', low+text.find('\n', h.get('title_offset', h['offset'])-low))-low
+                    value = text[h.get('title_offset', h['offset'])-low:end]
+                    if at < end <= len(text) and key(value) == key(h['title']):
+                        verified[at] = end
+                        if at == 0 and h['title'] == s['title']:
+                            chapter_heading = True
             if chapter_heading:
-                heads.append((low + text.index(s['title']), s['title']))
+                heads.append((low if 0 in verified else low + text.index(s['title']), s['title']))
             images = [image for image in self.images
                       if low <= image['offset'] < high or high == len(self.text) == image['offset']]
             image_text = [(a,b,f'image-{picture_key}-{j}') for j,image in enumerate(images)
@@ -478,7 +491,9 @@ class Book:
                                [image['offset']-low for image in images],
                                [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text,
                                [(a,b,c) for a,b,c,_ in links], self.display_moves,
-                               reflow=self.is_pdf, note_destinations={c for _,_,c,_ in self.note_links if low <= c < high})
+                               reflow=self.is_pdf, verified_titles=verified,
+                               breaks={p-low for p in breaks[bisect_right(breaks, low):bisect_right(breaks, high)]},
+                               note_destinations={c for _,_,c,_ in self.note_links if low <= c < high})
             for _,_,c,d in links:
                 if c not in external_notes and not any(a <= c < b for a,b in published):
                     body += (f'<details class="note" id="note-{c}"><summary>{localize("原书注释",locale)}</summary>'

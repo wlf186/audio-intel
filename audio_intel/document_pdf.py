@@ -318,7 +318,7 @@ def reorder_margins(text, rows, moves, base):
     return ''.join(parts), mapped
 
 
-def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, reader=None, margin_only=False) -> None:
+def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, reader=None, margin_only=False, modern=False) -> None:
     annotations = []; boundaries = []
     candidates = []
     offsets = document['page_offsets']
@@ -465,14 +465,23 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, read
             annotations.extend(annotation(low, high, 'note_reference', 'linked_footer_note', page=index+1) for low, high in references)
         # Footnotes are not part of the paragraph/page-continuation geometry.
         body = [r for r in body if not any(low <= r['start'] < high for low, high in notes)]
+        if modern:
+            from .document_pdf_lines import visual_lines
+            # Retain original runs for notes, images and formula geometry.
+            body = visual_lines(text[offsets[index]:offsets[index+1] if index+1 < len(offsets) else len(text)], body)
         gaps = [abs(a['y']-b['y']) for a, b in zip(body, body[1:])
                 if abs(a['size']-b['size']) < .5 and abs(a['y']-b['y']) > 1]
         typical = statistics.median(sorted(gaps)[:max(1, len(gaps)*2//3)]) if gaps else 0
         for pos, row in enumerate(body):
             at = offsets[index]+row['start']
-            if pos:
+            if row.get('entry'):
+                boundaries.append({'offset': at, 'kind': 'paragraph'})
+            elif pos:
                 gap = abs(row['y']-body[pos-1]['y'])
-                if (typical and gap > typical*1.35) or row['size'] > typical_size*1.25:
+                after_title = (modern and body[pos-1]['size'] > typical_size*1.25
+                               and row['size'] <= typical_size*1.25 and gap > row['size']
+                               and text[at-1:at] == '\n')
+                if after_title or (typical and gap > typical*1.35) or row['size'] > typical_size*1.25:
                     boundaries.append({'offset': at, 'kind': 'paragraph'})
             elif previous and re.search(r'[。！？.!?；;][”’」』]*\s*(?:\[\d+\])?$', previous['text']):
                 boundaries.append({'offset': at, 'kind': 'paragraph'})
@@ -488,6 +497,35 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, read
             continue
         start = heading['offset']; index = offsets.index(start)
         end = offsets[index+1] if index+1 < len(offsets) else len(text)
+        if modern:
+            from .document_pdf_lines import key
+            target = key(heading['title'])
+            lines = list(re.finditer(r'[^\n]+', text[start:end]))
+            exact = [m for m in lines if key(m[0]) == target]
+            if len(exact) > 1:
+                # A repeated title may also be a running header. Require a single
+                # prominent candidate before overriding the page destination.
+                sizes = {r['start']: r['size'] for r in pages[index]}
+                median = statistics.median(sizes.values()) if sizes else 0
+                prominent = [m for m in exact if sizes.get(m.start(), 0) > median*1.25]
+                if len(prominent) == 1:
+                    exact = prominent
+            if len(exact) == 1:
+                heading['offset'] = start + exact[0].start()
+                continue
+            if not exact:
+                wrapped = [(a, b) for a, b in zip(lines, lines[1:]) if key(a[0]+b[0]) == target]
+                if len(wrapped) == 1:
+                    first, last = wrapped[0]
+                    heading['offset'] = start + first.start()
+                    heading['line_end'] = start + last.end()
+                    continue
         matches = list(re.finditer(re.escape(heading['title']), text[start:end]))
         if len(matches) == 1:
             heading['offset'] = start+matches[0].start()
+        elif modern:
+            document['warnings'].append(f'Page {index+1}: uncertain bookmark / 书签位置有待核对')
+
+    if modern:
+        from .document_pdf_lines import verify_structure
+        verify_structure(document, pages)

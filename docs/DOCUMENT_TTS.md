@@ -10,6 +10,16 @@
 
 分段 ZIP 使用 ZIP_STORED 和 ZIP64，原版完整 MP3 仅重封装现有音频包；两者即时流式传输，背压限制缓冲，不额外写入服务器 SSD。默认同时最多两项批量下载。断开连接释放文件和下载名额，下载中不能删除任务。批量下载不支持 Range，失败后从头下载；单段 MP3 支持 Range。MP3 编码帧可能在章节边界留下少量填充，不承诺无缝播放。反向代理应遵循 `X-Accel-Buffering: no` 并允许长连接。
 
+## PDF 解析 v9 / PDF extraction v9
+
+部分 PDF 把大标题按字绘制，或先绘制一整列日期、编号和目录页码。v9 结合基线、间距及完整文字行判断段落。仅在能逐行配对时恢复分离的目录页码、年表日期、连续编号和出处页码范围。条目换行保留在原条目内。已识别的双栏正文继续按栏阅读。正文中的部分中文偏旁兼容字符会按上下文转为对应汉字，书签定位也允许排版空白差异。
+
+检查预览中的解析提醒，可跳转到疑似逐字朗读、书签定位不明和列表顺序不确定的页面。证据不足时保留原顺序，仍可继续合成。目录定位码默认跳读，普通日期和编号正常朗读。书末出处章节有标题和成组页码范围两项证据时可识别为参考书目。要听这些条目，在「朗读处理」中取消跳过参考书目。选择全部可读章节时，整书 HTML 也保留跳读的参考资料。
+
+To update a retained PDF, choose **Reanalyze** and review the new preview before submitting a new job. The v9 parser groups fragmented titles and pairs reliably aligned list labels and contents locators. Check page warnings for uncertain layouts. Existing audio and retries keep their original plans.
+
+开发回归可在仓库根目录执行 `AUDIO_INTEL_LOAD_ENV=0 .runtime/api/bin/python -m scripts.compare_document_parses data/documents/*/`，参数为已成功解析且含原件的导入目录。工具逐本比较已保存结果与新版提取，向标准输出写入 JSON 摘要，不写回书库。每次仅在临时目录生成一本书的图片包，默认上限 256 MiB，比较后删除。报告包含解析时间、采样峰值内存、图片包字节数及解析 JSON 估算大小。字符统计忽略空白和已知偏旁差异，仍须核对变更页的内容顺序。
+
 ## API 调用与资源限制 / API workflow and limits
 
 ### 下载音频的专辑标签 / Downloaded audio album tags
