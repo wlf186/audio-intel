@@ -1542,27 +1542,6 @@
   },
   {
     "package": "pillow",
-    "version": "13.0.0",
-    "ids": [
-      "CVE-2026-137940",
-      "GHSA-rr9w-vmjp-9cg9"
-    ],
-    "scopes": [
-      "requirements-lock/linux/api.txt",
-      "requirements-lock/windows/api.txt"
-    ],
-    "reviewed_at": "2026-12-26",
-    "review_after": "2027-01-25",
-    "reason": "No ImageMath integer division or modulo in image import, video frame handling or speech inference. Review before introducing ImageMath.",
-    "evidence": [
-      "docs/DEPENDENCIES.md",
-      "audio_intel/document_images.py",
-      "audio_intel/video_frames.py"
-    ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
-  },
-  {
-    "package": "pillow",
     "version": "12.3.0",
     "ids": [
       "CVE-2026-137940",

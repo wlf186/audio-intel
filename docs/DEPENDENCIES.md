@@ -216,7 +216,7 @@ Linux 和 Windows 的 full、CPU-only 推理锁固定 `filelock 4.3.0`，覆盖 
 ## v0.1.52 dependency review
 
 - [pypdf CMap memory consumption](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w) affects PDF imports. Both API locks pin the fixed 7.2.0. Run setup api before processing new PDFs.
-- [Pillow ImageMath](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) requires integer division or modulo through ImageMath. The API imports, resizes and encodes images without that evaluator. The speech pipelines also omit it. Review the 13.0.0 API and 12.3.0 inference entries if introducing image arithmetic.
+- [Pillow ImageMath](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) requires integer division or modulo through ImageMath. The API imports, resizes and encodes images without that evaluator. The speech pipelines also omit it. Only the 12.3.0 inference locks have a scoped exception. The API audit still requires an upstream fix.
 - [Transformers serve](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) concerns the upstream server. Linux and Windows launch our FastAPI gateway and isolated speech workers. Our transcription handler resolves manifest IDs offline. Neither entrypoint launches the upstream server or exposes its model loader. Reassess 4.57.6 and 4.57.3 before changing service entrypoints or model sources.
 
-The last two assessments cover only the listed advisories and runtime paths. The packages remain unpatched for those advisories. Review by 2027-01-25 or sooner if exposure changes.
+The inference exceptions cover only the listed advisories and runtime paths. The packages remain unpatched for those advisories. Review by 2027-01-25 or sooner if exposure changes.
