@@ -1,282 +1,136 @@
-<p align="center">
-  <img src="frontend/public/sandevistan-audio.svg" width="104" alt="Sandevistan Audio 标志">
-</p>
+<p align="center"><img src="frontend/public/sandevistan-audio.svg" width="76" alt=""></p>
 
 <h1 align="center">Sandevistan Audio</h1>
 
+<p align="center"><strong>在 Windows 和 Linux 上本地转写音视频、克隆声音、制作有声书</strong></p>
+
 <p align="center">
-  <strong>面向语音识别与合成的私有、离线优先工作站。</strong>
+  把多人会议整理成带姓名的文字稿，把录播课变成图文笔记，或让电子书读给你听。<br>
+  安装后，Qwen3-ASR 与 Qwen3-TTS 可离线运行，支持中英文工作台和 OpenAI 兼容音频 API。
 </p>
 
 <p align="center">
-  把一台 Linux 或 Windows 电脑变成私有语音工作站：在本地完成音频转写、说话人分离、字词级时间戳、声纹与热词管理，以及语音合成和克隆，并通过 Web UI 或 API 使用。
-</p>
-
-<p align="center">
-  模型安装后核心语音推理全程离线，任务数据保留在本机。可选的转写导读会将原稿文字发送到用户配置的 OpenAI Chat Completions 兼容服务（包括本地 Ollama）。
-</p>
-
-<p align="center">
+  <strong><a href="docs/QUICKSTART.md#简体中文">使用工作台</a>　·　<a href="docs/API_QUICKSTART.md">接入 API</a></strong><br>
   <a href="README.md">English</a> ·
-  <a href="#主要能力">主要能力</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#api-与集成">API</a> ·
-  <a href="#文档">文档</a> ·
+  <a href="#兼容性与硬件">硬件要求</a> ·
+  <a href="#快速开始">安装</a> ·
+  <a href="docs/README.md">文档导航</a> ·
   <a href="https://github.com/wlf186/audio-intel/releases">版本发布</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml"><img alt="Linux 质量检查" src="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml/badge.svg"></a>
-  <a href="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml"><img alt="原生 Windows 冒烟测试" src="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml/badge.svg"></a>
+  <a href="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml"><img alt="Linux 测试" src="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml/badge.svg"></a>
+  <a href="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml"><img alt="Windows 测试" src="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml/badge.svg"></a>
   <a href="https://github.com/wlf186/audio-intel/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/wlf186/audio-intel"></a>
-  <img alt="安装后离线运行" src="https://img.shields.io/badge/runtime-offline%20after%20setup-0f8b8d">
-  <img alt="CPU 与 NVIDIA GPU" src="https://img.shields.io/badge/inference-CPU%20%7C%20NVIDIA%20GPU-5a67d8">
-  <a href="LICENSE"><img alt="自有代码许可证：Apache 2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-blue"></a>
+  <a href="LICENSE"><img alt="自有代码许可证 Apache 2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-blue"></a>
 </p>
 
-> [!IMPORTANT]
-> 本项目是独立、非官方、以非商业方式维护的开源项目，未获得 CD PROJEKT RED、R. Talsorian Games 或任何相关权利方的授权、赞助、认可或背书。详见[品牌与项目身份声明](BRAND_NOTICE.md)。
+<a name="界面预览"></a>
 
-音频与视频使用独立新建页签、共用 ASR 队列。音频保持 4 GiB 上限；视频支持最大 25 GiB 续传、自动画面检测及自定义参数、导出隐藏设置与对应讨论，以及图文 HTML/Word（DOCX）。对于可识别的幻灯片，精简档尽量每页留一张完整画面，均衡档（默认）保留关键步骤，详细档还保留逐项出现的内容。音频提供简洁 HTML/Word，同时保留明细导出。详见[音视频转写指南](docs/VIDEO_TRANSCRIPTION.md)。
+[![山间观月课的图文转写，按时间对应幻灯片和师生对话，可点击时间轴回听](docs/assets/readme/zh-CN/video-reading.webp)](docs/VIDEO_TRANSCRIPTION.md)
 
-视频结果提供可缩放的画面与波形时间轴，支持横向滚动和点击定位正文；画面预览滚动自动加载，导出隐藏标记也显示在图文阅读中。任务记录显示每项占用和所选合计，增强详情收进紧凑摘要。
+*选中画面就能回到对应的讨论，还可把图片和文字一起导出为 Word 或离线 HTML。本文截图使用虚构素材和模拟语音处理结果。*
 
-声纹入库可选择原音或增强音，默认原音。声纹库支持分组管理、ASR 多组识别及批量移动/删除。全部转写下载默认脱敏，支持姓名缩写、备注遮盖和最多 100 组关键词替换，规则由资料库共享，可选匹配已加入热词库人员的全名或去姓名。资料包 ZIP v3 包含分组及脱敏配置，支持导入 v1/v2。升级仅备份必要数据，完整验收后必须及时清理临时备份，见[升级指南](docs/UPGRADE.md)。
-
-在「系统状态 → 外接模型服务设置」保存并验证模型，可以分别测试单图、多图和原生视频输入。转写完成后点「提炼标题与小结」，或在上传前预约生成。全文把标题和小结放在对应原稿前，视频画面按时间顺序阅读；速览可点击标题定位原稿。HTML 和 Word 默认导出当前视图。
-
-## 界面预览
-
-![Sandevistan Audio 本地 ASR 工作区，展示说话人分离结果与导出控件](docs/assets/readme/zh-CN/asr-workspace.webp)
-
-<p align="center">
-  <img src="docs/assets/readme/zh-CN/tts-workspace.webp" width="49%" alt="Sandevistan Audio 语音合成任务、波形播放与下载">
-  <img src="docs/assets/readme/zh-CN/job-history.webp" width="49%" alt="Sandevistan Audio 持久化 ASR 与 TTS 任务记录">
-</p>
-
-![Sandevistan Audio 本地中英双语 Swagger API 指南](docs/assets/readme/zh-CN/api-docs.webp)
-
-> [!NOTE]
-> Web UI 支持简体中文和英文，可在页眉或登录对话框中切换，选择会保存在当前浏览器。本地 Swagger API 指南同样提供中英双语内容。
-
-ASR 使用固定的“新建音频转写 / 新建视频转写 / 任务与结果”页签；TTS 使用“文本合成 / 文档合成 / 任务与结果”页签。输入和配置与结果分开，提交后可定位本次任务；单段、序列和文档章节提供波形播放与下载。
-
-转写结果支持手动修改说话人姓名和可选备注，也可从声纹库选择已有人员，自动填入后继续编辑。姓名完整保留，备注最多 20 字。自动声纹识别与手动保存都会合并同一任务内姓名、备注相同的人员；同名不同备注保持独立，段落、文字和时间戳保留，导出文件同步更新。库内人员的后续修改不会改写任务快照。详见[说话人编辑契约与示例](docs/API.md#asr-speaker-names-and-notes)。
+<a name="典型用途"></a>
 
 ## 主要能力
 
-| 范围 | 能力 |
+| 手头的素材 | 可以得到什么 |
 | --- | --- |
-| **本地语音识别** | Qwen3-ASR 0.6B/1.7B、FSMN-VAD、CAM++ 说话人分离、句段与字词时间戳，简洁 HTML/Word（DOCX），以及 JSON/SRT/VTT/TXT 明细导出 |
-| **转写导读** | 按时间顺序提炼标题与小结，提供完整原稿和速览两种阅读与导出方式 |
-| **说话人与声纹** | 声纹人员通过姓名＋备注区分同名，样本支持按来源命名和重命名；自定义及声纹衍生热词表改善领域词汇，已完成任务保留不可变快照 |
-| **本地语音工作室** | Qwen3-TTS 0.6B/1.7B、预置音色、一次性或声纹库声音克隆（可选 3–30 秒声纹参考区间）、1.7B VoiceDesign，以及 WAV/FLAC/MP3 输出 |
-| **文档语音合成** | EPUB、TXT、Markdown、文本 PDF、DOCX、XLSX、PPTX。支持分段预览、查重、复用原件重新解析、批量移除、检查点恢复、带专辑标签的 MP3，以及保留 EPUB/PDF 插图的在线和离线 [HTML 有声书](docs/DOCUMENT_TTS.md#有声书-html) |
-| **持久任务引擎** | SQLite 持久化队列、上传与推理进度、本机历史 ETA、SSE、取消、重试、任务记录和安全清理 |
-| **Web UI 与 API** | 中英双语本地 Web UI 和 Swagger 指南、原生异步 API，以及 OpenAI 兼容转写与语音端点 |
-| **部署感知运行** | 默认推荐的 CPU/GPU 全量配置和可选 CPU-only 配置；UI 与 API 只展示当前部署真正可用的设备和模型控制项 |
+| [会议或访谈录音](docs/QUICKSTART.md#完成第一次转写) | 区分说话人、标注姓名、按字词回听，导出 SRT/VTT 字幕、文本、JSON、HTML 或 DOCX。一个“音频增强”总开关控制本地降噪和轻声增益。 |
+| [课程或演示视频](docs/VIDEO_TRANSCRIPTION.md) | 断点续传视频，自动检测幻灯片变化，预览后选择哪些画面放进图文稿。默认单个视频上限 25 GiB，音频 4 GiB。 |
+| [电子书或办公文档](docs/DOCUMENT_TTS.md) | 导入 EPUB、文本型 PDF、DOCX、XLSX、PPTX、Markdown 或 TXT，预览并选择章节，中断后可复用已合成章节。下载带专辑标签的 MP3 或 [HTML 有声书](docs/DOCUMENT_TTS.md#有声书-html)，支持离线播放、全文搜索、断点续听和保留 EPUB/PDF 插图。 |
+| [一段文字和一个声音](docs/QUICKSTART.md#再试一个场景) | 选择预置音色，经本人同意后用录音或声纹样本克隆声音，或用 1.7B VoiceDesign 描述想要的音色。可保存为 WAV、FLAC 或 MP3。 |
 
-### 与普通模型演示的区别
+**离线有声书** · 按目录选章，跟随高亮文字阅读，下次打开可从上次停下的地方继续听。
 
-- **本地音频增强。** 一个“音频增强”总开关默认开启，自动判断是否需要背景降噪和连续轻声增益；关闭后使用原音。高级设置可分别调整人声增益（0–200%，默认 100%）和 GTCRN 降噪混合（0–100%，默认 50%），并一键恢复默认力度；默认效果不变。处理在本地 CPU 运行并保留全部交谈者；干净且音量充足的片段旁路，实际增强后支持原音／增强音回放对比和下载。API 推荐同一总开关，并保留独立参数兼容现有调用。详见[音频增强指南](docs/ASR_ENHANCEMENT.md)。
-- **安装后本地运行。** 模型 revision 固定，运行期强制离线加载；输入、结果、声音、数据库和日志均位于项目可控目录。
-- **严谨的进程隔离。** ASR 与 TTS 使用互不兼容的独立环境和可复用受监督执行器；完整任务进程树退出后，取消任务才进入终态。
-- **模型感知控制。** UI 与 API 只暴露所选 Qwen checkpoint 和声音模式真正支持的控制项，不静默忽略无效参数。
+[![《湖对岸的灯火》离线有声书，包含章节目录、插图、段落高亮和续听控件](docs/assets/readme/zh-CN/audiobook.webp)](docs/DOCUMENT_TTS.md#有声书-html)
 
-### 典型用途
+<details>
+<summary>展开查看会议转写、声音克隆、合成试听和任务记录</summary>
 
-- 把多人会议转换成带姓名的转写结果和字幕文件。
-- 使用预置音色、声音克隆和 1.7B 声音设计搭建私有语音工作室。
-- 通过异步或 OpenAI 兼容 API，为本地工具提供持久化语音后端。
+[声纹库和热词](docs/LIBRARY.md)帮助识别常见发言人及专业词汇。可以[单独修正一份转写中的姓名](docs/API.md#asr-speaker-names-and-notes)，其他历史任务不受影响。
+
+![两人对话的姓名、时间戳和分段回听](docs/assets/readme/zh-CN/asr-workspace.webp)
+
+克隆前可对照参考音频校正识别文本。声纹库样本支持[选择 3–30 秒参考区间](docs/API.md#manual-voiceprint-reference-ranges)。
+
+![一次性声音克隆，显示参考音频和可编辑的识别文本](docs/assets/readme/zh-CN/voice-clone.webp)
+
+![语音合成结果，含波形、试听和 WAV 下载](docs/assets/readme/zh-CN/tts-workspace.webp)
+
+![任务记录，显示状态、耗时和存储占用](docs/assets/readme/zh-CN/job-history.webp)
+
+</details>
 
 ## 兼容性与硬件
 
-默认且推荐的 **full 全量配置** 是标准部署方式。CPU-only 是开发者为缩小依赖体积而主动选择的精简配置，并非默认安装路径。
+支持 **Ubuntu 22.04/24.04 x86_64** 和 **原生 Windows 11 x64**。内存 16 GB 起步，建议 32 GB。16 GB 的机器优先试用 0.6B 模型。
 
-| 配置 | 运行时与行为 | 磁盘建议 | 适用情况 |
-| --- | --- | --- | --- |
-| **full — 默认推荐** | 全部模型和功能；同时安装 CPU FP32 与 NVIDIA GPU BF16 运行时；任务默认使用 GPU，也可显式选择 CPU | 固定模型、隔离运行时和安装缓存约 43 GiB；最低预留 55 GiB，建议 70 GiB | 希望使用受支持的默认配置，或可能使用 GPU 加速 |
-| **CPU-only — 可选精简** | 保留相同 ASR/TTS 模型与功能，不安装 CUDA、NVIDIA 和 Triton 包；仅 CPU FP32；GPU 控件禁用，API 显式请求 GPU 返回 `503` | Linux 实测模型与项目运行时核心占用约 29 GiB；下载/安装缓存和任务数据另计；最低预留 40 GiB，建议 50 GiB | 明确接受明显更慢的推理速度，以缩小依赖体积 |
+| 安装方式 | 计算设备 | 可用磁盘空间 |
+| --- | --- | --- |
+| 默认且推荐的 **full 全量配置** | API 提交默认使用 NVIDIA GPU（BF16），可指定 CPU（FP32） | 至少 55 GiB，建议 70 GiB |
+| CPU-only | 同一套模型，默认使用 CPU（FP32），推理较慢 | Linux 至少 40 GiB，建议 50 GiB |
 
-| 项目 | 支持基线 |
-| --- | --- |
-| 操作系统 | Ubuntu 22.04/24.04 x86_64；原生 Windows 11 x64 |
-| NVIDIA GPU | 可选；`nvidia-smi` 必须正常，驱动需支持固定的 PyTorch CUDA 运行时 |
-| GPU 准入 | 0.6B 模型：总显存 3840 MiB；1.7B 模型：总显存 7936 MiB |
-| 内存 | 完整安装最低 16 GB；建议 32 GB |
+Linux CPU-only 的模型和项目运行时合计约 29 GiB，下载/安装缓存和任务数据另计。Windows 可能需要更多缓存空间。
 
-GPU 准入读取报告的总显存而不是当前空闲显存，其他 GPU 进程仍可能导致 OOM。API 显式请求不可用的 GPU 时返回 `503`，不会静默切到 CPU；Web UI 会解释原因并为本次提交选择 CPU。
+GPU 推理需要兼容 CUDA 13 的 NVIDIA 驱动。0.6B 和 1.7B 模型要求显卡总显存分别达到 **3,840 MiB** 和 **7,936 MiB**。其他程序仍可能占满可用显存。显式请求不可用的 GPU 会返回 `503`，可在工作台选择 CPU 或传入 `compute_device=cpu`。
 
-macOS 与 ARM 尚未验证，项目也没有官方容器镜像。Linux 前台模式可作为 OCI 容器入口，但调用方需负责准备或挂载运行时和模型。原生 Windows 生命周期已由 CI 覆盖，真实模型的 Windows GPU 推理尚无实机验证记录。
+Windows CI 覆盖服务启停和模拟任务。Windows GPU 真实模型推理、macOS 和 ARM 尚未验证。目前没有官方容器镜像。
 
 ## 快速开始
 
-以下命令安装默认推荐的 full 全量配置。需要 Git、curl、tar、Node.js 22.20+（推荐 Node.js 24 LTS）与 Corepack；Python 3.12 和固定版本的运行时会安装到项目目录。
+**首次启动前**请注意，服务默认监听所有 IPv4 网卡，鉴权默认关闭。[工作台教程](docs/QUICKSTART.md#简体中文)将全新安装限制在本机 `127.0.0.1`。如需局域网访问，请先配置 API 密钥和 [HTTPS](docs/HTTPS.md)。
 
-### Ubuntu 22.04 / 24.04 x86_64
+1. 安装 Git 和 Node.js 24 LTS（最低 22.20）。Ubuntu 还需系统 `python3`、curl、tar 和 Corepack。安装时会联网下载项目运行时和模型。
+2. 按 [Ubuntu](docs/QUICKSTART.md#ubuntu) 或 [Windows 11](docs/QUICKSTART.md#windows-11) 教程克隆并配置项目。如需仅 CPU 运行，请在执行前替换教程中的全量安装命令。
 
-```bash
-git clone https://github.com/wlf186/audio-intel.git
-cd audio-intel
+   - <a name="ubuntu-2204--2404-x86_64"></a>**Ubuntu** — 全量安装用 `./service.sh setup all`，仅 CPU 用 `./service.sh setup all --profile cpu`，再执行 `./service.sh start all`。
+   - <a name="原生-windows-11-x64"></a>**Windows** — 全量安装用 `.\service.cmd setup all`，仅 CPU 用 `.\service.cmd setup all --profile cpu`，再执行 `.\service.cmd start all`。
 
-./service.sh doctor
-./service.sh setup all
-./service.sh start all
+3. 打开默认端口的[本地工作台](http://127.0.0.1:20810)。转写页有「新建音频转写 / 新建视频转写 / 任务与结果」三个页签。先提交一段短录音，再到结果页[导出第一份字幕](docs/QUICKSTART.md#完成第一次转写)。
 
-curl -fsS http://127.0.0.1:20810/api/v1/health
-```
-
-### 原生 Windows 11 x64
-
-建议使用较短的本地 NTFS 路径和 Node.js 24 LTS：
-
-```powershell
-git clone https://github.com/wlf186/audio-intel.git C:\ai\audio-intel
-Set-Location C:\ai\audio-intel
-
-.\service.cmd doctor
-.\service.cmd setup all
-.\service.cmd start all
-
-Invoke-RestMethod http://127.0.0.1:20810/api/v1/health
-```
-
-浏览器访问 <http://127.0.0.1:20810>。Web UI 支持简体中文和英文，可在页眉或登录对话框中切换，选择会保存在当前浏览器。中英双语交互式 API 指南位于 <http://127.0.0.1:20810/docs>，机器可读契约位于 `/openapi.json`。Swagger 资源和校验器均随服务本地托管。
-
-需要持久化配置时，复制 `.env.example` 为 `.env` 并编辑一次即可。两个服务入口的运维命令都会自动读取仓库根目录 `.env`，外部已导出的环境变量优先；新终端可直接 `start all`。只自动读取 `.env`，`.env.local-deploy` 是按需使用的维护快照。在调用环境设置 `AUDIO_INTEL_LOAD_ENV=0` 可跳过文件。`20810` 是默认端口；自定义端口或 HTTPS 时，以 `start`/`status` 显示的实际地址为准。详见[配置约定](docs/INSTALL.md#4-代理与配置)。
-
-选择 CPU-only 配置的开发者在专用安装命令后使用相同的启动命令：
-
-```bash
-./service.sh setup all --profile cpu
-./service.sh start all
-```
-
-原生 Windows 使用 `.\service.cmd setup all --profile cpu`，随后执行 `.\service.cmd start all`。
-
-所选配置会记录在 `.runtime`，后续安装/升级自动沿用。切换配置前须停止服务并清空或取消未终结任务，然后执行 `setup all --profile full|cpu`。
-
-不需要完整模型集时，可以只安装或启动一条管线：
-
-```bash
-./service.sh setup asr   # 或：tts / api
-./service.sh start asr   # 或：tts / api
-./service.sh status
-./service.sh logs all
-./service.sh stop all
-```
-
-完整前提条件、代理、部分安装、前台/容器运行与升级步骤见 [Linux 安装指南](docs/INSTALL.md)和[原生 Windows 指南](docs/WINDOWS.md)。
-
-## 工作原理
-
-尽量减少不必要的磁盘写入和 SSD 磨损是项目的核心设计原则之一。服务通过复用数据、流式输出和合并重复更新减少写盘，同时保留故障恢复所需的检查点。详见[持久化与清理](docs/ARCHITECTURE.md#persistence-and-cleanup)。
-
-ASR 长音频和视频使用内存优先的有界 float32 缓存，资源不足时按需落盘，每个采样最多写一次；归一化不重写缓存。缓存默认最多 4 GiB 且不超过任务内存预算的 25%，可通过 `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES` 设置（0 为直接落盘）。转写与对齐默认按已保存 PCM16 区间读取，省去临时分块 WAV；`AUDIO_INTEL_ASR_CHUNK_INPUT=wav` 可在重启后恢复旧路径，原件、归一化及增强音仍正常保存。配置与写入计量见[资源预算](docs/TROUBLESHOOTING.md#asr-resource-budgets--asr-资源预算)。
-
-```text
-20810（默认）FastAPI + 本地 React Web UI
-        │
-        ├── SQLite WAL ASR 队列 ── ASR 监督器
-        │       └── 可复用任务执行器
-        │           VAD → 可选 CPU 增强与两次 VAD 合并
-        │           ├── 原音 → 说话人分离
-        │           └── 识别音频 → Qwen3-ASR → 强制对齐
-        │           └── HTML / DOCX / JSON / SRT / VTT / TXT
-        │
-        └── SQLite WAL TTS 队列 ── TTS 监督器
-                └── 可复用任务执行器
-                    Qwen3-TTS 预置 / 克隆 / VoiceDesign
-                    └── WAV / FLAC / MP3
-```
-
-Qwen ASR 与 Qwen TTS 依赖互不兼容的 Transformers 版本，因此 ASR、TTS 和内部长参考对齐器使用独立 Python 环境。ASR/TTS GPU 任务共享项目内锁，同一时刻只让一个大模型占用 GPU。已使用的执行器会为突发任务保留短暂热窗口，只有同类队列持续为空且旧进程树完整退出后才会回收。
-
-默认开启的单任务加速会根据硬件和模型大小扩大内部批次，但不改变模型、精度、说话人语义、ASR 分块或 TTS 顺序解码器。OOM 会在同一任务内逐步降到 batch 1。完整的执行、取消、模型、进度和能力契约见[架构与能力](docs/ARCHITECTURE.md)。
-
-文档 TTS 支持 EPUB、TXT、Markdown、文本 PDF、DOCX、XLSX 和 PPTX，默认最多 500 万字符及 2000 段。上传后预览和选择章节，复用现有音色，按段持久化 MP3 并支持恢复；ZIP 和完整 MP3 按需流式下载。旧导入可管理、复用和手动删除，详见 [文档 TTS](docs/DOCUMENT_TTS.md)。
-
-克隆参考默认最多使用样本开头 15 秒。声纹库样本可通过波形编辑器选择任意位置的 3–30 秒区间，按完整词边界同步截取音频与文字，并保存任务快照。详见[参考区间](docs/API.md#manual-voiceprint-reference-ranges)。
-
-文档合成支持复用导入与跨页多选移除。结构模式在缺少可靠结构时使用备用目标字数。正文预览可切换“原文换行／连续阅读”，也可按正文、标题或 PDF 页码定位。下载的分段和完整 MP3 携带同一任务的专辑标签。HTML 有声书支持全文搜索、插图放大和续听。[有声书指南](docs/DOCUMENT_TTS.md#有声书-html)
-
-TTS 对每个内部文本块执行异常生成保护，异常块最多额外重试 3 次，文档已完成段仍可复用。保护覆盖超长失控与无效波形，不能代替发音或听感检查；详见[行为与限制](docs/API.md#tts-generation-guard--语音生成保护)。
+已有部署请先阅读[升级指南](docs/UPGRADE.md)，再切换配置或更新服务。
 
 ## API 与集成
 
-ASR、视频转写、单条 TTS、有序 TTS 序列、克隆参考分析、声纹样本上传、文档导入和文档 TTS 这八个原生异步提交入口都要求 8–128 字符的 `Idempotency-Key`。首次接受返回 `202`，同请求重放返回 `200`，同键更改输入返回 `409`。序列任务一次加载模型，最多处理 100 条有序文本，并为每条返回独立 WAV；实际限制以 `tts.sequence_jobs` 能力为准。
+跟着 [Python 示例](docs/API_QUICKSTART.md)把一句话合成为 WAV，再将它转写并下载带时间戳的字幕。两个示例都能使用 CPU，无需外部账号。
 
-服务读取 `.env` 不会把配置导出回客户端 shell。运行示例前，单独将 `AUDIO_INTEL_BASE_URL` 设为客户端可访问的实际地址（例如 `http://127.0.0.1:20815`）；启用鉴权时另行提供 `AUDIO_INTEL_API_KEY`。示例缺省使用 `http://127.0.0.1:20810`。
+- **OpenAI 兼容音频接口**适合短请求。用 `POST /v1/audio/speech` 合成、`POST /v1/audio/transcriptions` 转写。用 `GET /v1/models` 查看本机模型。
+- **原生异步任务**适合长录音和批量处理。提交到 `POST /api/v1/asr/jobs` 或 `POST /api/v1/tts/jobs`，通过轮询或 SSE 跟踪进度。[八个原生异步提交端点](docs/API.md#native-asynchronous-lifecycle)都需要 `Idempotency-Key`。只在重试相同请求时复用原键。
+- **能力查询**使用 `GET /api/v1/capabilities`。提交前可检查可用设备、音色模式和模型支持的控制项。
 
-使用 CPU 路径提交最小原生 ASR 任务：
+<details>
+<summary>预览本地双语 API 指南</summary>
 
-```bash
-BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
-ASR_KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
+打开[本机 Swagger](http://127.0.0.1:20810/docs) 或访问服务的 `/openapi.json`。Swagger 资源随项目提供。启用鉴权后，客户端发送 `Authorization: Bearer <key>`。服务端 `.env` 不会将配置传回客户端终端。
 
-curl --fail-with-body -sS \
-  -H "Idempotency-Key: $ASR_KEY" \
-  -F file=@meeting.wav \
-  -F language=Auto \
-  -F diarize=true \
-  -F align=true \
-  -F compute_device=cpu \
-  "$BASE_URL/api/v1/asr/jobs"
-```
+![本地 Swagger 中的快速开始](docs/assets/readme/api-docs.webp)
 
-OpenAI 兼容同步转写：
-
-```bash
-curl --fail-with-body -sS \
-  -F file=@meeting.wav \
-  -F model=qwen3-asr-0.6b \
-  -F compute_device=cpu \
-  -F response_format=verbose_json \
-  "$BASE_URL/v1/audio/transcriptions"
-```
-
-启用鉴权后增加 `Authorization: Bearer $AUDIO_INTEL_API_KEY`。长任务应使用原生异步 API，以获得队列状态、进度、ETA、ETag 轮询和 SSE。TTS、克隆、热词、声纹、取消、重试、产物、Range 请求与事件校准见 [API 指南](docs/API.md)。
-
-## 文档
-
-| 指南 | 内容 |
-| --- | --- |
-| [安装与复原](docs/INSTALL.md) | Linux 前提、完整/部分安装、代理、目录和服务模式 |
-| [原生 Windows](docs/WINDOWS.md) | Windows 安装、生命周期、防火墙和排障 |
-| [文档 TTS](docs/DOCUMENT_TTS.md) | 文档导入、分段、合成、API 示例和流式下载 |
-| [资料库迁移](docs/LIBRARY.md) | 声纹、热词与脱敏配置完整 ZIP 导出导入、合并/替换、拼音排序和 A–Z 索引 |
-| [工作台布局](docs/WORKSPACES.md) | PC 可拖动分栏、分别记住布局、紧凑资料库和视频图文阅读 |
-| [人声增强](docs/ASR_ENHANCEMENT.md) | 离线降噪、轻声增益、回放对比、API 控制与配对验证 |
-| [转写导读](docs/API.md#转写导读--transcript-guide) | 外接模型设置、导读生成与导出 |
-| [API](docs/API.md) | 原生异步与 OpenAI 兼容使用契约 |
-| [架构与能力](docs/ARCHITECTURE.md) | 管线、模型、设备、加速、队列、进度和取消 |
-| [局域网 HTTPS](docs/HTTPS.md) | 项目 CA、证书信任、SAN 更新和指纹核对 |
-| [故障排查](docs/TROUBLESHOOTING.md) | GPU、模型、上传、队列、进度和进程清理 |
-| [升级](docs/UPGRADE.md) | 数据备份、schema 兼容和升级步骤 |
-| [依赖维护](docs/DEPENDENCIES.md) | 运行时隔离、版本固定、锁文件和安全审计说明 |
-| [参与贡献](CONTRIBUTING.md) | 开发环境、验证命令和 Pull Request 要求 |
-| [品牌与项目身份](BRAND_NOTICE.md) | 非官方身份、第三方权利及 Apache-2.0 授权边界 |
+</details>
 
 ## 安全与数据归属
 
-鉴权默认关闭，适合可信本机或局域网。对外暴露前应设置强随机 `AUDIO_INTEL_API_KEY` 并配置 TLS：
+模型安装后，核心语音推理可离线运行。任务、源文件和结果默认保留在本机，直到主动清理。工作台默认对转写下载启用脱敏。[API 原始产物](docs/API.md#on-demand-redacted-transcript-export--按需脱敏导出)可能包含未脱敏的姓名与正文。
 
-```bash
-AUDIO_INTEL_API_KEY='replace-with-a-long-random-value' ./service.sh start all
-```
+可选的[转写导读](docs/WORKSPACES.md#转写导读--transcript-guide)会将原稿文字发送到用户配置的 Chat Completions 服务（包括本机 Ollama），一并发送定位标记。导读按时间顺序提炼标题和小结，提供完整原稿和速览两种阅读与导出方式。无需此步骤时保持关闭即可。
 
-浏览器登录会把 Key 换成不透明的 HttpOnly 同源会话 Cookie；原始 Key 不进入浏览器存储或 URL。`/api/v1/health` 是有意公开的最小探针，详细系统信息、媒体、模型、任务和结果仍受保护。
+<a name="与普通模型演示的区别"></a>
 
-通过局域网 IP 使用麦克风时，浏览器通常要求 HTTPS。项目提供离线、项目专用的 `mkcert` 助手，操作见[局域网 HTTPS 指南](docs/HTTPS.md)。未配置鉴权和可信 TLS 时，不要把 20810 端口直接暴露到公网。
+## 工作原理
 
-模型、任务输入、生成结果、SQLite、声音、声纹、缓存、日志和运行时默认都保存在项目目录。输入与结果会持续保留，直到显式永久删除。
+ASR 和 TTS 分别从持久化 SQLite 队列取任务，共享 GPU 使用权，支持进度、取消和重试。音频缓存设有上限，重复更新会合并写入，减少 SSD 磨损。详见[架构与存储](docs/ARCHITECTURE.md#persistence-and-cleanup)。
+
+## 文档
+
+[全部指南](docs/README.md) · [Ubuntu](docs/INSTALL.md) · [Windows](docs/WINDOWS.md) · [API 参考](docs/API.md) · [故障排查](docs/TROUBLESHOOTING.md)
 
 ## 支持与贡献
 
-- 通过 [GitHub Issues](https://github.com/wlf186/audio-intel/issues) 报告可复现问题或提出功能建议。
-- 修改运行时边界、模型加载、设备路由、进程监督或公共 API 前，先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
-- 更新现有安装前查看[版本发布](https://github.com/wlf186/audio-intel/releases)和[升级指南](docs/UPGRADE.md)。
+[反馈问题](https://github.com/wlf186/audio-intel/issues)时请附版本、平台和复现步骤，先移除隐私内容及凭据。参见[贡献指南](CONTRIBUTING.md)。
 
 ## 许可证
 
-项目自有代码以 [Apache License 2.0](LICENSE) 发布。下载的模型权重不包含在仓库中，并继续适用各上游许可证；详见[第三方组件与模型声明](THIRD_PARTY_NOTICES.md)。代码许可证不授予第三方名称或知识产权的使用权；详见[品牌与项目身份声明](BRAND_NOTICE.md)。
+自有代码采用 [Apache 2.0](LICENSE) 许可。[模型权重和第三方材料](THIRD_PARTY_NOTICES.md)沿用各自许可。
+
+本项目独立、非官方，以非商业方式维护，未获得 CD PROJEKT RED、R. Talsorian Games 或任何相关权利方的授权、赞助、认可或背书。详见[品牌与项目身份声明](BRAND_NOTICE.md)。

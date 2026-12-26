@@ -1,5 +1,7 @@
 # API Guide
 
+[API 快速开始 / API quick start](API_QUICKSTART.md) · [异步提交 / Native jobs](#native-asynchronous-lifecycle) · [轮询与下载 / Poll and download](#polling-sse-and-results) · [OpenAI-compatible audio](#openai-compatible-audio) · [排错 / Errors](#error-handling) · [文档目录 / All guides](README.md)
+
 Sandevistan Audio exposes two API styles on the same FastAPI service:
 
 - Native asynchronous endpoints for durable jobs, queue visibility, progress, retries, and result artifacts.
@@ -15,6 +17,8 @@ Provide the same `AUDIO_INTEL_API_KEY` separately to authenticated clients from 
 
 ```bash
 BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+AUTH=()
+if [[ -n "${AUDIO_INTEL_API_KEY:-}" ]]; then AUTH=(-H "Authorization: Bearer $AUDIO_INTEL_API_KEY"); fi
 ```
 
 Authentication is disabled by default. When `AUDIO_INTEL_API_KEY` is configured, CLI and service clients send:
@@ -40,7 +44,7 @@ Every person belongs to one group, exposed as `group_id`. Existing/new people de
 | Move people | `POST /api/v1/voiceprints/people/batch-move`, `{"person_ids":["voice_…"],"group_id":"group_…"}`; all-or-nothing validation |
 | Delete people | `POST /api/v1/voiceprints/people/batch-delete`, `{"person_ids":["voice_…"],"purge":true}`; per-person `deleted`, `status`, `detail`, protecting active imports and readers |
 
-Audio and OpenAI-compatible submissions accept optional **JSON-array form text** `voiceprint_group_ids`; video submissions accept a JSON array. Omission means all groups, including Ungrouped. Empty/unknown groups are rejected when matching is enabled. An empty group is valid and contributes no candidates. The accepted request stores group names and eligible person IDs; later moves/additions do not alter scope. Missing people are skipped, while names and samples are read at execution. Retry preserves the request and idempotent replay preserves its first snapshot even after group deletion. Historical requests without snapshots retain legacy behavior. Scope snapshots appear only in per-job detail, never global summary/SSE.
+Audio and OpenAI-compatible submissions accept optional **JSON-array form text** `voiceprint_group_ids`; video submissions accept a JSON array. Omission means all groups, including Ungrouped. When matching is enabled, an empty ID list or an unknown ID is rejected. A valid group with no members contributes no candidates. The accepted request stores group names and eligible person IDs; later moves/additions do not alter scope. Missing people are skipped, while names and samples are read at execution. Retry preserves the request and idempotent replay preserves its first snapshot even after group deletion. Historical requests without snapshots retain legacy behavior. Scope snapshots appear only in per-job detail, never global summary/SSE.
 
 ```bash
 BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
@@ -68,7 +72,7 @@ Redacted JSON contains transcript fields, speakers, segments/timed words and saf
 ```bash
 BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
 JOB_ID=${JOB_ID:?export the completed ASR job ID first}
-curl --fail-with-body -sS -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
+curl --fail -sS -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"format":"txt","redact":true,"replacements":[{"source":"广东移动","target":"gy"}]}' \
   "$BASE_URL/api/v1/jobs/$JOB_ID/transcript-export" -o Recording_10.txt
@@ -102,12 +106,12 @@ Path(Path(disposition.get_filename()).name).write_bytes(response.content)
 import os
 from pathlib import Path
 from email.message import Message
-import requests
+import httpx
 
-base = os.environ["AUDIO_INTEL_BASE_URL"].rstrip("/")
+base = os.getenv("AUDIO_INTEL_BASE_URL", "http://127.0.0.1:20810").rstrip("/")
 job_id = os.environ["AUDIO_INTEL_JOB_ID"]
 headers = {"Authorization": f"Bearer {os.environ['AUDIO_INTEL_API_KEY']}"} if os.environ.get("AUDIO_INTEL_API_KEY") else {}
-response = requests.post(f"{base}/api/v1/jobs/{job_id}/transcript-export",
+response = httpx.post(f"{base}/api/v1/jobs/{job_id}/transcript-export",
     headers=headers, json={"format": "docx", "redact": True, "replacements": []}, timeout=120)
 response.raise_for_status()
 disposition = Message()
@@ -119,11 +123,11 @@ English: The existing POST export accepts `format="docx"`; HTML is the default. 
 
 ## 转写导读 / Transcript guide
 
-`GET /api/v1/capabilities` 的 `asr.transcript_guide` 声明导读能力。在「系统 → 外接模型」启用已验证的 Chat Completions 连接后，可以为完成的音视频转写提炼按时间排列的章节和小节。只向所选模型连接发送原稿文字与定位标记。
+`GET /api/v1/capabilities` 的 `asr.transcript_guide` 声明导读能力。在「系统 → 外接模型服务设置」启用已验证的 Chat Completions 连接后，可以为完成的音视频转写提炼按时间排列的章节和小节。只向所选模型连接发送原稿文字与定位标记。
 
 `guide_after_transcription` 可在提交时选择。音频 `POST /api/v1/asr/jobs` 的 multipart 字段传 JSON 字符串，视频 `POST /api/v1/asr/video-jobs` 的 JSON 字段传对象。省略时仅转写，`{}` 使用默认连接；可指定 `profile_id`、`expected_service`（`base_url` 和 `model`）和总调用上限 `max_llm_calls`。同传兼容字段 `optimization_after_transcription` 返回 422。
 
-Enable a verified connection in System → External models. On native submissions, use the optional `guide_after_transcription` field as a JSON string for audio multipart or an object for video JSON. Omit it to run transcription only. An empty object selects the default connection. Sending both follow-up fields returns 422.
+Enable a verified connection in System → External model services. On native submissions, use the optional `guide_after_transcription` field as a JSON string for audio multipart or an object for video JSON. Omit it to run transcription only. An empty object selects the default connection. Sending both follow-up fields returns 422.
 
 | Method and suffix under `/api/v1/jobs/{job_id}/transcript-guide` | Response |
 | --- | --- |
@@ -135,7 +139,7 @@ Enable a verified connection in System → External models. On native submission
 
 Generation and resumption return 202 on acceptance and 200 for the same request replay. Reusing a key with different options or submitting against a stale run returns 409. Manual generation and resumption may return 429 with `Retry-After` for capacity or low free space. The limit counts attempted calls, including repairs and provider failures. Token totals are nullable when the provider reports no usage. The local estimate can be zero when there is no substantive text.
 
-对已有转写，以下示例创建导读并下载 Word 速览。设置 `JOB_ID` 和 `BASE_URL`，启用鉴权时再设置 `AUDIO_INTEL_API_KEY`。
+对已有转写，以下示例创建导读并下载 Word 速览。设置客户端环境变量 `JOB_ID` 和 `AUDIO_INTEL_BASE_URL`，启用鉴权时再设置 `AUDIO_INTEL_API_KEY`。
 
 ```python
 import os
@@ -147,7 +151,7 @@ import httpx
 job = os.environ["JOB_ID"]
 key = os.environ.get("AUDIO_INTEL_API_KEY")
 headers = {"Authorization": f"Bearer {key}"} if key else {}
-with httpx.Client(base_url=os.environ["BASE_URL"], headers=headers, timeout=120) as client:
+with httpx.Client(base_url=os.getenv("AUDIO_INTEL_BASE_URL", "http://127.0.0.1:20810"), headers=headers, timeout=120) as client:
     path = f"/api/v1/jobs/{job}/transcript-guide"
     catalog = client.get("/api/v1/settings/external-models/profiles").raise_for_status().json()
     selected = next(p for p in catalog["profiles"] if p["profile_id"] == os.environ.get("PROFILE_ID", catalog["default_id"]))
@@ -186,7 +190,7 @@ External model settings use `/api/v1/settings/external-models` and share profile
 
 ## 兼容接口 / Legacy expression optimization
 
-The legacy API shares the Chat Completions connection configured in System → External models. Discovery and verification use synthetic content. See the [legacy workflow and limits](EXPRESSION_OPTIMIZATION.md) and the [upgrade guide](UPGRADE.md#转写导读二级目录sqlite-v31) for historical drafts.
+The legacy API shares the Chat Completions connection configured in System → External model services. Discovery and verification use synthetic content. See the [legacy workflow and limits](EXPRESSION_OPTIMIZATION.md) and the [upgrade guide](UPGRADE.md#转写导读二级目录sqlite-v31) for historical drafts.
 
 - Protected configuration: `GET/PUT /api/v1/settings/transcript-optimization`, `POST .../discover` and `POST .../verify`. Enabling requires a matching, unexpired verification token or the unchanged saved verified profile. Changing connection or generation parameters invalidates verification. The settings field `max_llm_calls` is deprecated and retained for legacy clients. Probe tokens expire after ten minutes and API restart; unchanged saved verified profiles may omit them. Read-only response fields must not be submitted wholesale to PUT.
 - Verification/save accept integer `context_length` (minimum 16384) as a client input-plus-output budget, not a server allocation. Configure `base_url`, optional write-only `api_key`, model ID and `extra_body`. Omitted keys retain same-endpoint credentials; empty keys clear them. Discovery is optional. Verification negotiates JSON Schema/JSON Object/prompt JSON using synthetic data. Responses expose `has_api_key` and `structured_output_mode`; unavailable allocation/digest fields are null. Changed connection/generation settings invalidate verification. Saved runs retain request settings and credential references; same-connection key rotation supports continuation.
@@ -200,7 +204,7 @@ The legacy API shares the Chat Completions connection configured in System → E
 - Creation accepts a one-run `max_llm_calls` and optional `estimate_fingerprint`. Stale estimates return 409 `optimization_estimate_stale`, and insufficient admission budgets return 409 `optimization_budget_insufficient`, both with a fresh estimate. Queue/disk rejection remains 429. `GET .../usage?run_id=...` returns durable attempts, stage counts, `active_duration_ms` and recorded `token_usage`. Historical workflows follow their stored budget policy.
 - `max_output_tokens` defaults to 4096. `context_length` includes input, output and safety allowance; UI values use K tokens (1K=1024), API fields remain integer tokens. Advanced output fields must agree with the explicit cap. Packet sizing respects both limits; truncation can split packets without silently increasing either cap. New-run reading/export paragraph breaks change whitespace only and do not rewrite stored or historical drafts.
 
-在系统状态验证并保存模型后可启用表达优化。估算、创建和预约均可传 `profile_id` 选择模型，省略时使用默认模型。历史成功稿可继续阅读导出，过时的未完成候选需重新优化。队列最多容纳 5 项等待任务。正式应用新画面划分会事务性清理旧优化。备份范围见[升级指南](UPGRADE.md)。
+旧客户端仍可通过兼容接口使用表达优化。当前工作台使用[转写导读](#转写导读--transcript-guide)。估算、创建和预约均可传 `profile_id` 选择模型，省略时使用默认模型。历史成功稿可继续阅读导出，过时的未完成候选需重新优化。队列最多容纳 5 项等待任务。正式应用新画面划分会事务性清理旧优化。备份范围见[升级指南](UPGRADE.md)。
 
 ```bash
 # First configure and enable a verified model in System; use a completed ASR task.
@@ -266,7 +270,15 @@ Omit the `Authorization` header when authentication is disabled. Supported expli
 
 Saved hotword lists are selected through one comma-separated `hotword_list_ids` form field as described by `/docs`. A task stores an immutable hotword snapshot, so later library edits do not rewrite history.
 
+### 上传时预约导读 / Schedule a transcript guide
+
+先验证并启用外接模型。音频上传时添加 `-F 'guide_after_transcription={}'`，视频任务 JSON 加入 `"guide_after_transcription": {}`。两者均使用默认连接，向其发送原稿文字和定位标记。省略该字段即可仅转写。详见[导读接口](#转写导读--transcript-guide)。
+
+For the current workspace, enable a verified model connection first. Add `-F 'guide_after_transcription={}'` to an audio submission or `"guide_after_transcription": {}` to the video JSON. This sends transcript text and position markers to the default connection. Omit the field to skip the guide.
+
 ### 上传时预约表达优化 / Schedule optimization at submission
+
+**旧版兼容接口 / Legacy API.** Do not send both follow-up fields in one request.
 
 省略 `optimization_after_transcription` 即仅转写。原生音频 multipart 传 JSON 字符串；原生视频提交传 JSON 对象。以下示例需设置 BASE_URL、凭据及已完成上传的 UPLOAD_ID。 / Omit the field for transcription alone. To schedule optimization, send JSON text in the audio form or a nested object in the video request.
 
@@ -278,9 +290,9 @@ curl --fail-with-body -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" -H "Idempo
   -H 'Content-Type: application/json' --data "{\"upload_id\":\"$UPLOAD_ID\",\"optimization_after_transcription\":{\"rewrite_mode\":\"polish\",\"analyze_topics\":true}}" "$BASE_URL/api/v1/asr/video-jobs"
 ```
 
-转写成功后，即使关闭浏览器，服务端也会继续调度。查询优化状态时，`followup` 对象内的 `error` 为空表示等待调度，有错误消息时需处理；`followup` 本身为空表示没有待处理预约。服务停用或变更时原文仍可读取，确认配置后可手动启动优化。
+转写成功后，即使关闭浏览器，服务端也会继续调度。查询优化状态时，`followup` 对象内的 `error` 为空表示等待调度，有错误消息时需处理；`followup` 本身为空表示没有待处理预约。服务停用或变更时原文仍可读取，确认配置后可用[兼容接口](#兼容接口--legacy-expression-optimization)手动提交。
 
-After transcription succeeds, the server schedules optimization even with the browser closed. Read `GET /api/v1/jobs/{job_id}/transcript-optimization`: `followup: {"error":null}` means pending, an error needs attention, and `followup:null` means no outstanding reservation. If the service is disabled or changed, confirm its settings and start optimization from the result page. The transcript remains available. See [optimization at upload](EXPRESSION_OPTIMIZATION.md#上传时预约优化--schedule-optimization-at-upload).
+After transcription succeeds, the server schedules optimization even with the browser closed. Read `GET /api/v1/jobs/{job_id}/transcript-optimization`: `followup: {"error":null}` means pending, an error needs attention, and `followup:null` means no outstanding reservation. If the service is disabled or changed, confirm its settings and submit a new run through the [legacy API](#兼容接口--legacy-expression-optimization). The transcript remains available. See [optimization at upload](EXPRESSION_OPTIMIZATION.md#上传时预约优化--schedule-optimization-at-upload).
 
 ### Submit preset TTS
 
@@ -365,8 +377,8 @@ Each `artifact_name` matches an entry in `artifacts[].name`. Use the returned na
 ```bash
 ARTIFACT_NAME=$(curl --fail-with-body -sS \
   -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
-  "$BASE_URL/api/v1/jobs/$JOB_ID/result" | jq -er '.sequence.items[0].artifact_name')
-curl --fail-with-body -sS \
+  "$BASE_URL/api/v1/jobs/$JOB_ID/result" | jq -er '.sequence.items[0].artifact_name | @uri') &&
+curl --fail -sS \
   -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
   "$BASE_URL/api/v1/jobs/$JOB_ID/artifacts/$ARTIFACT_NAME" -o first-item.wav
 ```
@@ -395,11 +407,10 @@ The older direct `reference_audio` plus `reference_text` TTS form remains compat
 
 ## Polling, SSE, and results
 
-Submission responses provide a job ID, `status_url`, and polling guidance. Read job detail until it enters a terminal state:
+ASR and TTS submissions return a job ID, `status_url` and polling guidance. Set `JOB_ID` to the returned `id`, run the [Bash setup](#base-url-and-authentication) and read job detail until it enters a terminal state.
 
 ```bash
-curl -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
-  "$BASE_URL/api/v1/jobs/JOB_ID"
+curl --fail-with-body -sS "${AUTH[@]}" "$BASE_URL/api/v1/jobs/$JOB_ID"
 ```
 
 Clients should preserve the response `ETag` and send `If-None-Match` on later polls. `304 Not Modified` means neither the task nor its same-kind queue context has changed. Follow `poll_after_seconds`; do not use high-frequency database polling to simulate animation.
@@ -413,14 +424,14 @@ The global stream starts with a recent summary `snapshot`, then sends semantic `
 
 `progress` is monotonic best-effort progress. Check `progress_detail.basis`: `estimated` values are not exact completion counts. Model loading publishes start and completion boundaries only; the service does not fabricate loading percentages or heartbeat activity while a backend blocks.
 
-After a job succeeds, fetch the complete result and artifacts:
+After ASR succeeds, download a subtitle artifact using `jq` and `curl`. Stored artifacts do not apply [on-demand redaction](#on-demand-redacted-transcript-export--按需脱敏导出). The default SRT artifact is `transcript.srt`. Read the name from `artifacts` even if you save it under a different name locally. If you excluded SRT at submission, choose a returned format instead.
 
 ```bash
-curl -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
-  "$BASE_URL/api/v1/jobs/JOB_ID/result"
-
-curl -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
-  "$BASE_URL/api/v1/jobs/JOB_ID/artifacts/result.srt" -o result.srt
+ARTIFACT_NAME=$(curl --fail-with-body -sS "${AUTH[@]}" \
+  "$BASE_URL/api/v1/jobs/$JOB_ID/result" | \
+  jq -er '.artifacts[].name | select(endswith(".srt")) | @uri') &&
+curl --fail -sS "${AUTH[@]}" \
+  "$BASE_URL/api/v1/jobs/$JOB_ID/artifacts/$ARTIFACT_NAME" -o result.srt
 ```
 
 ASR source media is available at `GET /api/v1/jobs/{job_id}/source`, supports HTTP Range requests, and accepts `?download=true` to force a download.
@@ -550,7 +561,7 @@ curl --fail-with-body -sS \
   -F compute_device=cpu \
   "$BASE_URL/v1/audio/transcriptions"
 
-curl --fail-with-body -sS \
+curl --fail -sS \
   -H 'Content-Type: application/json' \
   -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
   -d '{"model":"qwen3-tts-0.6b","input":"Hello","voice":"Ryan","language":"English","response_format":"wav","compute_device":"cpu"}' \
@@ -563,6 +574,7 @@ curl --fail-with-body -sS \
 
 | Status | Meaning |
 | --- | --- |
+| `400` | Missing or invalid native submission key. Use 8–128 HTTP token characters. |
 | `401` | Missing or invalid Bearer/session authentication |
 | `409` | Idempotency key reused with different content, or an ineligible job state for retry |
 | `422` | Unsupported language, model, voice mode, control, or validation input |
@@ -677,7 +689,8 @@ The authenticated endpoint above returns uniformly timed peak amplitudes for eac
 可执行示例 / Executable example:
 
 ```bash
-.runtime/api/bin/python scripts/tts_document.py manuscript.md --waveform
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+.runtime/api/bin/python scripts/tts_document.py manuscript.md --base-url "$BASE_URL" --device cpu --waveform
 ```
 
 
@@ -695,7 +708,7 @@ Single/document results, and each voiceprint sequence result item, expose `refer
 curl -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)" \
   -F 'text=这次使用样本中间的声音。' -F 'voice_mode=voiceprint' \
-  -F "voiceprint_sample_id=$SAMPLE_ID" -F 'compute_device=gpu' \
+  -F "voiceprint_sample_id=$SAMPLE_ID" -F 'compute_device=cpu' \
   -F 'reference_start_seconds=10' -F 'reference_end_seconds=40' \
   "$BASE_URL/api/v1/tts/jobs"
 ```
@@ -710,7 +723,7 @@ The document CLI supports the same selection:
 
 ```bash
 .runtime/api/bin/python scripts/tts_document.py manuscript.md \
-  --base-url "$BASE_URL" --voiceprint-sample-id "$SAMPLE_ID" \
+  --base-url "$BASE_URL" --device cpu --voiceprint-sample-id "$SAMPLE_ID" \
   --reference-start-seconds 10 --reference-end-seconds 40
 ```
 
@@ -1076,14 +1089,16 @@ HTML和 DOCX 遵循标记，使用简短说明并保留文字；JSON 保留标�
 English: PATCH video-scenes with `action="set_export_visibility"`, `revision`, and the complete `export_hidden_scene_ids` list (at most 2000 unique current picture IDs; empty restores all). The optional result field defaults to no hidden pictures for legacy tasks. Unknown IDs are 422 and stale revisions 409; actual changes increment the video revision without decoding or rewriting images. HTML and DOCX exports honor markers independently of text redaction and preserve text; JSON includes markers. Changed detection parameters reset markers; unchanged detection and manual API edits retain only identical pictures and time ranges.
 
 ```python
-import requests
-base_url = "http://127.0.0.1:20810"
-api_key = "YOUR_API_KEY"
-job_id = "YOUR_JOB_ID"
-headers = {"Authorization": f"Bearer {api_key}"}
-job = requests.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers).json()
+import os
+import httpx
+
+base_url = os.getenv("AUDIO_INTEL_BASE_URL", "http://127.0.0.1:20810").rstrip("/")
+api_key = os.getenv("AUDIO_INTEL_API_KEY")
+job_id = os.environ["AUDIO_INTEL_JOB_ID"]
+headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+job = httpx.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers).raise_for_status().json()
 video = job["result"]["video"]
-response = requests.patch(f"{base_url}/api/v1/jobs/{job_id}/video-scenes", headers=headers,
+response = httpx.patch(f"{base_url}/api/v1/jobs/{job_id}/video-scenes", headers=headers,
     json={"revision": video["revision"], "action": "set_export_visibility",
           "export_hidden_scene_ids": [video["scenes"][0]["id"]]})
 response.raise_for_status()
@@ -1091,9 +1106,9 @@ response.raise_for_status()
 
 ## 优化与入库示例 / Optimization and enrollment examples
 
-先在系统状态配置、验证并启用 Chat Completions。以下脚本创建优化、等待整体发布并导出 TXT；环境变量 `JOB_ID` 指向已完成的普通音视频任务。保存 `OPTIMIZATION_KEY` 并在同一次提交重试时复用，429 按 Retry-After 稍后重试；故障或暂停不会无限轮询。Bearer 密钥仅从环境变量读取。
+旧版表达优化示例。当前工作台请参考[转写导读](#转写导读--transcript-guide)。先配置、验证并启用 Chat Completions。以下脚本创建优化、等待整体发布并导出 TXT；环境变量 `JOB_ID` 指向已完成的普通音视频任务。保存 `OPTIMIZATION_KEY` 并在同一次提交重试时复用，429 按 Retry-After 稍后重试；故障或暂停不会无限轮询。Bearer 密钥仅从环境变量读取。
 
-Configure and enable a verified Chat Completions model first. Supply a completed audio/video job ID and retain the same optimization key for submission retries. The example waits for publication before exporting; paused/failed work requires explicit action.
+For this legacy optimization example, configure and enable a verified Chat Completions model first. Supply a completed audio/video job ID and retain the same optimization key for submission retries. The example waits for publication before exporting; paused/failed work requires explicit action.
 
 ```python
 import os
@@ -1181,15 +1196,15 @@ The following standalone v2 sequence applies to non-packet runs (packet-specific
 ```python
 import os
 import uuid
-import requests
+import httpx
 
 base_url = os.environ.get("AUDIO_INTEL_BASE_URL", "http://127.0.0.1:20810").rstrip("/")
-api_key = os.environ["AUDIO_INTEL_API_KEY"]
+api_key = os.getenv("AUDIO_INTEL_API_KEY")
 job_id = os.environ["AUDIO_INTEL_JOB_ID"]
 run_id = os.environ["AUDIO_INTEL_OPTIMIZATION_ID"]
 root = f"{base_url}/api/v1/jobs/{job_id}/transcript-optimization/summaries"
-headers = {"Authorization": f"Bearer {api_key}"}
-response = requests.get(root, params={"run_id": run_id}, headers=headers, timeout=30)
+headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+response = httpx.get(root, params={"run_id": run_id}, headers=headers, timeout=30)
 response.raise_for_status()
 insights = response.json()
 print(insights["summary_status"])
@@ -1202,7 +1217,7 @@ for group in insights["groups"].values():
 if os.environ.get("AUDIO_INTEL_RESUME_SUMMARIES") == "1":
     # Retain this key for network retries of this explicitly requested recovery.
     retry_key = uuid.uuid4().hex
-    response = requests.post(root + "/retry", json={"run_id": run_id},
+    response = httpx.post(root + "/retry", json={"run_id": run_id},
                              headers={**headers, "Idempotency-Key": retry_key}, timeout=60)
     response.raise_for_status()
     print(response.status_code, response.json())

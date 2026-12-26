@@ -235,11 +235,11 @@ uses ASR v7 localStorage with its existing lifetime; draft and sessionStorage cl
 rules remain unchanged. Historical results without the field imply no recorded
 enhancement, not successful processing.
 
-原音／增强音控件将“试听”分段选择与“下载原音／下载增强音”分组，手机上两组分行。
+打开“音频选项”可以切换试听音轨，在下载区域另选“下载原音”或“下载增强音”。
 下载原音提供播放器中未增强的 WAV（视频任务同样下载音轨 WAV），不改变试听音轨或进度。
 没有增强音时仅提供原音下载；历史任务未保留原音 WAV 时显示不可用，不自动补生成。
 
-Original/enhanced track selection is grouped separately from the two downloads; mobile uses two rows.
+Open **Audio options** to switch playback tracks or download the original or enhanced audio separately.
 Original download serves the saved unenhanced playback WAV, including the audio track of video jobs,
 without changing listening state. Jobs without enhanced audio offer only original download;
 historical jobs without a saved original WAV show an unavailable explanation and are not backfilled.

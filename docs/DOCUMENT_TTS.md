@@ -1,5 +1,7 @@
 # 文档 TTS / Document TTS
 
+[工作台入门 / Quick start](QUICKSTART.md) · [网页操作 / Web UI](#网页合成工作台--browser-workspace) · [命令行 / CLI](#命令行--command-line) · [有声书 / Audiobooks](#有声书-html) · [API](API.md#document-tts)
+
 短文本接口仍默认限制 50,000 字符。文档入口支持 EPUB、TXT、Markdown、可提取文本的 PDF，以及 DOCX、XLSX、PPTX，可生成超过此限制的完整文档音频。扫描 PDF 需先 OCR；不会调用云服务。
 
 上传后先查看解析警告和正文预览，再选择分段。自动模式优先使用 EPUB 目录、PDF 书签或标题；Markdown 使用最浅的重复标题级别，单个总标题与首章保留。没有可靠结构时按目标字数分段。自然长章节自动模式下保留为一段；选择“按目标字数”可重新拆分。图片、导航及代码块不朗读，纯空白章节并入后续正文（末尾并入前段），保留正文偏移和原始页码。
@@ -22,6 +24,25 @@ To update a retained PDF, choose **Reanalyze** and review the new preview before
 
 ## API 调用与资源限制 / API workflow and limits
 
+### 命令行 / Command line
+
+在仓库根目录运行。先准备一本有权使用的短篇 EPUB，预览章节后再生成完整离线有声书。脚本默认连接 `http://127.0.0.1:20810`，合成默认请求 GPU。示例显式传入服务地址和 CPU，适用于两种部署配置。服务端 `.env` 不会向客户端导出变量。使用其他地址或启用鉴权时，请在客户端环境中分别设置 `AUDIO_INTEL_BASE_URL` 和 `AUDIO_INTEL_API_KEY`。
+
+Run from the repository root with a short EPUB you have permission to use. Review the preview before generating the offline audiobook. The CLI defaults to `http://127.0.0.1:20810` and GPU synthesis. These examples pass the URL and CPU explicitly for either profile. Set `AUDIO_INTEL_BASE_URL` and, when needed, `AUDIO_INTEL_API_KEY` in the client environment. The service's `.env` does not populate them.
+
+```bash
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+.runtime/api/bin/python scripts/tts_document.py manuscript.epub --base-url "$BASE_URL" --preview-only
+.runtime/api/bin/python scripts/tts_document.py manuscript.epub --base-url "$BASE_URL" --device cpu \
+  --download-mode html_complete --output book.html
+```
+
+```powershell
+$baseUrl = if ($env:AUDIO_INTEL_BASE_URL) { $env:AUDIO_INTEL_BASE_URL } else { 'http://127.0.0.1:20810' }
+.\.runtime\api\Scripts\python.exe scripts\tts_document.py manuscript.epub --base-url $baseUrl --preview-only
+.\.runtime\api\Scripts\python.exe scripts\tts_document.py manuscript.epub --base-url $baseUrl --device cpu --download-mode html_complete --output book.html
+```
+
 ### 下载音频的专辑标签 / Downloaded audio album tags
 
 新建文档任务的 MP3 自动携带 ID3v2.3 标签。专辑名为 `文档标题 · 音色名称或声纹人员姓名 · YYMMDDHHmm`，时间固定为任务创建时的 UTC。同一分钟的同名任务追加 `· 2`、`· 3`。Artist 和 Album Artist 均使用音色名称；Title 使用分段标题；Track 按本任务实际选择的分段顺序写入 `1/N` 至 `N/N`。声音档案使用提交时保存的档案名称；参考音频克隆和声音设计分别标为“参考音频克隆”“声音设计”。
@@ -35,10 +56,11 @@ English: Newly submitted document jobs write ID3v2.3 album, artist, album artist
 可执行下载和标签检查示例 / Executable download and tag inspection:
 
 ```bash
-.runtime/api/bin/python scripts/tts_document.py manuscript.epub --output sections.zip --inspect-tags
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+.runtime/api/bin/python scripts/tts_document.py manuscript.epub --base-url "$BASE_URL" --device cpu --output sections.zip --inspect-tags
 ```
 
-API 顺序：
+### 接口顺序 / API steps
 
 1. `POST /api/v1/tts/document-imports`，multipart `file`，必须带 `Idempotency-Key`；首次 202，重放 200，冲突 409，容量不足 429。
 2. 轮询 `GET /api/v1/tts/document-imports/{identifier}` 至 `ready`。
@@ -46,13 +68,13 @@ API 顺序：
 4. `POST /api/v1/tts/document-jobs`，multipart `document_import_id`、`preview_revision`、重复的 `section_ids` 字段、相同分段配置及现有音色参数；必须带新的 `Idempotency-Key`。不接受 `text` 或未声明字段，输出固定 MP3。
 5. 使用现有任务详情、事件、取消和重试接口。`GET /api/v1/jobs/{job_id}/document/sections` 分页查询检查点；成功后 `/document/download?mode=sections|complete` 直接下载。
 
-完整可执行例子：`.runtime/api/bin/python scripts/tts_document.py manuscript.epub --preview-only --base-url http://127.0.0.1:20810`；将 `--base-url` 改成实际协议、地址和端口，移除 `--preview-only` 并添加 `--output ./sections.zip` 可生成并下载。认证读取客户端环境变量 `AUDIO_INTEL_API_KEY`；服务入口自动读取 `.env` 不会向这个独立客户端导出配置。交互式字段及错误契约见本地 `/docs`、`/openapi.json`。
+交互式字段及错误契约见本地 `/docs`、`/openapi.json`。
 
 默认限制由 `tts.document_jobs` 能力接口公开：100 MiB 上传、5,000,000 字符、2,000 段。配置项：`AUDIO_INTEL_MAX_DOCUMENT_BYTES`、`AUDIO_INTEL_MAX_DOCUMENT_CHARS`、`AUDIO_INTEL_MAX_DOCUMENT_SECTIONS`、`AUDIO_INTEL_MAX_DOCUMENT_DOWNLOADS`。解析在独立 API Python 子进程串行运行，默认 600 秒、2 GiB RSS、EPUB / Office 压缩包展开 256 MiB，分别由 `AUDIO_INTEL_DOCUMENT_PARSE_SECONDS`、`AUDIO_INTEL_DOCUMENT_PARSE_MEMORY_BYTES`、`AUDIO_INTEL_DOCUMENT_ARCHIVE_BYTES` 配置。
 
-SQLite v11 增加导入与检查点表，保留历史任务、序号和声音库。从 schema v10 升级时仅迁移数据库，停服后创建 SQLite 快照即可；从更旧版本升级需按[升级备份范围](UPGRADE.md#upgrade-backup-scope)合并中间变更要求。全局任务列表与 SSE 仅含摘要；文档正文保存在任务输入快照，不进入全局事件。浏览器仅在 sessionStorage 保存导入 ID、分段配置和选择，不保存正文或音频；关闭会话、退出登录或移除文档后清除该草稿。声音设置沿用原有偏好保存规则。
+SQLite v11 引入导入与检查点表，保留历史任务、序号和声音库。跨版本升级请依据[升级备份范围](UPGRADE.md#upgrade-backup-scope)合并所有中间版本的变更要求。全局任务列表与 SSE 仅含摘要；文档正文保存在任务输入快照，不进入全局事件。浏览器仅在 sessionStorage 保存导入 ID、分段配置和选择，不保存正文或音频；关闭会话、退出登录或移除文档后清除该草稿。声音设置沿用原有偏好保存规则。
 
-English: Document TTS accepts EPUB, TXT, Markdown, text PDFs, DOCX, XLSX and PPTX independently of the ordinary 50,000-character TTS limit. Review extraction warnings, choose structural or length segmentation, select sections, and reuse existing voice controls. Synthesis uses the existing queue and writes incremental section MP3 files with durable verified checkpoints. Manual retries reuse complete sections. ZIP64 and packet-remuxed MP3 downloads stream directly without an additional server export file; batch downloads restart from the beginning, while individual artifacts support Range. The local OpenAPI includes bilingual contracts and the executable Python client above supports preview, submission and bounded streaming downloads. Schema v11 is additive: upgrading from schema v10 needs a SQLite snapshot after stopping services, without copying historical files. For older starting versions, include intervening changes using the [upgrade backup scope](UPGRADE.md#upgrade-backup-scope).
+English: Document TTS accepts EPUB, TXT, Markdown, text PDFs, DOCX, XLSX and PPTX independently of the ordinary 50,000-character TTS limit. Review extraction warnings, choose structural or length segmentation, select sections, and reuse existing voice controls. Synthesis uses the existing queue and writes incremental section MP3 files with durable verified checkpoints. Manual retries reuse complete sections. ZIP64 and packet-remuxed MP3 downloads stream directly without an additional server export file; batch downloads restart from the beginning, while individual artifacts support Range. The local OpenAPI includes bilingual contracts and the executable Python client above supports preview, submission and bounded streaming downloads. Schema v11 introduced imports and checkpoints. Follow the [upgrade backup scope](UPGRADE.md#upgrade-backup-scope) for all intervening releases.
 
 
 ## 网页合成工作台 / Browser workspace
@@ -92,9 +114,10 @@ English: Upload new document imports a local file; Imported documents reuses or 
 三种 Office 格式使用同一套原生 API，无需转换为长字符串或绕过普通 TTS 的 50,000 字符限制。示例：
 
 ```bash
-.runtime/api/bin/python scripts/tts_document.py report.docx --preview-only
-.runtime/api/bin/python scripts/tts_document.py data.xlsx --preview-only
-.runtime/api/bin/python scripts/tts_document.py slides.pptx --device gpu --output slides.zip
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+.runtime/api/bin/python scripts/tts_document.py report.docx --base-url "$BASE_URL" --preview-only
+.runtime/api/bin/python scripts/tts_document.py data.xlsx --base-url "$BASE_URL" --preview-only
+.runtime/api/bin/python scripts/tts_document.py slides.pptx --base-url "$BASE_URL" --device cpu --output slides.zip
 ```
 
 - DOCX 按正文顺序读取段落、超链接显示文字和表格；支持自定义标题样式及继承的大纲层级。自动目录、页眉页脚、批注和图片不进入朗读；修订按最终正文读取，删除内容不朗读。过长（超过 100 字）或以中文句号结束的标题样式段落按正文保留并提示，避免误用样式把分析正文切成章节。手动设置的其他标题仍以预览为准。
@@ -203,12 +226,13 @@ PDF 页码需要页边位置和相邻页面编号规律等证据。引用标记�
 新任务保存 v2 内部快照，包括原文、标记、设置和确定的生成块／停顿计划；现有结果契约保持兼容。重试使用任务快照及已完成章节，不重新读取文档库，不将新规则应用到历史任务或音频。网页文档草稿增加朗读选项并升级到 v3，仍使用同一 `sessionStorage` 键与原有保存／清理期限；不新增长期浏览器偏好。
 
 ```bash
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
 # Reanalyze a retained import and inspect the new preview.
-.runtime/api/bin/python scripts/tts_document.py --import-id IMPORT_ID --reanalyze --preview-only --base-url http://127.0.0.1:20810
+.runtime/api/bin/python scripts/tts_document.py --import-id IMPORT_ID --reanalyze --preview-only --base-url "$BASE_URL"
 # Supply API-only corrections from UTF-8 JSON; use current analysis_revision.
-.runtime/api/bin/python scripts/tts_document.py --import-id IMPORT_ID --narration-options options.json --device gpu
+.runtime/api/bin/python scripts/tts_document.py --import-id IMPORT_ID --narration-options options.json --base-url "$BASE_URL" --device cpu
 # Explicit opt-outs for a newly imported document.
-.runtime/api/bin/python scripts/tts_document.py book.pdf --no-skip --no-natural-pauses --device gpu
+.runtime/api/bin/python scripts/tts_document.py book.pdf --no-skip --no-natural-pauses --base-url "$BASE_URL" --device cpu
 ```
 
 English: New imports retain the complete extracted source and skip all eight recognized auxiliary categories by default, including bibliography and index. Clear a category to read it aloud. Ordinary numbers and material without a reliable classification remain in the narration. The browser offers category checkboxes and a natural-pause toggle. Source-range overrides are API-only and bound to the analysis revision. PDF layout wraps and page continuations are distinct from paragraph breaks. Natural pauses add 350 ms at paragraphs and 700 ms at chapters, with ordinary chunk gaps of 180 ms. Reanalysis uses the retained source and preserves the last successful parse on failure. Snapshot v2 freezes the narration plan for playback and retries. Draft storage remains session-scoped.
@@ -268,7 +292,7 @@ New jobs preserve whitespace between sentences packed into the same chunk. To ap
 
 朗读规则 v2 增加了 `running_header_footer`、`toc_locator`、`bibliography` 和 `book_index` 四类识别。当前默认勾选以能力接口为准。PDF 可直接打开且允许文本提取或辅助读取时可导入。
 
-上传前按文件字节计算 SHA-256。文件改名后仍可复用已有记录，重新解析只访问服务器保留的原件。CLI 示例：`python scripts/tts_document.py manuscript.epub --reanalyze --preview-only`。
+上传前按文件字节计算 SHA-256。文件改名后仍可复用已有记录，重新解析只访问服务器保留的原件。在[命令行](#命令行--command-line)示例的预览命令末尾加上 `--reanalyze` 即可重新分析。
 
 有声书顶栏可调整字号（80%～200%），点击百分比恢复默认。点击底栏倍速可在 0.5×～3.0× 间按 0.1× 调整。慢放默认保持音高，若人声发颤，可勾选「慢放时让声音更低沉」试听。字号、倍速和慢放选择随当前浏览器的续听设置保存。旧倍速就近取到十分位。历史任务重新下载 HTML 即可使用。
 

@@ -1,280 +1,136 @@
-<p align="center">
-  <img src="frontend/public/sandevistan-audio.svg" width="104" alt="Sandevistan Audio logo">
-</p>
+<p align="center"><img src="frontend/public/sandevistan-audio.svg" width="76" alt=""></p>
 
 <h1 align="center">Sandevistan Audio</h1>
 
+<p align="center"><strong>Local transcription, voice cloning and audiobooks on Windows and Linux</strong></p>
+
 <p align="center">
-  <strong>A private, offline-first workstation for speech recognition and synthesis.</strong>
+  Turn meetings into speaker-labeled transcripts, lectures into illustrated notes and books into audio.
+  After setup, Qwen3-ASR and Qwen3-TTS run offline through a bilingual Web UI or an OpenAI-compatible audio API.
 </p>
 
 <p align="center">
-  Turn one Linux or Windows machine into a private speech workstation: transcribe and diarize audio with word-level timestamps, manage voiceprints and hotwords, and synthesize or clone speech through a local Web UI or API.
-</p>
-
-<p align="center">
-  After model setup, core speech inference runs offline and task data stays on your machine. Optional transcript guides summarize chronological sections using original transcript text sent to your configured OpenAI Chat Completions-compatible service (including local Ollama).
-</p>
-
-<p align="center">
+  <strong><a href="docs/QUICKSTART.md#english">Use the workbench</a>　·　<a href="docs/API_QUICKSTART.md">Connect via API</a></strong><br>
   <a href="README_CN.md">简体中文</a> ·
-  <a href="#what-it-does">Features</a> ·
-  <a href="#quick-start">Quick Start</a> ·
-  <a href="#api-and-integrations">API</a> ·
-  <a href="#documentation">Documentation</a> ·
+  <a href="#compatibility-and-hardware">Hardware</a> ·
+  <a href="#quick-start">Install</a> ·
+  <a href="docs/README.md">Documentation</a> ·
   <a href="https://github.com/wlf186/audio-intel/releases">Releases</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml"><img alt="Linux quality gates" src="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml/badge.svg"></a>
-  <a href="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml"><img alt="Native Windows smoke" src="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml/badge.svg"></a>
+  <a href="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml"><img alt="Linux CI" src="https://github.com/wlf186/audio-intel/actions/workflows/linux.yml/badge.svg"></a>
+  <a href="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml"><img alt="Windows CI" src="https://github.com/wlf186/audio-intel/actions/workflows/windows.yml/badge.svg"></a>
   <a href="https://github.com/wlf186/audio-intel/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/wlf186/audio-intel"></a>
-  <img alt="Offline after setup" src="https://img.shields.io/badge/runtime-offline%20after%20setup-0f8b8d">
-  <img alt="CPU and NVIDIA GPU" src="https://img.shields.io/badge/inference-CPU%20%7C%20NVIDIA%20GPU-5a67d8">
   <a href="LICENSE"><img alt="Code license: Apache 2.0" src="https://img.shields.io/badge/code%20license-Apache--2.0-blue"></a>
 </p>
 
-> [!IMPORTANT]
-> This is an independent, unofficial open-source project maintained on a non-commercial basis. It has not been authorized, sponsored, approved, or endorsed by CD PROJEKT RED, R. Talsorian Games, or any related rights holder. See the [brand and project status notice](BRAND_NOTICE.md).
+<a name="interface-preview"></a>
 
-Separate audio/video creation tabs share the ASR queue. Audio keeps its 4 GiB limit; video supports resumable uploads up to 25 GiB, automatic picture detection or custom thresholds, export visibility controls and matching discussion, and illustrated HTML/Word (DOCX). For slides, Concise selects complete pages, Balanced adds key steps (default), and Detailed includes individual reveals. Audio offers concise HTML/Word while retaining detailed exports. See the [video transcription guide](docs/VIDEO_TRANSCRIPTION.md).
+[![Illustrated video transcript of a moonrise lesson, with a seekable timeline, slides and two speakers](docs/assets/readme/en-US/video-reading.webp)](docs/VIDEO_TRANSCRIPTION.md)
 
-Video results include a zoomable picture-and-waveform timeline with horizontal scrolling and click-to-read navigation. Compact windows open the timeline in a panel to preserve reading space. Picture detection previews load as you scroll; hidden export pictures remain marked in illustrated reading. Task history shows per-job file usage and selected totals; enhancement details stay in a compact summary.
+*Select a frame to revisit the discussion, then export the slides and text to Word or offline HTML. Screenshots use fictional examples and simulated speech processing.*
 
-Voiceprint enrollment offers original or enhanced audio, defaulting to original. Voiceprint libraries support groups, scoped ASR recognition and batch move/delete. Transcript downloads support default-on name/note redaction and up to 100 keyword replacements, configured in the shared library. Optional full-name and given-name matching uses people included in system hotword lists. ZIP v3 carries groups and redaction settings and accepts v1/v2 imports. Upgrade backups cover only necessary data and must be removed after complete acceptance; see [the upgrade guide](docs/UPGRADE.md).
-
-Configure a model under System Status → External model services. Check single images, image sequences and native video independently. Generate titles and summaries on an existing transcript or schedule a guide during upload. Read summaries alongside the chronological source or select Guide only to skim. HTML and Word default to the current view.
-
-## Interface preview
-
-![Sandevistan Audio local ASR workspace showing a speaker-separated transcript and export controls](docs/assets/readme/en-US/asr-workspace.webp)
-
-<p align="center">
-  <img src="docs/assets/readme/en-US/tts-workspace.webp" width="49%" alt="Sandevistan Audio synthesis tasks with waveform playback and downloads">
-  <img src="docs/assets/readme/en-US/job-history.webp" width="49%" alt="Sandevistan Audio persistent ASR and TTS task history">
-</p>
-
-![Sandevistan Audio bilingual local Swagger API guide](docs/assets/readme/en-US/api-docs.webp)
-
-> [!NOTE]
-> The Web UI supports Simplified Chinese and English. Use the language selector in the header or sign-in dialog; the choice is stored locally in the browser. The local Swagger API guide is also bilingual.
-
-ASR provides New audio transcription, New video transcription, and Tasks & results tabs; TTS provides fixed Text, Document, and Tasks & results tabs. Inputs and settings have their own workspace, with direct access to the submitted task. Single audio, ordered sequences, and document sections share waveform playback and downloads.
-
-Transcription results support entering speaker names and optional notes manually or choosing an existing voiceprint-library person to fill in both editable fields. Names are retained in full; notes allow up to 20 characters. Automatic voiceprint recognition and manual saves merge people with the same name and note within a task. Different notes stay separate, while segments, text and timestamps are preserved and exports are refreshed. Later voiceprint-library edits do not rewrite task snapshots. See the [speaker editing contract and examples](docs/API.md#asr-speaker-names-and-notes).
+<a name="typical-uses"></a>
 
 ## What it does
 
-| Area | Capabilities |
+| Start with | What you can do |
 | --- | --- |
-| **Local speech recognition** | Qwen3-ASR 0.6B/1.7B, FSMN-VAD, CAM++ speaker diarization, sentence and word timestamps, concise HTML/Word (DOCX), and detailed JSON/SRT/VTT/TXT export |
-| **Transcript guide** | Chronological titles and summaries with full-source and overview reading and export |
-| **Speaker intelligence** | Voiceprints distinguish namesakes by notes and support named, renameable samples; custom and voiceprint-derived hotword lists improve domain vocabulary while completed tasks retain immutable snapshots |
-| **Local voice studio** | Qwen3-TTS 0.6B/1.7B, preset voices, one-off or library-based voice cloning with optional 3–30 second library reference ranges, 1.7B VoiceDesign, and WAV/FLAC/MP3 output |
-| **Document synthesis** | EPUB, TXT, Markdown, text PDF, DOCX, XLSX and PPTX. Includes segmentation previews, duplicate detection, reanalysis from retained originals, bulk removal, checkpoint recovery, album-tagged MP3, and online or offline [HTML audiobooks](docs/DOCUMENT_TTS.md#有声书-html) with retained EPUB/PDF illustrations |
-| **Durable task engine** | Persistent SQLite queues, upload and inference progress, local ETA history, SSE updates, cancellation, retry, task history, and safe purge |
-| **Web UI and APIs** | Bilingual local Web UI and Swagger guide, native asynchronous APIs, and OpenAI-compatible transcription and speech endpoints |
-| **Deployment-aware operation** | Recommended full CPU/GPU profile plus an optional CPU-only profile; the UI and API expose only devices and model controls available in the active deployment |
+| [A meeting or interview](docs/QUICKSTART.md#first-transcript) | Separate speakers, name them, replay individual words and export subtitles (SRT/VTT), text, JSON, HTML or DOCX. One Audio enhancement switch controls local noise reduction and quiet-speech gain. |
+| [A recorded class](docs/VIDEO_TRANSCRIPTION.md) | Resume interrupted video uploads, detect slide changes, review pictures and choose which to include in the illustrated transcript. Default upload limits are 25 GiB for video and 4 GiB for audio. |
+| [A book or document](docs/DOCUMENT_TTS.md) | Preview chapters from EPUB, text PDF, DOCX, XLSX, PPTX, Markdown or TXT. Select chapters, resume synthesis after interruptions and download album-tagged MP3 or searchable [HTML audiobooks](docs/DOCUMENT_TTS.md#有声书-html) with offline playback, position saving and EPUB/PDF illustrations. |
+| [Text and a voice](docs/QUICKSTART.md#try-another-workflow) | Use preset voices, clone a consenting speaker from a recording or a saved sample, or describe a new voice with 1.7B VoiceDesign. Save WAV, FLAC or MP3. |
 
-### Why it is different
+**Illustrated audiobook** · Select a chapter, follow the highlighted passage or pick up where you stopped.
 
-- **Local audio enhancement.** One Audio enhancement switch defaults on and automatically applies background denoising and continuous quiet-speech gain where needed; switching it off uses the original audio. Advanced settings independently adjust speech gain (0–200%, default 100%) and GTCRN mix (0–100%, default 50%), with a reset to server defaults. Default processing is unchanged. Processing runs locally on CPU, preserves all speakers and bypasses clean, audible sections. Applied jobs offer original/enhanced playback and download. The API recommends the same combined control and retains independent fields for compatibility. See the [enhancement contract](docs/ASR_ENHANCEMENT.md).
-- **Local after setup.** Model revisions are pinned and runtime loading is forced offline; inputs, results, voices, the database, and logs stay in project-controlled directories.
-- **Careful process isolation.** ASR and TTS use separate, incompatible Python environments and reusable supervised executors. Cancellation reaches a terminal state only after the complete task process tree exits.
-- **Model-aware controls.** The UI and API expose only controls supported by the selected Qwen checkpoint and voice mode instead of silently ignoring unsupported input.
+[![The Light Across the Lake in the offline reader with chapter navigation, illustration and playback controls](docs/assets/readme/en-US/audiobook.webp)](docs/DOCUMENT_TTS.md#有声书-html)
 
-### Typical uses
+<details>
+<summary>Explore the meeting transcript, voice reference editor, audio player and task history</summary>
 
-- Turn multi-speaker meetings into named transcripts and subtitle files.
-- Run a private local voice studio with preset voices, cloning, and 1.7B voice design.
-- Add a durable speech backend to local tools through asynchronous or OpenAI-compatible APIs.
+[Voiceprints and hotwords](docs/LIBRARY.md) help recognize recurring speakers and specialized vocabulary. You can [correct a name](docs/API.md#asr-speaker-names-and-notes) in a single transcript without rewriting other jobs.
+
+![Two named speakers with timestamps and segment replay](docs/assets/readme/en-US/asr-workspace.webp)
+
+Check the recognized words against the reference before generating speech. Library samples support [3–30 second ranges](docs/API.md#manual-voiceprint-reference-ranges).
+
+![One-time voice clone with a reference recording and editable transcript](docs/assets/readme/en-US/voice-clone.webp)
+
+![Synthesized speech with a waveform and WAV download](docs/assets/readme/en-US/tts-workspace.webp)
+
+![Task history with status, elapsed time and storage use](docs/assets/readme/en-US/job-history.webp)
+
+</details>
 
 ## Compatibility and hardware
 
-The recommended **full** profile is the default. The CPU-only profile is an explicit developer choice for machines where a smaller dependency footprint matters more than inference speed.
+Use **Ubuntu 22.04/24.04 x86_64** or **native Windows 11 x64**. Start with 16 GB of RAM and a 0.6B model. We recommend 32 GB, especially for larger models.
 
-| Profile | Runtime and behavior | Disk guidance | Choose it when |
-| --- | --- | --- | --- |
-| **Full — recommended** | All models and features; CPU FP32 plus NVIDIA GPU BF16 runtimes; submissions default to GPU and can explicitly use CPU | About 43 GiB for pinned models, isolated runtimes, and installation caches; 55 GiB free minimum, 70 GiB recommended | You want the supported default and may use GPU acceleration |
-| **CPU-only — optional** | The same ASR/TTS models and features without CUDA, NVIDIA, or Triton packages; CPU FP32; GPU controls are disabled and explicit GPU API requests return `503` | Measured Linux core footprint—models plus project runtimes—is about 29 GiB; download/install caches and task data are additional; 40 GiB free minimum, 50 GiB recommended | You deliberately accept substantially slower inference to reduce dependency size |
+| Installation | Compute | Free disk space |
+| --- | --- | --- |
+| The recommended **full** profile | NVIDIA GPU (BF16) by default for API submissions, CPU (FP32) available | 55 GiB minimum, 70 GiB recommended |
+| CPU-only | Same models, CPU (FP32) by default, slower inference | 40 GiB minimum, 50 GiB recommended on Linux |
 
-| Item | Supported baseline |
-| --- | --- |
-| Operating systems | Ubuntu 22.04/24.04 x86_64; native Windows 11 x64 |
-| NVIDIA GPU | Optional; `nvidia-smi` must work and the driver must support the pinned PyTorch CUDA runtime |
-| GPU admission | 0.6B models: 3840 MiB total VRAM; 1.7B models: 7936 MiB total VRAM |
-| Memory | 16 GB minimum for full setup; 32 GB recommended |
+Allow room for downloads and recordings. The Linux CPU-only installation uses about 29 GiB for models plus project runtimes before caches and task data. Windows caches can be larger.
 
-GPU admission uses total reported VRAM, not current free VRAM. Other GPU processes can still cause an out-of-memory failure. Explicit API requests for an unavailable GPU return `503` instead of silently switching to CPU; the Web UI explains the reason and selects CPU for that submission.
+GPU inference needs a CUDA 13 compatible NVIDIA driver and at least **3,840 MiB** total VRAM for 0.6B or **7,936 MiB** for 1.7B. Other applications can still exhaust free memory. Explicit requests for an unavailable GPU return `503`. Choose CPU in the workbench or pass `compute_device=cpu`.
 
-macOS and ARM are not validated. There is no official container image. Linux foreground mode can be used as an OCI container entrypoint, but the caller remains responsible for building the runtimes and models into the image or mounting them. Native Windows lifecycle behavior is covered by CI; real-model Windows GPU inference has not yet been validated.
+Windows CI covers service lifecycle and simulated tasks. Windows GPU inference with real models, macOS and ARM remain unverified. There is no official container image.
 
 ## Quick Start
 
-The commands below install the recommended full profile. Install Git, curl, tar, Node.js 22.20+ (Node.js 24 LTS recommended), and Corepack. Python 3.12 and pinned project runtimes are installed inside the repository.
+**Before starting**, note that the service defaults to all IPv4 interfaces with authentication off. The [workbench tutorial](docs/QUICKSTART.md#english) binds a fresh installation to `127.0.0.1`. Configure an API key and [HTTPS](docs/HTTPS.md) before enabling LAN access.
 
-### Ubuntu 22.04 / 24.04 x86_64
+1. Install Git and Node.js 24 LTS (minimum 22.20). Ubuntu also needs system `python3`, curl, tar and Corepack. Setup downloads the project runtimes and models.
+2. Follow the commands for [Ubuntu](docs/QUICKSTART.md#ubuntu) or [Windows 11](docs/QUICKSTART.md#windows-11). For CPU-only, replace the full setup command in the tutorial before running it.
 
-```bash
-git clone https://github.com/wlf186/audio-intel.git
-cd audio-intel
+   - <a name="ubuntu-2204--2404-x86_64"></a>**Ubuntu** — Run `./service.sh setup all` or `./service.sh setup all --profile cpu`, then `./service.sh start all`.
+   - <a name="native-windows-11-x64"></a>**Windows** — Run `.\service.cmd setup all` or `.\service.cmd setup all --profile cpu`, then `.\service.cmd start all`.
 
-./service.sh doctor
-./service.sh setup all
-./service.sh start all
+3. Visit [the local workbench](http://127.0.0.1:20810) at the default port. Choose **New audio transcription** or **New video transcription**, submit a short recording and open **Tasks & results**. [Export your first subtitles](docs/QUICKSTART.md#first-transcript).
 
-curl -fsS http://127.0.0.1:20810/api/v1/health
-```
-
-### Native Windows 11 x64
-
-Use a short local NTFS path and Node.js 24 LTS:
-
-```powershell
-git clone https://github.com/wlf186/audio-intel.git C:\ai\audio-intel
-Set-Location C:\ai\audio-intel
-
-.\service.cmd doctor
-.\service.cmd setup all
-.\service.cmd start all
-
-Invoke-RestMethod http://127.0.0.1:20810/api/v1/health
-```
-
-Open <http://127.0.0.1:20810>. The bilingual interactive API guide is served at <http://127.0.0.1:20810/docs>, and the machine-readable contract is at `/openapi.json`. Swagger assets and validation are hosted locally.
-
-For persistent settings, copy `.env.example` to `.env` and edit it once. Both service entrypoints automatically load the project-root `.env` for lifecycle commands; exported environment variables take precedence. New terminals can run `start all` directly. Only `.env` is automatic; `.env.local-deploy` is an opt-in maintenance snapshot. Set `AUDIO_INTEL_LOAD_ENV=0` in the calling environment to skip the file. Port `20810` is the default: use the actual address printed by `start`/`status` for custom ports or HTTPS. See the [configuration rules](docs/INSTALL.md#4-代理与配置).
-
-Developers who choose the CPU-only profile use the same startup command after profile-specific setup:
-
-```bash
-./service.sh setup all --profile cpu
-./service.sh start all
-```
-
-On native Windows, use `.\service.cmd setup all --profile cpu` followed by `.\service.cmd start all`.
-
-The selected profile is stored under `.runtime` and reused by later setup/upgrade commands. To switch profiles, stop the service, drain or cancel nonterminal jobs, then run `setup all --profile full|cpu`.
-
-Install or start only one pipeline when you do not need the complete model set:
-
-```bash
-./service.sh setup asr   # or: tts / api
-./service.sh start asr   # or: tts / api
-./service.sh status
-./service.sh logs all
-./service.sh stop all
-```
-
-See the [Linux installation guide](docs/INSTALL.md) or [native Windows guide](docs/WINDOWS.md) for prerequisites, proxies, partial installations, foreground/container operation, and upgrades.
-
-## How it works
-
-Minimizing unnecessary disk writes and SSD wear is a core design principle. The service reuses data, streams large outputs and batches repetitive updates while preserving recovery checkpoints. See [persistence and cleanup](docs/ARCHITECTURE.md#persistence-and-cleanup).
-
-ASR audio and video use bounded, memory-first float32 caches. Samples spill only when needed and are written at most once; normalization does not rewrite the cache. The default cache cap is 4 GiB, additionally limited to 25% of the task RAM budget. Set `AUDIO_INTEL_ASR_AUDIO_CACHE_MAX_BYTES=0` for direct disk storage. Transcription/alignment now read saved PCM16 intervals without temporary chunk WAVs; `AUDIO_INTEL_ASR_CHUNK_INPUT=wav` provides a restart-based legacy fallback. This does not eliminate original/normalized/enhanced audio writes. See [resource budgets and write measurements](docs/TROUBLESHOOTING.md#asr-resource-budgets--asr-资源预算).
-
-```text
-20810 (default) FastAPI + local React Web UI
-        │
-        ├── SQLite WAL ASR queue ── ASR supervisor
-        │       └── reusable task executor
-        │           VAD → optional CPU enhancement + VAD union
-        │           ├── original audio → speaker diarization
-        │           └── recognition audio → Qwen3-ASR → forced alignment
-        │           └── HTML / DOCX / JSON / SRT / VTT / TXT
-        │
-        └── SQLite WAL TTS queue ── TTS supervisor
-                └── reusable task executor
-                    Qwen3-TTS preset / clone / VoiceDesign
-                    └── WAV / FLAC / MP3
-```
-
-ASR, TTS, and the internal reference aligner use separate Python environments because Qwen ASR and Qwen TTS require incompatible Transformers versions. ASR and TTS GPU jobs share a project-local lock so only one large model occupies the GPU at a time. Used executors stay warm briefly for burst traffic and are recycled only after their same-kind queue remains empty and the old process tree has exited.
-
-The default-on single-task acceleration increases internal batch sizes according to hardware and model size without changing model identity, precision, diarization semantics, ASR chunking, or the sequential TTS decoder. OOM retries step down to batch 1 inside the same task. See [Architecture and capabilities](docs/ARCHITECTURE.md) for the full execution, cancellation, model, progress, and capability contracts.
-
-Document TTS accepts up to 5 million characters and 2,000 sections by default. Preview and select sections, reuse existing voice controls, and resume from completed section checkpoints. Structural mode uses the character target as a fallback. The preview offers original line breaks or continuous reading, with lookup by text, heading or PDF page. Retained imports can be reused or removed in batches. HTML audiobooks support full-text search, illustration zoom and resuming from a saved playback position. See the [Document TTS guide](docs/DOCUMENT_TTS.md) for API examples, limits and streaming downloads.
-
-Clone references default to at most the first 15 seconds. Library samples additionally support a waveform editor for a 3–30 second interval anywhere in the sample, with matching complete-word audio and transcript snapshots. See [reference ranges](docs/API.md#manual-voiceprint-reference-ranges).
-
-TTS guards each internal text chunk against runaway generation and invalid waveforms, retrying only a failing chunk up to three additional times. Completed document sections remain reusable. This is bounded generation protection, not comprehensive pronunciation or listening-quality assessment; see [behavior and limits](docs/API.md#tts-generation-guard--语音生成保护).
+Already installed? [Check the upgrade steps](docs/UPGRADE.md) before changing profiles or updating the service.
 
 ## API and integrations
 
-The eight native asynchronous submission surfaces—ASR, video transcription, single-item TTS, ordered TTS sequences, clone-reference analysis, voiceprint sample upload, document import, and document TTS—require an 8–128 character `Idempotency-Key`. First acceptance returns `202`; a same-request replay returns `200`; reusing a key with different input returns `409`. Sequence jobs load one model for up to 100 ordered items and return one WAV artifact per item; discover the exact limits at `tts.sequence_jobs`.
+[Run the Python examples](docs/API_QUICKSTART.md) to turn one sentence into a WAV file, transcribe it and download timed subtitles. Both examples work on CPU. No external account is required.
 
-Service-side `.env` loading does not export settings back to your client shell. Before running examples, set `AUDIO_INTEL_BASE_URL` to the actual client-reachable URL (for example `http://127.0.0.1:20815`) and provide `AUDIO_INTEL_API_KEY` separately when authentication is enabled. The examples default to `http://127.0.0.1:20810`.
+- **OpenAI-compatible audio** for short requests. Use `POST /v1/audio/speech` and `POST /v1/audio/transcriptions`. Discover local models at `GET /v1/models`.
+- **Native jobs** for longer work. Submit to `POST /api/v1/asr/jobs` or `POST /api/v1/tts/jobs` and track progress with polling or SSE. The [eight native asynchronous submission endpoints](docs/API.md#native-asynchronous-lifecycle) require an `Idempotency-Key`. Reuse it only for retries of the same submission.
+- **Discovery** via `GET /api/v1/capabilities`. Check available devices, voice modes and supported model controls before constructing requests.
 
-Minimal native ASR submission using the CPU path:
+<details>
+<summary>Preview the bilingual API guide</summary>
 
-```bash
-BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
-ASR_KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
+Open [local Swagger](http://127.0.0.1:20810/docs) or fetch `/openapi.json` on your server. All Swagger assets are hosted locally. Authenticated clients send `Authorization: Bearer <key>`. Client shells do not inherit service settings from `.env`.
 
-curl --fail-with-body -sS \
-  -H "Idempotency-Key: $ASR_KEY" \
-  -F file=@meeting.wav \
-  -F language=Auto \
-  -F diarize=true \
-  -F align=true \
-  -F compute_device=cpu \
-  "$BASE_URL/api/v1/asr/jobs"
-```
+![Quick start in the locally hosted Swagger guide](docs/assets/readme/api-docs.webp)
 
-OpenAI-compatible synchronous transcription:
-
-```bash
-curl --fail-with-body -sS \
-  -F file=@meeting.wav \
-  -F model=qwen3-asr-0.6b \
-  -F compute_device=cpu \
-  -F response_format=verbose_json \
-  "$BASE_URL/v1/audio/transcriptions"
-```
-
-Add `Authorization: Bearer $AUDIO_INTEL_API_KEY` when authentication is configured. Use the native asynchronous APIs for long tasks; they expose queue state, progress, ETA, ETag polling, and SSE. See the [API guide](docs/API.md) for TTS, cloning, hotwords, voiceprints, cancellation, retries, artifacts, Range requests, and event reconciliation.
-
-## Documentation
-
-| Guide | Contents |
-| --- | --- |
-| [Installation](docs/INSTALL.md) | Linux prerequisites, full and partial setup, proxy, directories, and service modes |
-| [Native Windows](docs/WINDOWS.md) | Windows setup, lifecycle behavior, firewall, and troubleshooting |
-| [Document TTS](docs/DOCUMENT_TTS.md) | Import, segmentation, synthesis, API examples, and streaming downloads |
-| [Library transfer](docs/LIBRARY.md) | Voiceprints, hotwords and shared redaction settings, full ZIP transfer, merge/replacement, pinyin sorting and A–Z index |
-| [Workspace layout](docs/WORKSPACES.md) | Resizable desktop panes, independent layout preferences, compact library and video reading |
-| [Speech enhancement](docs/ASR_ENHANCEMENT.md) | Offline denoising, quiet-speech gain, playback comparison, API controls and paired validation |
-| [Transcript guide](docs/API.md#转写导读--transcript-guide) | External models, guide generation and exports |
-| [API](docs/API.md) | Native asynchronous and OpenAI-compatible usage contracts |
-| [Architecture and capabilities](docs/ARCHITECTURE.md) | Pipelines, models, devices, acceleration, queues, progress, and cancellation |
-| [Local HTTPS](docs/HTTPS.md) | Project CA, certificate trust, SAN renewal, and fingerprint verification |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | GPU, models, uploads, queues, progress, and process cleanup |
-| [Upgrade](docs/UPGRADE.md) | Data backup, schema compatibility, and upgrade steps |
-| [Dependency maintenance](docs/DEPENDENCIES.md) | Runtime separation, pins, locks, and security-audit notes |
-| [Contributing](CONTRIBUTING.md) | Development setup, verification, and pull-request expectations |
-| [Brand and project status](BRAND_NOTICE.md) | Unofficial status, third-party rights, and the boundary of the Apache-2.0 grant |
+</details>
 
 ## Security and data ownership
 
-Authentication is disabled by default for trusted local networks. Before exposing the service beyond a trusted machine or LAN, configure a strong `AUDIO_INTEL_API_KEY` and TLS:
+After setup, core speech inference runs offline. Tasks, source files and results persist locally by default until deleted. The Web UI enables transcript redaction by default. [Raw API artifacts](docs/API.md#on-demand-redacted-transcript-export--按需脱敏导出) can include unredacted names and text.
 
-```bash
-AUDIO_INTEL_API_KEY='replace-with-a-long-random-value' ./service.sh start all
-```
+Optional [transcript guides](docs/WORKSPACES.md#转写导读--transcript-guide) use original transcript text sent to your configured Chat Completions service (including local Ollama) along with location markers. They add chronological titles and summaries for full-source and overview reading and export. Leave guides off to avoid sending this text.
 
-Browser login exchanges the key for an opaque HttpOnly same-origin session cookie; the raw key is not stored in browser storage or URLs. `/api/v1/health` remains a deliberately minimal public probe. Detailed system information, media, models, tasks, and results remain protected.
+<a name="why-it-is-different"></a>
 
-For microphone recording over a LAN IP, browsers usually require HTTPS. The project includes an offline, project-specific `mkcert` helper; follow the [local HTTPS guide](docs/HTTPS.md). Do not expose port 20810 directly to the public internet without authentication and trusted TLS.
+## How it works
 
-Models, task inputs, generated outputs, the SQLite database, voices, voiceprints, caches, logs, and runtimes stay in project-local directories by default. Inputs and results persist until explicitly purged.
+Separate ASR and TTS workers run jobs from persistent SQLite queues. They share GPU access, report progress and support cancellation and retries. Bounded audio caches and batched updates reduce SSD wear. [Architecture and storage](docs/ARCHITECTURE.md#persistence-and-cleanup)
+
+## Documentation
+
+[All guides](docs/README.md) · [Ubuntu](docs/INSTALL.md) · [Windows](docs/WINDOWS.md) · [API reference](docs/API.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ## Support and contributing
 
-- Report reproducible bugs or request features through [GitHub Issues](https://github.com/wlf186/audio-intel/issues).
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing runtime boundaries, model loading, device routing, process supervision, or public APIs.
-- Review [Releases](https://github.com/wlf186/audio-intel/releases) and the [upgrade guide](docs/UPGRADE.md) before updating an existing installation.
+[Report a problem](https://github.com/wlf186/audio-intel/issues) with the version, platform and steps to reproduce. Remove private content and credentials first. [Contribution guide](CONTRIBUTING.md)
 
 ## License
 
-Project-owned code is licensed under the [Apache License 2.0](LICENSE). Downloaded model weights are not included in the repository and remain subject to their upstream licenses; see [third-party and model notices](THIRD_PARTY_NOTICES.md). The code license does not grant rights to third-party names or intellectual property; see the [brand and project status notice](BRAND_NOTICE.md).
+[Apache 2.0](LICENSE) covers project-owned code. [Model weights and third-party materials](THIRD_PARTY_NOTICES.md) retain their own licenses.
+
+This independent, unofficial project is maintained on a non-commercial basis. It has not been authorized, sponsored, approved, or endorsed by CD PROJEKT RED, R. Talsorian Games or any related rights holder. [Brand and project status](BRAND_NOTICE.md)

@@ -123,6 +123,11 @@ def stage_service(tmp_path: Path, *, runtime: bool = False) -> Path:
     for name in ("audio_intel", "asr", "tts"):
         shutil.copytree(ROOT / name, stage / name, ignore=shutil.ignore_patterns("__pycache__"))
     if runtime:
+        # A missing asset triggers setup through the shared runtime link.
+        python = ROOT / ".runtime/api" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+        assert os.access(python, os.X_OK), "Prepare the API runtime before testing service startup"
+        for asset in ("index.html", "docs-assets/swagger-ui-bundle.js", "docs-assets/swagger-ui.css"):
+            assert (ROOT / "frontend/dist" / asset).is_file(), f"Build the frontend first (missing {asset})"
         if WINDOWS:
             subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(stage / ".runtime"), str(ROOT / ".runtime")],
                            check=True, capture_output=True, text=True)

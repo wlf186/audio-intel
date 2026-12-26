@@ -163,7 +163,13 @@ Optional external-model UI must honor its capability flag before requesting reso
 
 ### Clean-checkout validation
 
-Validate affected documentation and build outputs from a clean checkout or source archive of the candidate, with test state and build artifacts isolated from the running service. A clean `git status` alone does not rule out ignored files masking missing release content. Public document links must resolve to files shipped in Git and valid section anchors; the existing documentation tests check file existence and Git inclusion, so also check anchors when adding or changing them. An earlier release candidate linked to an ignored local skill file that existed only in the development workspace. Keep public guidance self-contained and let local tooling reference it.
+Validate affected documentation and build outputs from a clean checkout or source archive of the candidate, with test state and build artifacts isolated from the running service. A clean `git status` alone does not rule out ignored files masking missing release content. Public document links must resolve to files shipped in Git and valid section anchors. The documentation tests check paths, Git inclusion and local Markdown anchors. An earlier release candidate linked to an ignored local skill file that existed only in the development workspace. Keep public guidance self-contained and let local tooling reference it.
+
+For changes to setup, public APIs or the workbench, review both homepages and the [guide index](docs/README.md). Update affected examples and [screenshots](.github/REPOSITORY.md#reproducing-the-screenshots) together. Before release, check the rendered pages on desktop and at 390 px, confirm the two onboarding links and verify visible labels against the current UI. The release preflight includes these checks for links and runnable examples, also available separately on Linux:
+
+```bash
+AUDIO_INTEL_LOAD_ENV=0 .runtime/api/bin/python -m pytest -q tests/test_documentation.py tests/test_api_quickstart.py tests/test_api_docs.py
+```
 
 ### Real inference requirements
 

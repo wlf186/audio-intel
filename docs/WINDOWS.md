@@ -1,5 +1,7 @@
 # Windows 11 原生部署
 
+[快速开始 / Quick start](QUICKSTART.md) · [Ubuntu](INSTALL.md) · [文档导航](README.md)
+
 本文只适用于 **Windows 11 x64 原生环境**，不使用 WSL 或 Docker。项目提供 PowerShell 一键安装和运维脚本；模型、Python、缓存、日志、数据库和生成结果默认保存在仓库目录内，也可通过环境变量覆盖运行目录。
 
 Windows 自动化会在 GitHub 的 Windows runner 上验证依赖解析、后端测试、前端构建和 mock 全链路。当前尚未在 Windows NVIDIA 实机上完成真实模型推理验收，因此不要把 CI 通过理解为 Windows GPU 性能或真实推理结果保证。
@@ -9,20 +11,21 @@ Windows 自动化会在 GitHub 的 Windows runner 上验证依赖解析、后端
 - Windows 11 x64，建议完成 Windows Update。
 - 16 GB 内存起步，32 GB 推荐；默认 full 配置的 0.6B/1.7B 全部模型、隔离运行时和安装缓存约占 43 GiB，至少预留 55 GiB、建议 70 GiB。Windows 无法使用符号链接时缓存还可能额外占用空间。
 - 本地 NTFS 磁盘，建议克隆到短路径，例如 `C:\ai\audio-intel`。避免 OneDrive、网络盘和移动盘。
-- Git for Windows、Node.js 24 LTS（最低 22.20，自带 npm）。Python 3.12 和 uv 由项目安装到 `.runtime\`。
+- Git for Windows、Node.js 24 LTS（最低 22.20）。安装器优先使用 Corepack，找不到时通过 npm 随附的 npx 运行。Python 3.12 和 uv 由项目安装到 `.runtime\`。
 - GPU 可选。GPU 模式需要 NVIDIA 显卡、可用的 `nvidia-smi` 和 **580 或更高版本驱动**。安装器使用官方 PyTorch 2.11 CUDA 13.0 wheel，通常不需要另装完整 CUDA Toolkit。
 
 官方参考：[PyTorch Windows 安装](https://pytorch.org/get-started/locally/)、[CUDA 驱动兼容矩阵](https://docs.nvidia.com/deploy/cuda-compatibility/minor-version-compatibility.html)、[uv Windows 安装](https://docs.astral.sh/uv/getting-started/installation/)。
 
 ## 2. 全新安装
 
-打开 Windows Terminal 或 PowerShell：
+在 PowerShell 中逐行执行，命令失败时停止。下例只用于新克隆的仓库。已有安装请按[升级指南](UPGRADE.md)操作。服务默认监听 `0.0.0.0`，未启用鉴权。示例新建 `.env`，将访问范围限制在本机。启动前确认 `doctor` 报告的 `listener.host` 为 `127.0.0.1`，安装前显示缺少模型和运行时是正常现象。只需 CPU 时，将安装命令替换为 `.\service.cmd setup all --profile cpu`。
 
 ```powershell
 New-Item -ItemType Directory -Path C:\ai -Force | Out-Null
 Set-Location C:\ai
 git clone https://github.com/wlf186/audio-intel.git
 Set-Location audio-intel
+New-Item -Path .env -ItemType File -Value 'AUDIO_INTEL_HOST=127.0.0.1'
 
 .\service.cmd doctor
 .\service.cmd setup all
@@ -31,13 +34,13 @@ Set-Location audio-intel
 Invoke-RestMethod http://127.0.0.1:20810/api/v1/health
 ```
 
-上述 full 配置是默认推荐方案。只需 CPU 的开发者可选择 `.\service.cmd setup all --profile cpu`；它保留全部模型和功能，但不安装 CUDA、NVIDIA、Triton 运行时。Linux 实测的模型与项目运行时核心占用约 29 GiB，下载/安装缓存和任务数据另计；Windows 因缓存与无符号链接可能更大，建议至少预留 50 GiB。所选配置会持久化并供后续 setup/升级沿用。切换配置前必须停止全部服务并处理未终结任务，且只能通过 `setup all --profile full|cpu` 切换。
+上述 full 配置是默认推荐方案。CPU-only 保留全部模型和功能，省去 CUDA、NVIDIA、Triton 运行时。Linux 实测的模型与项目运行时核心占用约 29 GiB，下载/安装缓存和任务数据另计。Windows 因缓存与无符号链接可能更大，建议至少预留 50 GiB。后续 setup/升级会沿用所选配置。切换前先停止提交，等待任务结束或取消完成，再执行 `.\service.cmd stop all`。确认完整进程树退出后，运行 `.\service.cmd setup all --profile cpu` 或 `.\service.cmd setup all --profile full`，成功后执行 `.\service.cmd start all`。
 
-浏览器访问 `http://127.0.0.1:20810`，API 文档位于 `http://127.0.0.1:20810/docs`。Swagger 的 JavaScript、CSS、图标和接口定义全部由本机服务提供，运行期不依赖 CDN 或在线校验器。
+在浏览器打开 [Web 工作台](http://127.0.0.1:20810)，按[第一次转写](QUICKSTART.md#完成第一次转写)验证。交互式 [API 文档](http://127.0.0.1:20810/docs)由同一服务提供。Swagger 的 JavaScript、CSS、图标和接口定义全部由本机服务提供，运行期不依赖 CDN 或在线校验器。
 
 ## 局域网 HTTPS
 
-通过局域网 IP 使用浏览器麦克风前，先安装 `mkcert` 或把离线 `mkcert.exe` 放入 `PATH`，然后启用项目专用证书：
+通过局域网访问或使用远程浏览器麦克风前，先等任务结束，执行 `.\service.cmd stop all`。在 `.env` 设置强随机 `AUDIO_INTEL_API_KEY`，把 `AUDIO_INTEL_HOST` 改为受信任的局域网接口地址。安装 `mkcert` 或把离线 `mkcert.exe` 放入 `PATH`，启用项目专用证书成功后再启动服务。
 
 ```powershell
 .\service.cmd tls enable
@@ -54,16 +57,20 @@ certutil -addstore -f Root .\data\tls\audio-intel-root-ca.cer
 
 IP 变化时重新运行 `.\service.cmd tls enable`；根 CA 保持不变，已安装客户端无需重新安装。启用和禁用默认只保存下次启动配置，`--restart` 才会立即应用；`tls enable --restart` 和 `tls disable --restart` 都会执行 `restart all`，重启 API、ASR 和 TTS。后者切回 HTTP，但证书不会删除。显式设置的 `AUDIO_INTEL_PROTOCOL` 和 TLS 文件环境变量仍优先于 profile，适合外部证书配置。启用 HTTPS 后配置的监听端口（默认 20810）仅接受 HTTPS，不同时提供 HTTP。不要分发 `data\tls\server-key.pem` 或 `data\tls\ca\rootCA-key.pem`。
 
-只安装或启动部分能力：
+### 只部署一条推理管线
+
+首次安装时，保留本机监听设置，将 `setup all` 和 `start all` 换为以下命令。只需合成时将两处 `asr` 改为 `tts`。不要在 `.env` 的 `AUDIO_INTEL_SERVICES` 中填写未启动的服务。一次性克隆参考的自动转写需要 ASR。
 
 ```powershell
+.\service.cmd setup api
 .\service.cmd setup asr
 .\service.cmd start asr
-
-.\service.cmd setup tts
-.\service.cmd start tts
-
 .\service.cmd status
+```
+
+查看诊断、日志及停服的命令可按需单独执行。
+
+```powershell
 .\service.cmd diagnostics api --json
 .\service.cmd logs all
 .\service.cmd stop all
@@ -92,7 +99,9 @@ $env:UV_SYSTEM_CERTS = '1'
 $env:REQUESTS_CA_BUNDLE = 'C:\certs\company-ca.pem'
 ```
 
-`service.cmd` 的所有运维命令自动读取仓库根目录 `.env`，首次安装前也无需系统 Python。可复制 `.env.example` 为 `.env` 后编辑端口、目录和 API Key，新终端直接执行 `start` 或 `restart`。只自动读取 `.env`；`.env.local-deploy` 不自动加载。优先级为 **外部环境变量 > `.env` > 默认值**，下例演示临时覆盖。文件使用 UTF-8 键值格式，兼容 BOM、CRLF、注释和引号；Windows 路径建议用单引号，变量引用写成 `$VAR` / `${VAR}`，不执行 Bash 或 PowerShell 命令。完整语法见[配置约定](INSTALL.md#4-代理与配置)。
+`service.cmd` 的所有运维命令自动读取仓库根目录 `.env`，首次安装前也无需系统 Python。参照 `.env.example` 补充端口、目录和 API Key，保留已有配置。修改端口或密钥后，待任务结束执行 `.\service.cmd restart all`，重复 `start all` 不会更新正在运行的配置。修改数据或 PID 目录前，先用原配置停服。
+
+只自动读取 `.env`，`.env.local-deploy` 不自动加载。优先级为 **外部环境变量 > `.env` > 默认值**，下例演示服务停止时的临时覆盖。文件使用 UTF-8 键值格式，兼容 BOM、CRLF、注释和引号。Windows 路径建议用单引号，变量引用写成 `$VAR` / `${VAR}`，不执行 Bash 或 PowerShell 命令。完整语法见[配置约定](INSTALL.md#4-代理与配置)。
 
 `$env:AUDIO_INTEL_LOAD_ENV = '0'` 可跳过文件，之后用 `Remove-Item Env:AUDIO_INTEL_LOAD_ENV` 恢复自动加载。旧终端中的同名环境变量仍优先于文件；服务不会向父 PowerShell 导出配置，API 客户端需要另设访问地址和凭据。`tls enable` 保存的 HTTPS profile 自动加载，环境或 `.env` 中的显式 TLS 配置优先：
 
@@ -102,7 +111,7 @@ $env:AUDIO_INTEL_API_KEY = 'replace-with-a-long-random-value'
 .\service.cmd start all
 ```
 
-数据、临时文件、缓存、日志、PID、模型和前端目录可使用 `.env.example` 中已有的变量覆盖；相对路径按仓库根目录解析。例如：
+数据、临时文件、缓存、日志、PID、模型和前端目录可使用 `.env.example` 中已有的变量覆盖，相对路径按仓库根目录解析。`doctor` 的模型和前端检查使用仓库的 `models\` 与 `frontend\dist\`，自定义路径需另行核对。下例在服务停止时运行。
 
 ```powershell
 $env:AUDIO_INTEL_DATA_DIR = 'D:\audio-intel-data'
@@ -197,6 +206,13 @@ git pull --ff-only
 .\service.cmd setup all
 # .env 和保存的 HTTPS profile 会自动加载；外部环境变量优先于 .env。
 .\service.cmd start all
+.\service.cmd status
+```
+
+按[升级验收](UPGRADE.md#local-development-and-deployment)核对实际端点、进程和任务。下列冒烟脚本适合隔离的 mock 实例，会创建 ASR、TTS 任务并保留记录。它使用客户端变量 `AUDIO_INTEL_URL`，请改为测试实例的实际地址。启用鉴权时还须单独设置客户端 `AUDIO_INTEL_API_KEY`，服务的 `.env` 不会导出到当前 PowerShell。
+
+```powershell
+$env:AUDIO_INTEL_URL = 'http://127.0.0.1:20910'
 .\.runtime\api\Scripts\python.exe scripts\smoke_test.py
 ```
 

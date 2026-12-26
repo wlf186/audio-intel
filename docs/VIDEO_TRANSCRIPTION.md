@@ -171,13 +171,13 @@ English: Each task/view retains its reading anchor and loaded count across navig
 
 主动从画面目录、缩略图或波形定位逐句明细时，会清除搜索和说话人筛选，以显示目标语句；切换阅读模式仍恢复各自的位置。浏览器存储期限不变。编辑画面段后，阅读区与时间轴共用修订结果并同时更新。
 
-结果页的增强状态位于音频下载旁，点击简短状态按钮查看设置强度、逐项处理状态和原因；设置强度不代表每一项一定已执行。较窄的结果卡片将原音／增强音下载收进“下载音频”菜单。内容区直接展示子页签，阅读模式与当前模式工具共用一行，正文独立滚动；手机和极矮窗口允许页面纵向滚动。时间轴横向滚动条占位固定，放大不会再挤出一整行平移控件。
+在结果页的「音频选项」中下载原音或可用的增强音，展开处理详情查看设置强度、逐项处理状态和原因。设置强度不代表每一项一定已执行。内容区直接展示子页签，阅读模式与当前模式工具共用一行，正文独立滚动；手机和极矮窗口允许页面纵向滚动。时间轴横向滚动条占位固定，放大不会再挤出一整行平移控件。
 
 English: The scene directory lists every interval and matches the numbered illustrated sections. Available generated titles and keyword/source-excerpt labels are appended dynamically, including in original-text mode, without changing interval boundaries. Thumbnails are representative frames; previews distinguish the interval from the frame capture time. Zoom in to see more thumbnails. After zooming, browse with the persistent page-rendered scrollbar, a horizontal trackpad gesture, or a touch drag over the bar or thumbnails. The bar remains visible regardless of OS auto-hide preferences; its length represents the visible range and it is disabled in full view. Focused arrow keys move 10% of the visible range; PageUp/PageDown and empty-track clicks move 90%; Home/End go to the boundaries. Browsing does not seek and pauses following. Locate playhead restores following without changing playback time; explicit waveform/scene navigation also resumes following. Vertical scrolling remains available.
 
 Scene selection seeks to the interval start. Waveform clicks seek to the exact chosen time and reveal/highlight the illustrated paragraph or detailed sentence; dragging reveals the reader on release, and keyboard navigation does the same. Gaps reveal the next sentence and the endpoint reveals the final sentence without changing the selected time. Playback state is preserved. Playback ticks highlight without repeatedly scrolling the reader. Explicit navigation clears detailed-reader search/speaker filters; switching views still restores their independent bookmarks and storage lifetime is unchanged.
 
-Audio processing is a compact status button beside downloads; its popover shows configured strengths, actual statuses and reasons. Narrow result cards combine both audio downloads into one menu. Desktop controls leave the remaining height for the reader; mobile/very short windows allow page scrolling. Waveform requests remain limited to the visible saved audio window. No historical media rewrite, API or inference-pipeline change is required.
+Open **Audio options** for original and available enhanced downloads. Expand processing details for configured strengths, actual statuses and reasons. Desktop controls leave the remaining height for the reader; mobile/very short windows allow page scrolling. Waveform requests remain limited to the visible saved audio window. No historical media rewrite, API or inference-pipeline change is required.
 
 ## 结果页画面检测 / Picture detection in results
 

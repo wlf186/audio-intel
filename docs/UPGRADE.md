@@ -1,5 +1,13 @@
 # 升级指南
 
+## 从 v0.1.51 升级至 v0.1.52 / Upgrading from v0.1.51 to v0.1.52
+
+- 无需数据迁移或额外升级备份。SQLite 保持 v31，模型和依赖不变。更早版本请先核对[中间版本的备份要求](#upgrade-backup-scope)。
+- 待任务和导入结束后执行 `./service.sh stop all`，更新源码并运行 `./service.sh setup api` 重建工作台，按原配置恢复原有服务。Windows 使用 `service.cmd`。核对健康接口版本和历史任务。
+- PDF 解析 v9 改善标题与分列列表的朗读顺序。重新分析文档后检查保留的章节选择和预览，再提交新任务。历史任务不变。参见[文档合成](DOCUMENT_TTS.md)和[新版入门指南](README.md)。
+
+No data migration or additional upgrade backup is required from v0.1.51. After jobs and imports finish, stop services, update the source, run `./service.sh setup api` (Windows `service.cmd setup api`) and restart the previously enabled services. Check the version and history. Reanalyze a retained PDF and review the chapter selection before submitting a new synthesis job to use the revised extraction.
+
 ## PDF 解析 v9 / PDF extraction v9
 
 本次解析器更新无需数据库迁移、依赖变更或重写历史文件。依照[本地维护流程](#local-development-and-deployment)重启原有服务。旧 PDF 继续使用已保存的解析，重复上传同一文件可能复用旧记录。要应用新版，在「朗读处理」中重新分析原件，检查分章和跳读范围后新建合成任务。旧任务重试和重新下载 HTML 沿用原朗读计划。详见[文档 TTS](DOCUMENT_TTS.md)。

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from functools import cache
 import re
 import shutil
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
+
+from markdown_it import MarkdownIt
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,38 +19,48 @@ PUBLIC_DOCS = (
     ROOT / "THIRD_PARTY_NOTICES.md",
     ROOT / "AGENTS.md",
     ROOT / "CONTRIBUTING.md",
-    ROOT / "docs" / "API.md",
-    ROOT / "docs" / "EXPRESSION_OPTIMIZATION.md",
-    ROOT / "docs" / "EXPRESSION_OPTIMIZATION_VALIDATION.md",
-    ROOT / "docs" / "EXPRESSION_OPTIMIZATION_PACKETS_VALIDATION.md",
-    ROOT / "docs" / "ASR_ENHANCEMENT.md",
-    ROOT / "docs" / "LIBRARY.md",
-    ROOT / "docs" / "WORKSPACES.md",
-    ROOT / "docs" / "DOCUMENT_TTS.md",
-    ROOT / "docs" / "VIDEO_TRANSCRIPTION.md",
-    ROOT / "docs" / "DOCUMENT_TTS_VALIDATION.md",
-    ROOT / "docs" / "ARCHITECTURE.md",
-    ROOT / "docs" / "HTTPS.md",
-    ROOT / "docs" / "INSTALL.md",
-    ROOT / "docs" / "WINDOWS.md",
-    ROOT / "docs" / "TROUBLESHOOTING.md",
-    ROOT / "docs" / "UPGRADE.md",
-    ROOT / "docs" / "DEPENDENCIES.md",
+    ROOT / ".github" / "REPOSITORY.md",
+    *sorted((ROOT / "docs").glob("*.md")),
 )
+HTML_TARGET = re.compile(r'(?:href|src)="([^"]+)"')
+PARSER = MarkdownIt().enable("table")
 
-MARKDOWN_TARGET = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
-HTML_TARGET = re.compile(r"(?:href|src)=\"([^\"]+)\"")
+
+@cache
+def _document(path: Path) -> tuple[list[str], set[str]]:
+    """Read rendered links and GitHub-style heading anchors, excluding code examples."""
+    tokens = PARSER.parse(path.read_text(encoding="utf-8"))
+    targets, anchors = [], set()
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open":
+            title = "".join(child.content for child in tokens[index + 1].children or []
+                            if child.type in {"text", "code_inline"})
+            slug = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+            anchor = slug
+            suffix = 0
+            while anchor in anchors:
+                suffix += 1
+                anchor = f"{slug}-{suffix}"
+            anchors.add(anchor)
+        for item in token.children or [token]:
+            if item.type in {"link_open", "image"}:
+                targets.append(item.attrGet("href") or item.attrGet("src"))
+            if item.type in {"html_inline", "html_block"}:
+                targets.extend(HTML_TARGET.findall(item.content))
+                anchors.update(re.findall(r'<a (?:name|id)="([^"]+)"', item.content))
+    return targets, anchors
 
 
 def _relative_targets(path: Path) -> list[Path]:
-    text = path.read_text(encoding="utf-8")
-    targets = [*MARKDOWN_TARGET.findall(text), *HTML_TARGET.findall(text)]
-    resolved: list[Path] = []
-    for raw_target in targets:
-        target = raw_target.strip().split("#", 1)[0].split("?", 1)[0]
-        if not target or target.startswith(("#", "/", "http://", "https://", "mailto:")):
+    resolved = []
+    for raw in _document(path)[0]:
+        link = urlsplit(raw)
+        if link.scheme or raw.startswith("/"):
             continue
-        resolved.append((path.parent / unquote(target)).resolve())
+        target = (path.parent / unquote(link.path)).resolve() if link.path else path
+        if link.fragment and target.suffix == ".md" and target.is_file() and target.is_relative_to(ROOT):
+            assert unquote(link.fragment) in _document(target)[1], f"Broken anchor in {path.name}: {raw}"
+        resolved.append(target)
     return resolved
 
 
@@ -55,7 +69,7 @@ def test_public_document_relative_links_exist() -> None:
         f"{document.relative_to(ROOT)} -> {target.relative_to(ROOT) if target.is_relative_to(ROOT) else target}"
         for document in PUBLIC_DOCS
         for target in _relative_targets(document)
-        if not target.exists()
+        if not target.is_relative_to(ROOT) or not target.exists()
     ]
     assert not missing, "Missing documentation targets:\n" + "\n".join(missing)
 
@@ -81,21 +95,27 @@ def test_readmes_keep_parallel_information_architecture() -> None:
     english = (ROOT / "README.md").read_text(encoding="utf-8")
     chinese = (ROOT / "README_CN.md").read_text(encoding="utf-8")
     section_pairs = (
-        ("Interface preview", "界面预览"),
         ("What it does", "主要能力"),
         ("Compatibility and hardware", "兼容性与硬件"),
         ("Quick Start", "快速开始"),
-        ("How it works", "工作原理"),
         ("API and integrations", "API 与集成"),
-        ("Documentation", "文档"),
         ("Security and data ownership", "安全与数据归属"),
+        ("How it works", "工作原理"),
+        ("Documentation", "文档"),
         ("Support and contributing", "支持与贡献"),
         ("License", "许可证"),
     )
-    english_positions = [english.index(f"## {heading}") for heading, _ in section_pairs]
-    chinese_positions = [chinese.index(f"## {heading}") for _, heading in section_pairs]
-    assert english_positions == sorted(english_positions)
-    assert chinese_positions == sorted(chinese_positions)
+    for index, text in enumerate((english, chinese)):
+        assert re.findall(r"^## (.+)$", text, re.M) == [pair[index] for pair in section_pairs]
+        intro = text.split("![", 1)[0]
+        for target in ("docs/QUICKSTART.md", "docs/API_QUICKSTART.md", "docs/README.md"):
+            assert target in intro
+        assert "docs/VIDEO_TRANSCRIPTION.md" in text and "docs/DOCUMENT_TTS.md" in text
+        assert "/v1/audio/transcriptions" in text and "/v1/audio/speech" in text
+        assert "Idempotency-Key" in text and "compute_device=cpu" in text
+    for page in ("QUICKSTART.md", "API_QUICKSTART.md", "API.md", "DOCUMENT_TTS.md",
+                 "VIDEO_TRANSCRIPTION.md", "INSTALL.md", "WINDOWS.md", "UPGRADE.md"):
+        assert ROOT / "docs" / page in _relative_targets(ROOT / "docs" / "README.md")
     assert "README_CN.md" in english
     assert "README.md" in chinese
 
@@ -137,26 +157,26 @@ def test_public_brand_notice_preserves_license_and_identity_boundaries() -> None
 
 def test_readme_assets_are_bounded_and_reproducible() -> None:
     asset_dir = ROOT / "docs" / "assets" / "readme"
-    for locale in ("en-US", "zh-CN"):
-        for name in ("asr-workspace.webp", "tts-workspace.webp", "job-history.webp", "api-docs.webp"):
-            path = asset_dir / locale / name
-            assert path.is_file()
+    names = {"asr-workspace", "tts-workspace", "job-history", "voice-clone", "video-reading", "audiobook"}
+    for locale, readme in (("en-US", "README.md"), ("zh-CN", "README_CN.md")):
+        images = [p for p in _relative_targets(ROOT / readme) if p.suffix == ".webp"]
+        assert images[0] == asset_dir / locale / "video-reading.webp"
+        assert set(images) == {asset_dir / locale / f"{name}.webp" for name in names} | {asset_dir / "api-docs.webp"}
+        for path in images:
             assert path.stat().st_size < 500_000
-    assert (asset_dir / "social-preview.png").stat().st_size < 1_000_000
-    for stale_name in ("asr-workspace.webp", "tts-workspace.webp", "job-history.webp"):
-        assert not (asset_dir / stale_name).exists()
-
-    english = (ROOT / "README.md").read_text(encoding="utf-8")
-    chinese = (ROOT / "README_CN.md").read_text(encoding="utf-8")
-    assert english.count("docs/assets/readme/en-US/") == 4
-    assert "docs/assets/readme/zh-CN/" not in english
-    assert chinese.count("docs/assets/readme/zh-CN/") == 4
-    assert "docs/assets/readme/en-US/" not in chinese
+            with Image.open(path) as image:
+                assert image.format == "WEBP" and image.width >= 1024
+                image.verify()
+    social = asset_dir / "social-preview.png"
+    assert social.stat().st_size < 1_000_000
+    with Image.open(social) as preview:
+        assert preview.size == (1280, 640)
 
     capture_script = (ROOT / "scripts" / "capture_readme_assets.mjs").read_text(encoding="utf-8")
     assert "audio-intel:ui-locale:v1" in capture_script
     assert "locale:'zh-CN'" in capture_script
     assert "locale:'en-US'" in capture_script
+    assert "captureShowcase(browser,outputDir)" in capture_script
     assert "api-docs.webp" in capture_script
     assert "`${baseUrl}/docs`" in capture_script
 
@@ -164,6 +184,24 @@ def test_readme_assets_are_bounded_and_reproducible() -> None:
 def test_docs_do_not_link_to_removed_chinese_readme_anchor() -> None:
     stale = "README.md#局域网-https-与浏览器录音"
     assert all(stale not in path.read_text(encoding="utf-8") for path in PUBLIC_DOCS)
+
+
+def test_install_docs_follow_bootstrap_versions_and_loopback_examples() -> None:
+    linux = (ROOT / "scripts/bootstrap.sh").read_text(encoding="utf-8")
+    windows = (ROOT / "scripts/bootstrap.ps1").read_text(encoding="utf-8")
+    version = re.search(r'^UV_VERSION="([^"]+)"', linux, re.M).group(1)
+    assert f'$UvVersion = "{version}"' in windows
+    for doc in ("INSTALL.md", "DEPENDENCIES.md"):
+        text = (ROOT / "docs" / doc).read_text(encoding="utf-8")
+        assert re.search(r"uv (?:本身)?固定为 (\d+\.\d+\.\d+)", text).group(1) == version
+    quick = (ROOT / "docs/QUICKSTART.md").read_text(encoding="utf-8")
+    for language in ("bash", "powershell"):
+        commands = re.search(rf"```{language}\n(.*?)```", quick, re.S).group(1)
+        assert commands.index("AUDIO_INTEL_HOST=127.0.0.1") < commands.index(" doctor")
+        assert commands.index(" doctor") < commands.index(" setup all") < commands.index(" start all")
+        assert "/api/v1/health" in commands
+        if language == "bash":
+            assert "python3" in commands[:commands.index(" doctor")]
 
 
 def test_deployment_docs_keep_full_and_cpu_profile_contracts() -> None:

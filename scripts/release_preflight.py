@@ -56,7 +56,7 @@ def version_only(base: str, path: str) -> bool:
 def selection(files: list[str], version_files: set[str]) -> dict[str, Any]:
     high, browser = [], {'@release-smoke'}
     backend = {'tests/test_version.py', 'tests/test_documentation.py', 'tests/test_api_docs.py',
-               'tests/test_dependency_audit.py', 'tests/test_ci_workflows.py'}
+               'tests/test_api_quickstart.py', 'tests/test_dependency_audit.py', 'tests/test_ci_workflows.py'}
     full = False
     for path in files:
         if path in version_files or SAFE.fullmatch(path) and path.endswith('.md'):
