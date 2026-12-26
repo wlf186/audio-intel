@@ -16,6 +16,38 @@ from scripts import api_supervisor as guard
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def wait_for_state(path: Path, status: str) -> dict:
+    deadline = time.monotonic() + 15
+    last = 'no observation'
+    while time.monotonic() < deadline:
+        try:
+            state = json.loads(path.read_text(encoding='utf-8'))
+        except PermissionError as error:
+            # Windows can briefly deny a read during atomic state replacement.
+            last = str(error)
+        else:
+            if state['status'] == status:
+                return state
+            last = str(state)
+        time.sleep(.05)
+    pytest.fail(f'Expected {status}, got {last}')
+
+
+def test_wait_for_state_handles_transient_sharing_violation(tmp_path, monkeypatch):
+    path = tmp_path / 'api-supervisor.json'
+    observations = iter([PermissionError('sharing violation'), 'starting', 'failed'])
+
+    def read_state(self, encoding):
+        assert self == path
+        value = next(observations)
+        if isinstance(value, PermissionError):
+            raise value
+        return json.dumps({'status': value})
+
+    monkeypatch.setattr(Path, 'read_text', read_state)
+    assert wait_for_state(path, 'failed') == {'status': 'failed'}
+
+
 @pytest.fixture
 def instance(tmp_path):
     with socket.socket() as sock:
@@ -34,13 +66,7 @@ def instance(tmp_path):
                               text=True, timeout=40, check=True).stdout
 
     def wait(status):
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            state = json.loads(path.read_text(encoding='utf-8'))
-            if state['status'] == status:
-                return state
-            time.sleep(.05)
-        pytest.fail(f'Expected {status}, got {state}')
+        return wait_for_state(path, status)
 
     try:
         yield command, wait, env, f'http://127.0.0.1:{port}/api/v1'
