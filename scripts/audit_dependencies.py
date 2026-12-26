@@ -124,6 +124,34 @@ def apply_exceptions(dependencies: list[dict[str, Any]], pins: dict[str, str], e
     return accepted, rejected
 
 
+def check_audio_scope(item: dict[str, Any], environments: set[str], today: date) -> None:
+    targets = set(item["scopes"])
+    if not targets or targets - environments or "tools" in targets:
+        raise ValueError("Invalid exception scope")
+    if not any("/api" in name for name in targets):
+        return
+
+    api = {"requirements-lock/linux/api.txt", "requirements-lock/windows/api.txt"}
+    if (
+        targets != api
+        or item["package"] != "pillow"
+        or item["version"] != "13.0.0"
+        or set(item["ids"]) != {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"}
+        or not item.get("reviewed_at")
+        or date.fromisoformat(item["reviewed_at"]) > today
+        or date.fromisoformat(item["review_after"]) > date(2027, 1, 25)
+    ):
+        raise ValueError("Invalid API exception")
+    for name in api:
+        content = (ROOT / name).read_text(encoding="utf-8")
+        if hashlib.sha256(content.encode()).hexdigest() != item.get("lock_sha256", {}).get(name):
+            raise ValueError("API dependencies changed; reassess ImageMath exposure")
+    for directory in ("audio_intel", "asr", "tts"):
+        for source in (ROOT / directory).rglob("*.py"):
+            if re.search(r"imagemath|_imagingmath", source.read_text(encoding="utf-8"), re.I):
+                raise ValueError(f"Reassess ImageMath exposure in {source}")
+
+
 def check_evidence(exceptions: list[dict[str, Any]]) -> None:
     for item in exceptions:
         if PROJECT == "video":
@@ -407,13 +435,9 @@ def main() -> None:
             print("::warning::" + message)
         check_evidence(exceptions)
         environments = scopes()
-        if PROJECT == "audio" and any(
-            not e["scopes"]
-            or set(e["scopes"]) - set(environments)
-            or any("/api" in s or s == "tools" for s in e["scopes"])
-            for e in exceptions
-        ):
-            raise ValueError("Invalid exception scope")
+        if PROJECT == "audio":
+            for item in exceptions:
+                check_audio_scope(item, set(environments), now.date())
         cache = {}
         for name, pins in environments.items():
             scope = report["scopes"][name] = {"status": "error", "pins": pins}

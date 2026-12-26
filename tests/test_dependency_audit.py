@@ -183,3 +183,31 @@ def test_orjson_exceptions_are_limited_to_unused_model_demo_dependency():
                 else:
                     continue
                 assert all(name.split('.')[0] not in {'orjson', 'gradio'} for name in modules), path
+
+
+def test_api_exception_requires_reviewed_locks_and_no_imagemath(monkeypatch, tmp_path):
+    records = json.loads((audit.ROOT / "docs/dependency-exceptions.json").read_text(encoding="utf-8"))
+    entry = next(item for item in records if "requirements-lock/linux/api.txt" in item["scopes"])
+    environments = set(audit.scopes())
+
+    def check(**changes):
+        audit.check_audio_scope({**entry, **changes}, environments, audit.date(2026, 12, 26))
+
+    check()
+    for changes in (
+        dict(package="other"), dict(version="13.0.1"), dict(ids=entry["ids"] + ["another"]),
+        dict(scopes=["tools"]), dict(scopes=entry["scopes"] + ["requirements-lock/linux/asr.txt"]),
+        dict(review_after="2027-01-26"), dict(reviewed_at=None), dict(lock_sha256={}),
+    ):
+        with pytest.raises(ValueError):
+            check(**changes)
+    for name in entry["scopes"]:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True)
+        target.write_bytes((audit.ROOT / name).read_bytes())
+    monkeypatch.setattr(audit, "ROOT", tmp_path)
+    (tmp_path / "audio_intel").mkdir()
+    for code in ("from PIL import ImageMath", "import PIL._imagingmath"):
+        (tmp_path / "audio_intel/images.py").write_text(code, encoding="utf-8")
+        with pytest.raises(ValueError, match="ImageMath exposure"):
+            check()

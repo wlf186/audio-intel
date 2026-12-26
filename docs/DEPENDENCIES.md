@@ -77,7 +77,7 @@ API 锁和前端锁要求审计无已知漏洞。Qwen/Torch 当前精确约束�
 
 本项目不使用 `torch.jit.script`、Trainer、LightGlue 或 X-CLIP，不接收用户提供的模型、checkpoint、配置或 Python 脚本；模型由受版本控制的 manifest 固定仓库和 revision，生产推理设置 Hugging Face/Transformers 离线模式并只加载项目本地目录。这是有边界的风险接受，不等于公告已修复。
 
-审计以 `dependency-exceptions.json` 为唯一机器可读例外来源，绑定公告、包版本、环境、模型 manifest 校验值与复查日期。新增或重新评估的例外最多有效 30 天；API、前端、工具不增加例外。上述说明与下方逐项 VEX 是证据说明，不能单独让流水线放行。任何未豁免公告均使审计失败。每次 Qwen 包发布时重新检查是否可解除 Transformers 固定版本与对应豁免。
+审计以 `dependency-exceptions.json` 为唯一机器可读例外来源，绑定公告、包版本、环境、模型 manifest 校验值与复查日期。新增或重新评估的例外最多有效 30 天；前端和工具禁止例外。API 仅接受下文 Pillow 13.0.0 的 CVE-2026-137940，2027-01-25 到期。任一 API 锁内容变化或运行时代码引用 ImageMath 都会阻断放行。上述说明与下方逐项 VEX 是证据说明，不能单独让流水线放行。任何未豁免公告均使审计失败。每次 Qwen 包发布时重新检查是否可解除 Transformers 固定版本与对应豁免。
 
 
 视频转写沿用 API/ASR 已固定的 PyAV 和 NumPy；API 显式依赖 Pillow 13.0.0，ASR/模型环境因 Gradio 约束保留 12.3.0（见下方 VEX）。转写 HTML 使用系统字体，所有资源随文档离线交付。浏览器分片 SHA-256 使用 @noble/hashes 2.0.1，在 Web Worker 运行。模型、Transformers、精度和既有推理批次保持不变。
@@ -216,7 +216,7 @@ Linux 和 Windows 的 full、CPU-only 推理锁固定 `filelock 4.3.0`，覆盖 
 ## v0.1.52 dependency review
 
 - [pypdf CMap memory consumption](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w) affects PDF imports. Both API locks pin the fixed 7.2.0. Run setup api before processing new PDFs.
-- [Pillow ImageMath](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) requires integer division or modulo through ImageMath. The API imports, resizes and encodes images without that evaluator. The speech pipelines also omit it. Only the 12.3.0 inference locks have a scoped exception. The API audit still requires an upstream fix.
+- [Pillow ImageMath](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) requires integer division or modulo through ImageMath. The API imports, resizes and encodes images without that evaluator. The speech pipelines also omit it. The exception covers Pillow 12.3.0 in inference and 13.0.0 in both API locks. No other API advisory is allowed. A change to either API lock or an ImageMath reference in service or pipeline Python sources blocks this exception. Remove it when upgrading to a fixed release.
 - [Transformers serve](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) concerns the upstream server. Linux and Windows launch our FastAPI gateway and isolated speech workers. Our transcription handler resolves manifest IDs offline. Neither entrypoint launches the upstream server or exposes its model loader. Reassess 4.57.6 and 4.57.3 before changing service entrypoints or model sources.
 
-The inference exceptions cover only the listed advisories and runtime paths. The packages remain unpatched for those advisories. Review by 2027-01-25 or sooner if exposure changes.
+The exceptions cover only the listed advisories and runtime paths. The packages remain unpatched for those advisories. Review by 2027-01-25 or sooner if exposure changes.
