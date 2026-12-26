@@ -4,7 +4,7 @@
 
 | 环境 | 关键版本 | 用途 |
 |---|---|---|
-| api | Python 3.12、FastAPI 0.141.1、Uvicorn 0.52.4、pypdf 6.21.4、pypdfium2 5.15.2 | API、队列管理、文档解析、测试与前端托管 |
+| api | Python 3.12、FastAPI 0.141.1、Uvicorn 0.52.4、pypdf 7.2.0、pypdfium2 5.15.2 | API、队列管理、文档解析、测试与前端托管 |
 | asr | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-asr 0.0.6、Transformers 4.57.6 | ASR、ForcedAligner、VAD、CPU 人声增强、说话人分离 |
 | tts | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-tts 0.1.1、Transformers 4.57.3 | 0.6B/1.7B Base、CustomVoice 与 VoiceDesign 推理 |
 | aligner | PyTorch 2.11.0+cu130（full）或 2.11.0+cpu（CPU-only）、qwen-asr 0.0.6、Transformers 4.57.6 | TTS 默认参考截取及手动声纹区间的按需对齐 |
@@ -212,3 +212,11 @@ Linux 和 Windows 的 full、CPU-only 推理锁固定 `filelock 4.3.0`，覆盖 
 视频帧只来自 PyAV 的已解码 RGB 数组；缩放使用 BICUBIC/LANCZOS，JPEG 写出不携带 ICC/comment 元数据。没有受影响的 NEAREST 纯缩放/平移 transform、字体绘制、Arrow 导出或表中解码、过滤和格式操作。新增测试约束这些输入与编码边界，并在真实 ASR 环境执行。Qwen 的音频输入及不启动 Gradio 的边界继续适用；增加图片输入或相关调用立即使本评估失效。
 
 `GHSA-xmj3-9gf7-h52w` 仅豁免模型环境 setuptools 81.0.0：Windows 旧式 `Wheel.install_as_egg` 安装器路径不被服务或 bootstrap 调用，两平台均使用独立 uv 安装带哈希的锁，服务不接收或安装用户 wheel。Torch 的 `<82` 约束继续保留；不是对此漏洞的修复声明。pnpm 工具更新至 10.34.5，工具不使用豁免。
+
+## v0.1.52 dependency review
+
+- [pypdf CMap memory consumption](https://github.com/advisories/GHSA-vxwm-8m4v-3m2w) affects PDF imports. Both API locks pin the fixed 7.2.0. Run setup api before processing new PDFs.
+- [Pillow ImageMath](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) requires integer division or modulo through ImageMath. The API imports, resizes and encodes images without that evaluator. The speech pipelines also omit it. Review the 13.0.0 API and 12.3.0 inference entries if introducing image arithmetic.
+- [Transformers serve](https://github.com/advisories/GHSA-p9cj-vqc4-6qf6) concerns the upstream server. Linux and Windows launch our FastAPI gateway and isolated speech workers. Our transcription handler resolves manifest IDs offline. Neither entrypoint launches the upstream server or exposes its model loader. Reassess 4.57.6 and 4.57.3 before changing service entrypoints or model sources.
+
+The last two assessments cover only the listed advisories and runtime paths. The packages remain unpatched for those advisories. Review by 2027-01-25 or sooner if exposure changes.
