@@ -9,6 +9,10 @@ name: Native Windows smoke
   pull_request: null
   workflow_dispatch:
     inputs:
+      compare_browser:
+        description: Compare the full browser suite with two independent groups
+        default: false
+        type: boolean
       compare_shards:
         description: Compare full pytest with two independent Windows shards
         default: false
@@ -93,9 +97,15 @@ jobs:
         path: logs/
         if-no-files-found: error
   browser:
+    name: ${{ matrix.group == 'all' && 'browser' || format('browser ({0})', matrix.group) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/ci/quick/') || startsWith(github.ref, 'refs/heads/ci/stability/') || inputs.stability_check || inputs.compare_shards) && '["all"]' || inputs.compare_browser && '["all","a","b"]' || vars.CI_WINDOWS_BROWSER_SHARDS == '2' && '["a","b"]' || '["all"]') }}
     runs-on: windows-latest
     timeout-minutes: 30
     env:
+      BROWSER_MODE: ${{ strategy.job-total == 3 && 'trial' || strategy.job-total == 2 && '2' || '1' }}
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
@@ -165,7 +175,7 @@ jobs:
         '
     - name: Browser checks
       shell: powershell
-      run: '& .\.runtime\api\Scripts\python.exe scripts/ci_tests.py browser
+      run: '& .\.runtime\api\Scripts\python.exe scripts/ci_tests.py browser --group ${{ matrix.group }}
 
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -190,17 +200,19 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: windows-browser-reports
+        name: windows-browser-${{ matrix.group }}-reports
         path: logs/ci/
         if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: windows-browser-logs
+        name: windows-browser-${{ matrix.group }}-logs
         path: logs/
         if-no-files-found: error
   windows:
+    env:
+      BROWSER_MODE: ${{ (github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/ci/quick/') || startsWith(github.ref, 'refs/heads/ci/stability/') || inputs.stability_check || inputs.compare_shards) && '1' || inputs.compare_browser && 'trial' || vars.CI_WINDOWS_BROWSER_SHARDS == '2' && '2' || '1' }}
     needs:
     - backend
     - browser
@@ -218,6 +230,14 @@ jobs:
           \ {\n    core.setFailed(`${name}: ${results[name]?.result ?? 'missing'}`)\n\
           \  }\n}\n"
     - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      if: env.BROWSER_MODE != '1'
+      with:
+        pattern: windows-browser-*-reports
+        path: logs/ci
+    - name: Verify exact browser coverage
+      if: env.BROWSER_MODE != '1'
+      run: python scripts/ci_tests.py merge-browser --mode ${{ env.BROWSER_MODE }}
     - uses: actions/download-artifact@v4
       with:
         pattern: windows-backend-*-reports

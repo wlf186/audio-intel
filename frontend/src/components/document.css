@@ -269,11 +269,50 @@
 .tts-synthesis-info{order:5}
 .tts-synthesis-info small{display:block}
 .tts-result-detail summary{cursor:pointer;min-height:44px;padding:12px 0}
-.book-exports{width:100%;border-collapse:collapse;margin:16px 0}
-.book-exports caption{text-align:start;font-weight:700;padding:8px 0}
+.book-export-heading,.book-filter,.book-apply{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.book-export-heading{padding-top:16px;border-top:1px solid var(--line)}
+.book-export-heading>div,.book-apply>div{flex:1 1 auto}
+.book-export-heading h3{margin:0;font-size:17px}
+.book-export-heading p{margin:4px 0 0;font-variant-numeric:tabular-nums}
+.book-export-heading time,.book-apply time{color:var(--cyan);white-space:nowrap}
+.document-results .book-export-heading .button,.document-results .resource-state .button,.book-picker button{
+ width:auto;min-height:var(--control-target);margin:0;padding:8px 12px;white-space:normal
+}
+.document-results .resource-state,.book-picker .resource-state{flex-direction:row;flex-wrap:wrap;min-height:0;padding:6px;margin-top:8px}
+.document-results .resource-state p{margin:0}
+.book-exports{width:100%;border-collapse:collapse;margin:10px 0 16px}
 .book-exports th,.book-exports td{border-bottom:1px solid var(--line);padding:5px;text-align:start}
 .book-exports thead th{color:var(--muted);font-weight:500}
 .audio-card .book-exports .button{margin:0;text-align:center;white-space:normal;font-variant-numeric:tabular-nums}
+.modal-card.book-picker[open]{
+ display:flex;flex-direction:column;gap:12px;width:min(660px,calc(100% - 24px));max-height:calc(100dvh - 24px);
+ padding:22px;overflow-wrap:anywhere
+}
+.book-picker h2{margin:0;padding-right:42px;font-size:20px}
+.book-picker p{margin:0}
+.book-picker .modal-close{width:44px;display:grid;place-items:center;padding:0}
+.book-picker input[type=search]{margin:0;flex:1 1 190px;min-height:44px;min-width:0}
+.book-filter button:disabled{opacity:.5;cursor:default}
+.book-choices{min-height:74px;max-height:48dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);background:var(--surface-inset)}
+.book-choices label{
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:44px;
+ padding:8px 12px;margin:0;font-size:var(--type-label);font-weight:500;line-height:1.45;cursor:pointer
+}
+.book-choices label+label{border-top:1px solid var(--line)}
+.book-choices label:is(:hover,:focus-within){background:var(--surface-hover)}
+.book-choices label:has(input:checked){color:var(--text)}
+.book-choices label:has(input:checked) time{color:var(--cyan)}
+.book-choices input[type=checkbox]{margin:0;width:18px;height:18px;min-height:0;accent-color:var(--cyan)}
+.book-choices time{font:var(--type-caption) var(--font-numeric);color:var(--muted)}
+.book-choices p{padding:18px 12px;text-align:center}
+.book-apply{font-variant-numeric:tabular-nums}
+.book-apply>div{font-size:var(--type-label)}
+@media(max-width:530px){
+ .modal-card.book-picker[open]{padding:16px;gap:10px}
+ .book-picker input[type=search],.book-apply>div{flex-basis:100%}
+ .book-filter button,.book-apply button{flex:1;padding:7px}
+ .book-choices label{padding:8px;gap:8px}
+}
 .tts-task-list .job-mini.succeeded .progress,.tts-task-list .job-mini.succeeded em{display:none}
 .tts-task-list .job-mini.selected{outline:1px solid var(--cyan)}
 @media(max-width:600px){.book-exports{font-size:13px}.book-exports td{padding:3px}.book-exports .button{padding:6px 3px}.tts-task-list h2{display:none}.tts-task-list .tts-manage-jobs{width:auto;margin-top:4px}}

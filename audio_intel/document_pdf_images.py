@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
+from ctypes import c_float
 from difflib import SequenceMatcher
 from itertools import islice
 import math
@@ -20,6 +21,8 @@ SCAN_CAPTION = re.compile(r'^f[i1l][glc][ul][r][a-z]?\d', re.I)
 CHART_LABEL = re.compile(r'^\d{4}[-/.]\d\d[-/.]\d\d\s+\S.+[（(][A-Z.]{1,8}[）)]')
 OBJECT_TYPES = [raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_FORM, raw.FPDF_PAGEOBJ_PATH]
 MAX_OBJECTS = 5000
+BODY_MARKER = re.compile(r'(?im)^\s*(?:abstract\b|keywords?\b|doi\b|introduction\b|references\b|'
+                         r'contents\s*$|摘\s*要|关键词|引言|目\s*录\s*$|表\s*\d|table\s+\d)')
 
 
 def _bounds(obj):
@@ -37,6 +40,55 @@ def _intersection(a, b):
 
 def _area(box):
     return max(0, box[2]-box[0]) * max(0, box[3]-box[1])
+
+
+def _cover_page(page, bbox) -> bool:
+    """Check the actual title sheet, independent of the canonical text reflow."""
+    if (page.get_rotation() or not all(math.isfinite(x) for x in bbox)
+            or not 0 < bbox[2] - bbox[0] <= bbox[3] - bbox[1]):
+        return False
+    # A smaller vector figure can cause _regions to retain an entire page for
+    # readability. Only graphics that actually span the sheet are candidates.
+    objects = page.get_objects([raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_PATH], max_depth=8)
+    if not any(_area(_intersection(_bounds(obj), bbox)) >= .80*_area(bbox)
+               for obj in islice(objects, MAX_OBJECTS)):
+        return False
+    with closing(page.get_textpage()) as textpage:
+        if textpage.count_chars() > 900:
+            return False
+        text = textpage.get_text_bounded()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return (len(lines) <= 18 and len(''.join(text.split())) <= 360 and not BODY_MARKER.search(text)
+            and all(len(line) <= 90 and not CAPTION.match(line) for line in lines))
+
+
+def _render(page, bbox, box):
+    x0, y0, x1, y1 = box
+    scale = min(2., MAX_SIDE / max(x1-x0, y1-y0))
+    crop = (x0-bbox[0], y0-bbox[1], bbox[2]-x1, bbox[3]-y1)
+    return page.render(scale=scale, crop=crop, may_draw_forms=False, draw_annots=False)
+
+
+def _visible(image) -> bool:
+    lo, hi = image.convert('L').resize((48, 48)).getextrema()
+    return hi-lo >= 20
+
+
+def historical_cover(path):
+    """Recover only the first physical sheet, using the original rasterization."""
+    from .document_images import encode_image
+    with pdf.PdfDocument(path) as document, closing(document.get_page(0)) as page:
+        bbox = page.get_bbox()
+        if len(document) < 2 or not _cover_page(page, bbox):
+            return None
+        regions, _ = _regions(page, bbox, [], first_page=True)
+        for box, vector in regions:
+            if not vector and _area(box) >= .80 * _area(bbox):
+                with closing(_render(page, bbox, box)) as bitmap:
+                    image = bitmap.to_pil()
+                    if _visible(image):
+                        return encode_image(image, True)
+    return None
 
 
 def _union(boxes):
@@ -85,6 +137,64 @@ def _artwork_regions(bbox, rows, paths, scanned, *, first_page):
             or not any(12 <= box[1]-r['y'] <= .28*height and len(r['text']) >= 12 for r in body)):
         return []
     return [(_intersection((box[0]-4, box[1]-4, box[2]+4, box[3]+4), bbox), False)]
+
+
+def _is_decoration(obj: pdf.PdfObject) -> bool:
+    """Exclude axis-aligned rules and rectangular panels, regardless of stroke width."""
+    count = raw.FPDFPath_CountSegments(obj)
+    if count > 5:
+        return False
+    x, y = c_float(), c_float()
+    previous = None
+    for index in range(count):
+        segment = raw.FPDFPath_GetPathSegment(obj, index)
+        if not segment or not raw.FPDFPathSegment_GetPoint(segment, x, y):
+            return True
+        kind = raw.FPDFPathSegment_GetType(segment)
+        if kind == raw.FPDF_SEGMENT_BEZIERTO:
+            return False
+        if kind == raw.FPDF_SEGMENT_LINETO and previous and previous[0] != x.value and previous[1] != y.value:
+            return False
+        previous = x.value, y.value
+    return True
+
+
+def _drawing_bands(page, bbox: tuple, text: str, rows: list[dict], paths: list[tuple]) -> tuple[list, bool]:
+    """Recover isolated drawings on title sheets, including single compound paths.
+
+    Measure whitespace between actual baselines. A single title or quotation
+    may be drawn with dozens of character-sized objects.
+    """
+    x0, y0, x1, y1 = bbox
+    width, height = x1-x0, y1-y0
+    body = [r for r in rows if y0+.08*height < r['y'] < y1-.06*height]
+    lines = _baseline_groups(body)
+    gaps = [(a, b) for a, b in zip(lines, lines[1:]) if a[0]['y']-b[0]['y'] >= .15*height]
+    result = []
+    uncertain = False
+    for upper, lower in gaps:
+        band = [b for b in paths if lower[0]['y'] < b[1] <= b[3] < upper[0]['y']]
+        if not band:
+            continue
+        left, bottom, right, top = _union(band)
+        if right-left < .20*width or top-bottom < .07*height:
+            continue
+        box = _intersection((left-4, bottom-4, right+4, top+4), bbox)
+        anchor = text.rfind('\n', 0, lower[0]['start'])+1
+        end = text.find('\n', anchor)
+        label = text[anchor:end if end >= 0 else len(text)].strip()
+        if (max(r['end'] for r in upper) > anchor or
+                (upper[0]['size'] < 1.25*lower[0]['size'] and not CAPTION.match(label))):
+            uncertain = True
+            continue
+        # Verify the padded crop independently. A text box must never
+        # replace the original prose or make the same words appear twice.
+        with closing(page.get_textpage()) as glyphs:
+            if glyphs.get_text_bounded(*box).strip():
+                uncertain = True
+                continue
+        result.append((box, anchor, label if CAPTION.match(label) else ''))
+    return result, uncertain
 
 
 def page_has_scan(document, index):
@@ -148,7 +258,7 @@ def _scan_photos(page, bbox, scan, rows):
     return photos
 
 
-def _regions(page, bbox, rows, *, first_page=False, legacy_order=False):
+def _regions(page, bbox, rows, *, first_page=False, legacy_order=False, v10=False):
     objects = list(islice(page.get_objects(OBJECT_TYPES, max_depth=8), MAX_OBJECTS + 1))
     if len(objects) > MAX_OBJECTS:
         raise ValueError("Too many PDF graphics objects")
@@ -183,16 +293,25 @@ def _regions(page, bbox, rows, *, first_page=False, legacy_order=False):
     for box, pixels in images:
         if pixels != (1, 1):
             figures.append((box, False))
-    paths = [_intersection(_bounds(obj), bbox) for obj in objects if obj.type == raw.FPDF_PAGEOBJ_PATH
-             and obj.level == 0]
-    figures.extend(_artwork_regions(bbox, rows, paths, scanned, first_page=first_page))
+    outlines = [obj for obj in objects if obj.type == raw.FPDF_PAGEOBJ_PATH and obj.level == 0]
+    paths = [_intersection(_bounds(obj), bbox) for obj in outlines]
+    artwork = _artwork_regions(bbox, rows, paths, scanned, first_page=first_page)
+    unplaced = []
+    if v10 and paths and not (scanned or images or figures):
+        # Use the same bounded object walk for the established figure checks
+        # and the fallback for sparser drawings. Keep full-page cover detection.
+        if not (first_page and artwork and artwork[0][0] == bbox):
+            unplaced = [box for box, obj in zip(paths, outlines) if _area(box) and not _is_decoration(obj)]
+            if not unplaced:
+                artwork = []
+    figures.extend(artwork)
     if scanned and not figures and not legacy_order:
         figures.extend(_scan_photos(page, bbox, max(scanned, key=_area), rows))
     regions = []
     for box, vector in sorted(figures, key=lambda item: (not item[1], -_area(item[0]))):
         if not any(_area(_intersection(box, other)) >= .9 * min(_area(box), _area(other)) for other, _ in regions):
             regions.append((box, vector))
-    return sorted(regions, key=lambda item: (-item[0][3], item[0][0]))
+    return sorted(regions, key=lambda item: (-item[0][3], item[0][0])), unplaced
 
 
 def _inside_rows(page, regions, rows):
@@ -383,7 +502,7 @@ def _figure_text(page, bbox, rows, regions):
 
 
 def page_images(document, index, writer, offset, text, rows, *, legacy, preserve_text=False,
-                legacy_figure_text=False, legacy_order=False):
+                legacy_figure_text=False, legacy_order=False, v10=False):
     """Use page and text geometry in the same unrotated coordinate space."""
     with closing(document.get_page(index)) as page:
         if page.get_rotation():
@@ -391,9 +510,20 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
         bbox = page.get_bbox()
         if not all(math.isfinite(value) for value in bbox) or _area(bbox) <= 0:
             return text, rows
-        regions = _regions(page, bbox, rows, first_page=index == 0, legacy_order=legacy or legacy_order)
+        regions, paths = _regions(page, bbox, rows, first_page=index == 0,
+                                  legacy_order=legacy or legacy_order, v10=v10)
         if not regions:
-            if any(CAPTION.match(row['text']) for row in rows) and any(
+            uncertain = False
+            if paths:
+                drawings, uncertain = _drawing_bands(page, bbox, text, rows, paths)
+                for box, anchor, caption in drawings:
+                    with closing(_render(page, bbox, box)) as bitmap:
+                        image = bitmap.to_pil()
+                        if _visible(image):
+                            writer.add(image, offset+anchor, caption)
+                        else:
+                            uncertain = True
+            if uncertain or any(CAPTION.match(row['text']) for row in rows) and any(
                     _area(_intersection(_bounds(obj), bbox)) >= .80*_area(bbox)
                     for obj in page.get_objects([raw.FPDF_PAGEOBJ_IMAGE], max_depth=2)):
                 if hasattr(writer, 'uncertain_pages'):
@@ -447,13 +577,15 @@ def page_images(document, index, writer, offset, text, rows, *, legacy, preserve
                     at = min(at, text.rfind('\n', 0, caption_row['start']) + 1)
                 elif following is None:
                     at = len(text.rstrip('\n'))
-            scale = min(2., MAX_SIDE / max(x1-x0, y1-y0))
-            crop = (x0-bbox[0], y0-bbox[1], bbox[2]-x1, bbox[3]-y1)
-            with closing(page.render(scale=scale, crop=crop, may_draw_forms=False, draw_annots=False)) as bitmap:
+            with closing(_render(page, bbox, box)) as bitmap:
                 image = bitmap.to_pil()
-                lo, hi = image.convert('L').resize((48, 48)).getextrema()
-                if hi-lo >= 20 and writer.add(image, offset + at, caption, photo=not vector):
+                if _visible(image) and writer.add(image, offset + at, caption, photo=not vector):
                     written.append((writer.images[-1], box, vector, owned, baked_captions))
+                    # Keep the original offset for chapter files. Only a whole
+                    # book promotes this exact placement above its title.
+                    if (index == 0 and not vector and _area(box) >= .80*_area(bbox)
+                            and len(document) > 1 and _cover_page(page, bbox)):
+                        writer.cover = writer.images[-1]
         removed = set()
         if not legacy and not preserve_text and any(vector for _,_,vector,_,_ in written):
             # Captions and body text stay in the narration. In a vector figure

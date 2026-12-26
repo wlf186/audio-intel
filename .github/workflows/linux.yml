@@ -11,6 +11,10 @@ name: Linux quality gates
   - cron: 43 4 1 * *
   workflow_dispatch:
     inputs:
+      compare_browser:
+        description: Compare the full browser suite with two independent groups
+        default: false
+        type: boolean
       stability_check:
         description: Repeat timing regressions five times after the full suite
         type: boolean
@@ -71,9 +75,15 @@ jobs:
         path: logs/
         if-no-files-found: error
   browser:
+    name: ${{ matrix.group == 'all' && 'browser' || format('browser ({0})', matrix.group) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/ci/quick/') || startsWith(github.ref, 'refs/heads/ci/stability/') || inputs.stability_check) && '["all"]' || inputs.compare_browser && '["all","a","b"]' || vars.CI_LINUX_BROWSER_SHARDS == '2' && '["a","b"]' || '["all"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
+      BROWSER_MODE: ${{ strategy.job-total == 3 && 'trial' || strategy.job-total == 2 && '2' || '1' }}
       AUDIO_INTEL_MOCK_MODE: '1'
       AUDIO_INTEL_PORT: '20810'
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/cache/playwright
@@ -117,7 +127,7 @@ jobs:
       run: corepack pnpm@10.34.5 --dir frontend exec playwright install --with-deps
         chromium
     - name: Browser checks
-      run: .runtime/api/bin/python scripts/ci_tests.py browser
+      run: .runtime/api/bin/python scripts/ci_tests.py browser --group ${{ matrix.group }}
     - name: Repeat timing regressions
       run: corepack pnpm@10.34.5 --dir frontend test:e2e --grep '@timing' --repeat-each=5
         --output=../logs/playwright-stability
@@ -132,17 +142,19 @@ jobs:
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: linux-browser-reports
+        name: linux-browser-${{ matrix.group }}-reports
         path: logs/ci/
         if-no-files-found: error
     - name: Upload logs on failure
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: linux-browser-logs
+        name: linux-browser-${{ matrix.group }}-logs
         path: logs/
         if-no-files-found: error
   linux:
+    env:
+      BROWSER_MODE: ${{ (github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/ci/quick/') || startsWith(github.ref, 'refs/heads/ci/stability/') || inputs.stability_check) && '1' || inputs.compare_browser && 'trial' || vars.CI_LINUX_BROWSER_SHARDS == '2' && '2' || '1' }}
     needs:
     - backend
     - browser
@@ -160,6 +172,16 @@ jobs:
           \ name of ['backend', 'browser', 'security']) {\n  if (results[name]?.result\
           \ !== 'success') {\n    core.setFailed(`${name}: ${results[name]?.result\
           \ ?? 'missing'}`)\n  }\n}\n"
+    - uses: actions/checkout@v4
+      if: env.BROWSER_MODE != '1'
+    - uses: actions/download-artifact@v4
+      if: env.BROWSER_MODE != '1'
+      with:
+        pattern: linux-browser-*-reports
+        path: logs/ci
+    - name: Verify exact browser coverage
+      if: env.BROWSER_MODE != '1'
+      run: python scripts/ci_tests.py merge-browser --mode ${{ env.BROWSER_MODE }}
   security:
     uses: ./.github/workflows/dependency-security.yml
     permissions:

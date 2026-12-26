@@ -20,7 +20,7 @@ from urllib.parse import unquote, urlsplit
 
 VERSION = 3
 BOOK_VERSION = 7
-PDF_BOOK_VERSION = 9
+PDF_BOOK_VERSION = 10
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc", "fig", "no", "e.g", "i.e"}
@@ -64,6 +64,7 @@ class HtmlText(HTMLParser):
         self.skip = 0
         self.omitted = 0
         self.image_elements = 0
+        self.cover_page = False
         self.annotations: list[dict[str, Any]] = []
         self.note_stack: list[tuple[str, int, str | None, str]] = []
         self.note_styles: dict[int, tuple[int, str]] = {}
@@ -92,6 +93,8 @@ class HtmlText(HTMLParser):
         if tag in self.blocks:
             self.boundary()
         semantic = (attributes.get('epub:type', '') + ' ' + attributes.get('role', '')).split()
+        if "cover" in semantic or "doc-cover" in semantic:
+            self.cover_page = True
         kind = 'note_body' if any(v in semantic for v in ('footnote','endnote','rearnote','doc-footnote','doc-endnote')) else 'note_reference' if any(v in semantic for v in ('noteref','doc-noteref')) else None
         if any(v in semantic for v in ('pagebreak', 'doc-pagebreak')):
             kind = 'page_number'
@@ -171,6 +174,20 @@ def _member(base: str, reference: str) -> tuple[str, str]:
     return name, unquote(parsed.fragment)
 
 
+def _epub_package(archive: zipfile.ZipFile, archive_limit: int):
+    infos = archive.infolist()
+    if len(infos) > 10000 or sum(i.file_size for i in infos) > archive_limit:
+        raise ValueError("EPUB expanded size or member count exceeds the limit")
+    if len({i.filename for i in infos}) != len(infos):
+        raise ValueError("EPUB contains duplicate members")
+    container = _xml(archive.read("META-INF/container.xml"))
+    opf = next(n.attrib["full-path"] for n in container.iter() if n.tag.endswith("}rootfile"))
+    opf, _ = _member("root", opf)
+    package = _xml(archive.read(opf))
+    manifest = {n.attrib["id"]: n.attrib for n in package.iter() if n.tag.endswith("}item")}
+    return opf, package, manifest
+
+
 def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[str, Any]:
     if not zipfile.is_zipfile(path):
         with path.open('rb') as source:
@@ -179,16 +196,10 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             raise ValueError("下载到的是网页，请重新获取有效 EPUB / Downloaded file is a web page, not an EPUB")
         raise ValueError("EPUB 文件不完整或格式无效，请重新获取 / Invalid EPUB archive")
     with zipfile.ZipFile(path) as archive:
-        infos = archive.infolist()
-        if len(infos) > 10000 or sum(i.file_size for i in infos) > archive_limit:
-            raise ValueError("EPUB expanded size or member count exceeds the limit")
-        if len({i.filename for i in infos}) != len(infos):
-            raise ValueError("EPUB contains duplicate members")
-        container = _xml(archive.read("META-INF/container.xml"))
-        opf = next(n.attrib["full-path"] for n in container.iter() if n.tag.endswith("}rootfile"))
-        opf, _ = _member("root", opf)
-        package = _xml(archive.read(opf))
-        manifest = {n.attrib["id"]: n.attrib for n in package.iter() if n.tag.endswith("}item")}
+        opf, package, manifest = _epub_package(archive, archive_limit)
+        if media is not None:
+            from .document_cover import epub_cover
+            cover = epub_cover(archive, opf, package, manifest)
         title = next((n.text for n in package.iter() if n.tag.endswith("}title") and n.text), path.stem)
         language = next((n.text.strip() for n in package.iter() if n.tag.endswith("}language") and n.text), "")
         parts: list[str] = []
@@ -223,6 +234,8 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                         offset = length + (at if text.strip() else 0)
                         if (image, offset) not in embedded and media.raster(archive.read(info), offset, alt):
                             embedded.add((image, offset))
+                            if cover and not media.cover and name == cover.page and image == cover.asset:
+                                media.cover = media.images[-1]
                     except (ValueError, KeyError, OSError, RuntimeError, zipfile.BadZipFile):
                         media.omitted += 1
             for start, end, href in parser.links:
@@ -258,6 +271,11 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             length += len(text) + 2
             if length > max_chars:
                 raise ValueError("Document text exceeds the configured limit")
+        if media is not None and cover and not media.cover and media.total_bytes < media.byte_limit:
+            try:
+                media.raster(archive.read(cover.asset), None, "")
+            except (OSError, KeyError, RuntimeError, ValueError, zipfile.BadZipFile):
+                media.omitted += 1
         toc: list[dict[str, Any]] = []
         ncx = next((i for i in manifest.values() if i.get("media-type") == "application/x-dtbncx+xml"), None)
         nav = next((i for i in manifest.values() if "nav" in i.get("properties", "").split()), None)
@@ -455,9 +473,11 @@ def _plain_headings(text: str, *, pdf: bool = False) -> list[dict[str, Any]]:
 
 
 def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legacy_text: bool = False,
-            preserve_text: bool = False, legacy_figure_text: bool = False, legacy_order: bool = False, pdf_v8: bool = False) -> dict[str, Any]:
+            preserve_text: bool = False, legacy_figure_text: bool = False, legacy_order: bool = False,
+            pdf_v8: bool = False, pdf_v9: bool = False) -> dict[str, Any]:
     suffix = path.suffix.lower()
     modern = suffix == ".pdf" and not (legacy_text or legacy_order or preserve_text or pdf_v8)
+    v10 = modern and not pdf_v9
     if suffix not in FORMATS:
         raise ValueError("Unsupported document format")
     if suffix in {".docx", ".xlsx", ".pptx"}:
@@ -468,6 +488,10 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     elif suffix == ".pdf":
         from pypdf import PdfReader
         from .document_pdf_lines import normalize, pair_columns
+        if v10:
+            from .document_pdf_lines import pair_columns_v10
+            from .document_pdf_flow import repair_glyphs, resolve_flow
+            from .document_pdf_references import resolve_references, warn_unresolved_references
         reader = PdfReader(path)
         if reader.is_encrypted:
             from pypdf.constants import UserAccessPermissions as Access
@@ -501,11 +525,14 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                         legacy_order=legacy_order)
                     # Give proven contents, lists and multi-column repairs precedence.
                     if modern and not contents_continues and original == text:
-                        paired = pair_columns(text, layout, page, previous_contents)
+                        paired = (pair_columns_v10(text, layout, page, previous_contents, reader=reader, index=number-1)
+                                  if v10 else pair_columns(text, layout, page, previous_contents))
                         if paired:
                             text, layout, contents_continues, uncertain = paired
                     if uncertain:
                         warnings.append(f"Page {number}: uncertain list layout / 此页列表顺序有待核对")
+                    if v10:
+                        text, layout = repair_glyphs(rendered, number-1, text, layout, warnings)
                 layouts.append(layout)
                 pages.append(text)
                 length += len(text) + 2
@@ -526,7 +553,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
                     try:
                         text, layout = page_images(rendered, number - 1, media, length, text, layout,
                                                    legacy=legacy_text, preserve_text=preserve_text,
-                                                   legacy_figure_text=legacy_figure_text, legacy_order=legacy_order)
+                                                   legacy_figure_text=legacy_figure_text, legacy_order=legacy_order, v10=v10)
                     except (pypdfium2.PdfiumError, ValueError, OSError, IndexError):
                         media.omitted += 1
                 layouts[number-1] = layout
@@ -588,6 +615,9 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
             except pypdfium2.PdfiumError:
                 pass
         warn_unlinked_chapter_notes(result)
+        if v10:
+            resolve_references(result, layouts, reader)
+            resolve_flow(result, layouts)
     else:
         text = decode_text(path.read_bytes())
         result = _markdown(text) if suffix in {".md", ".markdown"} else {"text": text, "headings": _plain_headings(text), "warnings": []}
@@ -596,7 +626,7 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     if len(result["text"]) > max_chars:
         raise ValueError("Document text exceeds the configured limit")
     result.setdefault("title", path.stem)
-    book_versions = {".pdf": PDF_BOOK_VERSION if modern else 8, ".epub": BOOK_VERSION}
+    book_versions = {".pdf": PDF_BOOK_VERSION if v10 else 9 if modern else 8, ".epub": BOOK_VERSION}
     result["version"] = book_versions.get(suffix, VERSION) if not legacy_text else VERSION
     result["text_hash"] = hashlib.sha256(result["text"].encode()).hexdigest()
     if media is not None and media.omitted:
@@ -608,6 +638,8 @@ def extract(path: Path, max_chars: int, archive_limit: int, *, media=None, legac
     result["source_format"] = suffix.lstrip(".")
     from .document_narration import finish_analysis
     finish_analysis(result)
+    if v10:
+        warn_unresolved_references(result)
     return result
 
 

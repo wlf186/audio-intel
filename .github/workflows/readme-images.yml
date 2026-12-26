@@ -1,0 +1,38 @@
+name: Public README images
+'on':
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - README_CN.md
+      - docs/assets/readme/**
+      - frontend/public/sandevistan-audio.svg
+      - scripts/check_readme_images.mjs
+      - scripts/update_readme_images.py
+      - .github/workflows/readme-images.yml
+  release:
+    types: [published]
+permissions:
+  contents: read
+concurrency:
+  group: public-readme-images
+  cancel-in-progress: true
+jobs:
+  check-images:
+    if: github.repository == 'wlf186/audio-intel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      AUDIO_INTEL_LOAD_ENV: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Use the locked Playwright client with the runner's Chrome
+        run: corepack pnpm@10.34.5 --dir frontend install --frozen-lockfile --ignore-scripts
+      - name: Check both public pages and the offline gallery
+        run: node scripts/check_readme_images.mjs

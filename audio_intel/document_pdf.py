@@ -326,7 +326,8 @@ def analyze(document: dict[str, Any], pages: list[list[dict[str, Any]]], *, read
     for index, lines in enumerate(pages):
         for row in lines:
             if row.get('locator'):
-                annotations.append(annotation(offsets[index]+row['start'], offsets[index]+row['end'],
+                end = row['start'] + row['locator_length'] if 'locator_length' in row else row['end']
+                annotations.append(annotation(offsets[index]+row['start'], offsets[index]+end,
                                               'toc_locator', 'aligned_contents_locator', page=index+1))
         fragments = {}
         for row in lines:

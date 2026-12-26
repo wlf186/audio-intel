@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from functools import cache
+import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -157,16 +159,37 @@ def test_public_brand_notice_preserves_license_and_identity_boundaries() -> None
 
 def test_readme_assets_are_bounded_and_reproducible() -> None:
     asset_dir = ROOT / "docs" / "assets" / "readme"
+    manifest = json.loads((asset_dir / "images.json").read_text(encoding="utf-8"))
+    assert re.fullmatch("[0-9a-f]{40}", manifest["commit"])
+    prefix = f"https://gcore.jsdelivr.net/gh/wlf186/audio-intel@{manifest['commit']}/"
+    logo = "frontend/public/sandevistan-audio.svg"
+    expected = {logo}
     names = {"asr-workspace", "tts-workspace", "job-history", "voice-clone", "video-reading", "audiobook"}
     for locale, readme in (("en-US", "README.md"), ("zh-CN", "README_CN.md")):
         images = [p for p in _relative_targets(ROOT / readme) if p.suffix == ".webp"]
         assert images[0] == asset_dir / locale / "video-reading.webp"
         assert set(images) == {asset_dir / locale / f"{name}.webp" for name in names} | {asset_dir / "api-docs.webp"}
+        text = (ROOT / readme).read_text(encoding="utf-8")
+        assert "docs/assets/readme/index.html" in text and "/archive/refs/heads/main.zip" in text
+        assert f'src="{prefix}{logo}"' in text
+        assert len(images) == 7
         for path in images:
+            original = path.relative_to(ROOT).as_posix()
+            expected.add(original)
+            assert f"]({prefix}{original})]({original})" in text
             assert path.stat().st_size < 500_000
             with Image.open(path) as image:
                 assert image.format == "WEBP" and image.width >= 1024
                 image.verify()
+    assert manifest["sha256"] == {
+        name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in expected
+    }
+    gallery = (asset_dir / "index.html").read_text(encoding="utf-8")
+    sources = re.findall(r'<img src="([^"]+)"', gallery)
+    assert len(sources) == 13
+    assert {asset_dir / src for src in sources} == {ROOT / name for name in expected - {logo}}
+    assert all(f'href="{src}"' in gallery for src in sources)
+    assert "https:" not in gallery and "http:" not in gallery and "<script" not in gallery.lower()
     social = asset_dir / "social-preview.png"
     assert social.stat().st_size < 1_000_000
     with Image.open(social) as preview:
@@ -327,8 +350,6 @@ def test_current_transcription_documentation_matches_public_entrypoints():
 
 
 def test_locale_objects_have_unique_keys() -> None:
-    import json
-
     def unique_object(pairs):
         value = {}
         for key, item in pairs:

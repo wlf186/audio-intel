@@ -9,14 +9,14 @@ import sys
 import zipfile
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
-from .document_images import placements
+from .book_art import Artwork, artwork, snapshot_images
 from .document_narration import KINDS, PREVIOUS_DEFAULT_KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges
 from .tts_text import legacy_split_text, split_text
 
@@ -102,7 +102,8 @@ def heading_extent(text, at, title):
 
 
 def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=(),
-                image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=(), breaks=(), verified_titles=None):
+                image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=(), breaks=(), verified_titles=None,
+                pdf_joins=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -119,7 +120,8 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                 if cursor == len(text) or (text[cursor] != char and
                         not (offset+cursor in scripts and text[cursor] == char.translate(SCRIPT_SOURCE))):
                     return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors,
-                                       image_text, note_links, display_moves, reflow, note_destinations, breaks, verified_titles)
+                                       image_text, note_links, display_moves, reflow, note_destinations, breaks, verified_titles,
+                                       pdf_joins)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -165,12 +167,19 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             ref_ends.add(end-offset)
     moved = defaultdict(list)
     removed = []
+    keep_breaks = set()
     for item in display_moves:
         start, end, at = (item[key]-offset for key in ('start', 'end', 'destination'))
         if 0 <= start < end <= len(text) and 0 <= at <= len(text) and skipped.covers(offset+start, offset+end):
             removed.append((start, end))
             moved[at].append((item['kind'], text[start:end]))
             cuts.update((start, end, at))
+        elif pdf_joins and 0 <= start < end <= len(text):
+            # Spoken page numbers (or a paragraph cut by length segmentation)
+            # remain visible in place. Never glue them to a neighboring word.
+            keep_breaks.update((start-1, end))
+    if keep_breaks:
+        pdf_joins = set(pdf_joins) - keep_breaks
     removed = OmittedRanges(sorted(removed))
     cuts.update(ref_starts)
     cuts.update(ref_ends)
@@ -223,7 +232,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         if reflow and not kinds and not closing:
             # Only unwrap prose continuations. Preserve indented code, lists,
             # displayed equations and lines separated by a paragraph boundary.
-            source = reflow_pdf_slice(text, a, b, breaks)
+            source = reflow_pdf_slice(text, a, b, breaks, pdf_joins)
         value = '' if hidden or a in removed else escape(''.join(source.split()) if 'url' in kinds else source)
         if at_cue:
             _,_,start,end = ranges[cue]
@@ -256,10 +265,14 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
     return ''.join(parts)
 
 
-def reflow_pdf_slice(text, start, end, breaks=()):
+def reflow_pdf_slice(text, start, end, breaks=(), pdf_joins=()):
     parts = []
     cursor = start
     for at in range(start, end):
+        if text[at] == '\n' and at in pdf_joins:
+            parts.append(text[cursor:at])
+            cursor = at+1
+            continue
         if text[at] != '\n' or at+1 in breaks or not 0 < at < len(text)-1:
             continue
         before = text[text.rfind('\n', 0, at)+1:at]
@@ -284,30 +297,35 @@ def _duration(section: dict) -> float | None:
 
 
 class Book:
-    def __init__(self, job, root, files, section_id=None, limits=(5_000_000, 256*1024**2)):
+    def __init__(self, job, root, files, section_id=None, limits=(5_000_000, 256*1024**2),
+                 *, sections=None, include_read_only=True):
+        self.root = root
+        self.limits = limits
+        self.text_hash = job['request']['document']['text_hash']
         self.id = job['id']
         self.title = job['request']['document']['title']
         self.text = (root/'input/document.txt').read_text(encoding='utf-8')
-        if hashlib.sha256(self.text.encode()).hexdigest() != job['request']['document']['text_hash']:
+        if hashlib.sha256(self.text.encode()).hexdigest() != self.text_hash:
             raise ValueError('Document snapshot checksum mismatch')
         self.manifest = json.loads((root/'input/document.json').read_text(encoding='utf-8'))
         self.is_pdf = self.manifest.get('source_format') == 'pdf' or (root/'input/document-source.pdf').exists()
         self.artifacts = {a['name']:a for a in job['result']['artifacts']}
-        self.sections = [s for s in job['result']['document']['sections'] if not section_id or s['id']==section_id]
+        all_sections = job['result']['document']['sections']
+        self.sections = all_sections if sections is None else sections
+        if section_id:
+            self.sections = [s for s in all_sections if s['id'] == section_id]
         self.paths = dict(files)
         self.source = {s['id']:s for s in self.manifest['sections']}
-        self.read_only_sections = [] if section_id else self.manifest.get('read_only_sections', [])
+        references = self.manifest.get('read_only_sections', [])
+        self.read_only_count = len(references)
+        self.read_only_sections = references if include_read_only and not section_id else []
+        self.reading_id = self.id
+        if not section_id and (len(self.sections) != len(all_sections) or (references and not include_read_only)):
+            # Editions with different contents must never overwrite the original resume record.
+            edition = json.dumps([[s['id'] for s in self.sections], bool(self.read_only_sections)])
+            self.reading_id += ':selection:' + hashlib.sha256(edition.encode()).hexdigest()[:24]
         self.index_dir = root / 'reading'
-        self.images = []
-        self.image_path = None
-        for candidate in (self.index_dir / 'document-images.zip', root / 'input/document-images.zip'):
-            try:
-                with zipfile.ZipFile(candidate) as bundle:
-                    self.images = placements(bundle, job['request']['document']['text_hash'], len(self.text))
-                self.image_path = candidate
-                break
-            except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
-                continue
+        self.image_path, self.images = snapshot_images(root, self.text_hash, len(self.text))
         options = self.manifest.get('narration_options')
         if options:
             options = NarrationOptions.model_validate({'skip_kinds': PREVIOUS_DEFAULT_KINDS, **options})
@@ -316,7 +334,7 @@ class Book:
         annotations = self.manifest.get('annotations', [])
         inline_styles = self.manifest.get('inline_styles', [])
         self.replace_directory = False
-        self.display_moves = []
+        self.display_moves = self.manifest.get('display_moves', [])
         recovered_path = self.index_dir / 'document-presentation.json'
         recovered = None
         try:
@@ -366,9 +384,14 @@ class Book:
         self.note_links = [(a['start'], a['end'], a['target_start'], a['target_end']) for a in annotations
                            if type(a.get('target_start')) is int and type(a.get('target_end')) is int
                            and 0 <= a['target_start'] < a['target_end'] <= len(self.text)]
+        self.source_links = {a['start'] for a in annotations if a.get('reason') in
+                             ('linked_source_entry', 'numbered_source_entry')}
         self.annotations = sorted({(a['start'], a['end'], a['kind']) for a in [*annotations, *inline_styles]
                                   if a['kind'] in (*KINDS, *INLINE_TAGS)})
 
+    @cached_property
+    def cover(self) -> Artwork | None:
+        return artwork(self.root, self.text_hash, self.limits, self.image_path, self.images)
 
     def html(self, sections, *, online=False, single=False, compact=False, locale='zh-CN', metadata_only=False,
              reading_only=False):
@@ -436,18 +459,38 @@ class Book:
         info = localize(f'<small>{len(sections)} 段 · {total or "—"}</small>'
                         f'<small class="book-provenance" title="{escape(revision or "")}">{detail}</small>', locale)
         reference_class = ' class="reference-material"' if reading_only else ''
+        cover = None if single or reading_only else self.cover
+        icon = ''
+        if cover:
+            icon = ('<link rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,'
+                    + base64.b64encode(cover.icon).decode('ascii') + '">')
         if reading_only:
             header = f'<nav aria-label="{localize("章节目录", locale)}">'
             info = ''
         yield (f'<!doctype html><html lang="{locale}"><meta charset="utf-8">'
                '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
                f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
-               f'<title>{escape(title)}</title><style>{css}</style>'
-               f'<body{reference_class} data-book="{escape(self.id)}" data-single="{int(single)}">'
-               f'{header}{nav}</nav><main>{heading}{masthead}{info}').encode()
+               f'<title>{escape(title)}</title>{icon}<style>{css}</style>'
+               f'<body{reference_class} data-book="{escape(self.reading_id)}" data-single="{int(single)}">'
+               f'{header}{nav}</nav><main>').encode()
+        if cover:
+            zoom = 'Zoom cover' if locale == 'en' else '放大封面'
+            alt = 'Book cover' if locale == 'en' else '书籍封面'
+            yield (f'<button class="image-zoom cover" aria-label="{zoom}">'
+                   f'<img class="book-image" id="book-cover" alt="{alt}" '
+                   f'width="{cover.width}" height="{cover.height}" src="data:{cover.mime};base64,').encode()
+            if not metadata_only:
+                for at in range(0, len(cover.data), 3*65536):
+                    yield base64.b64encode(cover.data[at:at+3*65536])
+            yield b'"></button>'
+        yield (heading + masthead + info).encode()
         modern_pdf = self.is_pdf and self.manifest.get('extraction_version', 0) >= 9
         breaks = [b['offset'] for b in self.manifest.get('boundaries', [])] if modern_pdf else []
+        joins = self.manifest.get('pdf_joins', [])
         published = [(source['start'], source['end']) for source, _, _ in entries]
+        # Omitted reference chapters must not reappear as appended source excerpts.
+        note_links = [link for link in self.note_links if link[0] not in self.source_links
+                      or any(a <= link[2] < b for a, b in published)]
         external_notes = set()
         for source, i, s in entries:
             playable = i is not None
@@ -480,12 +523,15 @@ class Book:
                             chapter_heading = True
             if chapter_heading:
                 heads.append((low if 0 in verified else low + text.index(s['title']), s['title']))
-            images = [image for image in self.images
-                      if low <= image['offset'] < high or high == len(self.text) == image['offset']]
+            images = [image for j, image in enumerate(self.images)
+                      if (not cover or j != cover.placement) and
+                      (low <= image['offset'] < high or high == len(self.text) == image['offset'])]
             image_text = [(a,b,f'image-{picture_key}-{j}') for j,image in enumerate(images)
                           for a,b in image.get('text_ranges', [])]
-            links = [(a,b,c,d) for a,b,c,d in self.note_links if low <= a < b <= high]
-            anchors.extend((c, f'note-{c}') for c in {c for _,_,c,_ in self.note_links if low <= c < high}
+            if cover and cover.placement is not None:
+                image_text.extend((a, b, 'book-cover') for a, b in self.images[cover.placement].get('text_ranges', []))
+            links = [(a,b,c,d) for a,b,c,d in note_links if low <= a < b <= high]
+            anchors.extend((c, f'note-{c}') for c in {c for _,_,c,_ in note_links if low <= c < high}
                            if not any(a == c and k == 'note_body' for a,_,k in self.annotations))
             body = marked_text(text,low,chunks,times,s.get('sample_rate', 1),self.skips,(),heads,
                                [image['offset']-low for image in images],
@@ -493,6 +539,7 @@ class Book:
                                [(a,b,c) for a,b,c,_ in links], self.display_moves,
                                reflow=self.is_pdf, verified_titles=verified,
                                breaks={p-low for p in breaks[bisect_right(breaks, low):bisect_right(breaks, high)]},
+                               pdf_joins={p-low for p in joins[bisect_right(joins, low):bisect_right(joins, high)]},
                                note_destinations={c for _,_,c,_ in self.note_links if low <= c < high})
             for _,_,c,d in links:
                 if c not in external_notes and not any(a <= c < b for a,b in published):
@@ -533,9 +580,14 @@ class Book:
                         yield (opener + f'<img class="book-image" id="image-{picture_key}-{j}" loading="lazy" decoding="async" alt="{escape(alt)}" '
                                f'width="{item["width"]}" height="{item["height"]}" src="data:image/{mime};base64,').encode()
                         if not metadata_only:
-                            with bundle.open(item['name']) as image:
-                                while block := image.read(3 * 65536):
-                                    yield base64.b64encode(block)
+                            # A corrupt optional illustration (including an old
+                            # jacket still in the text) must not truncate audio.
+                            try:
+                                with bundle.open(item['name']) as image:
+                                    while block := image.read(3 * 65536):
+                                        yield base64.b64encode(block)
+                            except (zipfile.BadZipFile, EOFError):
+                                pass
                         yield b'">' if reading_only else b'"></button>'
                     yield parts[-1].encode()
             else:
@@ -662,27 +714,48 @@ class Book:
             return f' · p. {pages}' if locale == 'en' else f' · 第 {pages} 页'
         return f' · Section {index+1}' if locale == 'en' else f' · 第 {index+1} 段'
 
-    def estimate(self, *, locale='zh-CN'):
+    def estimate(self, *, locale='zh-CN', include_zip=True):
         def b64(size):
             return (size + 2)//3*4
 
-        def images(sources):
-            if not self.images:
-                return 0
-            ranges = [(s['start'], s['end']) for s in sources]
+        art = self.cover
+        sources = [self.source[s['id']] for s in self.sections] + self.read_only_sections
+        image_bytes = moved_bytes = 0
+        if self.images:
+            ranges = sorted((s['start'], s['end']) for s in sources)
+            starts = [a for a, _ in ranges]
             with zipfile.ZipFile(self.image_path) as archive:
-                return sum(b64(archive.getinfo(image['name']).file_size) for image in self.images
-                           if any(a <= image['offset'] < b or b == len(self.text) == image['offset'] for a,b in ranges))
+                for i, image in enumerate(self.images):
+                    at = image['offset']
+                    part = bisect_right(starts, at)-1
+                    if part < 0:
+                        continue
+                    end = ranges[part][1]
+                    if not (at < end or at == end == len(self.text)):
+                        continue
+                    size = b64(archive.getinfo(image['name']).file_size)
+                    image_bytes += size
+                    if art and i == art.placement:
+                        moved_bytes = size
 
-        original = sum(b64(path.stat().st_size) + 84 for path in self.paths.values())
-        compact = sum(b64(round(duration*4000) + 1024 if (duration := _duration(s))
-                          else self.paths[s['artifact_name']].stat().st_size) + 84 for s in self.sections)
-        sources = [self.source[s['id']] for s in self.sections]
-        overhead = images(sources + self.read_only_sections) + sum(len(chunk) for chunk in self.html(self.sections, locale=locale, metadata_only=True))
-        zip_overhead = sum(sum(len(chunk) for chunk in self.html([s], single=True, locale=locale, metadata_only=True))
-                           + images([self.source[s['id']]]) + 240 + 2*len(s['artifact_name'].encode()) for s in self.sections)
-        if self.read_only_sections:
-            zip_overhead += (sum(len(chunk) for chunk in self.html([], locale=locale, metadata_only=True, reading_only=True))
-                             + images(self.read_only_sections) + 240 + 2*len(REFERENCE_FILENAME))
-        return {'original_bytes': original+overhead, 'compact_bytes': compact+overhead,
-                'chapters_bytes': original+zip_overhead}
+        sizes = [self.paths[s['artifact_name']].stat().st_size for s in self.sections]
+        compact_sizes = [round(d*4000) if (d := _duration(s)) else size
+                         for s, size in zip(self.sections, sizes)]
+        original = sum(b64(size) + 84 for size in sizes)
+        compact = sum(b64(size+1024) + 84 for size in compact_sizes)
+        overhead = image_bytes - moved_bytes + (b64(len(art.data)) if art else 0)
+        overhead += sum(map(len, self.html(self.sections, locale=locale, metadata_only=True)))
+        apic = len(art.jpeg) + 24 if art else 0
+        estimates = {
+            'original_bytes': original+overhead, 'compact_bytes': compact+overhead,
+            'mp3_original_bytes': sum(sizes) + apic, 'mp3_compact_bytes': sum(compact_sizes) + apic,
+            'read_only_count': self.read_only_count, 'has_cover': art is not None,
+        }
+        if include_zip:
+            zip_overhead = sum(sum(map(len, self.html([s], single=True, locale=locale, metadata_only=True)))
+                               + 240 + 2*len(s['artifact_name'].encode()) for s in self.sections)
+            if self.read_only_sections:
+                zip_overhead += (sum(map(len, self.html([], locale=locale, metadata_only=True, reading_only=True)))
+                                 + 240 + 2*len(REFERENCE_FILENAME))
+            estimates['chapters_bytes'] = original + image_bytes + zip_overhead
+        return estimates

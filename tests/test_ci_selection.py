@@ -75,3 +75,28 @@ def test_partial_files_do_not_inherit_stress_test_cost():
     assert selected_weights(weights, ['book.py::x', 'book.py::y', 'api.py']) == {
         'book.py': 2., 'api.py': 68.,
     }
+
+
+def test_release_and_ordinary_routing_use_same_version_diff(monkeypatch):
+    from scripts import release_preflight
+
+    files = ['frontend/package.json', 'audio_intel/version.py', 'docs/UPGRADE.md']
+    monkeypatch.setattr(selection, 'changes', lambda base: files)
+    rows = {'base:frontend/package.json': '{"version":"1.0.0","dependencies":{}}',
+            'HEAD:frontend/package.json': '{"version":"1.0.1","dependencies":{}}',
+            'base:audio_intel/version.py': 'RELEASE_VERSION = "1.0.0"',
+            'HEAD:audio_intel/version.py': 'RELEASE_VERSION = "1.0.1"'}
+    monkeypatch.setattr(selection, 'git', lambda _, target: rows[target])
+
+    def check(route):
+        assert selection.candidate('base')['route'] == route
+        assert release_preflight.selection(files, selection.version_edits('base', files))['route'] == route
+
+    check('direct')
+    files.append('audio_intel/assets/audiobook/book.js')
+    check('quick')
+    rows['HEAD:frontend/package.json'] = '{"version":"1.0.1","dependencies":{"new":"1"}}'
+    check('full')
+    rows['HEAD:frontend/package.json'] = rows['base:frontend/package.json']
+    rows['HEAD:audio_intel/version.py'] += '\nother = True'
+    check('full')

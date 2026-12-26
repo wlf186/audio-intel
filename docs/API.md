@@ -628,6 +628,7 @@ Verified PDF contents destinations and EPUB chapter links can supply automatic s
 
 - `GET /api/v1/tts/document-imports` accepts `q` for a case-insensitive filename substring, `state` for an import state, and `suffix` for a format such as `.epub`. Filters apply before `offset` and `limit`.
 - `GET /api/v1/tts/document-imports/{identifier}/text` uses zero-based Unicode code-point offsets into the canonical text. With `semantic=true`, `limit` is the target length and `stop` is an optional exclusive end offset, such as a section's `end`. The window prefers paragraph, page and note boundaries, and may be shorter or longer than the target. It ends at or before `stop`, the end of the document, or 20,000 code points from `start`, whichever comes first. For the next request, add the returned `start` to the Unicode code-point length of the returned `text`.
+- PDF v10 may return `pdf_joins`, absolute Unicode code-point positions of newlines in the current window that can be omitted in continuous reading. Keep original coordinates for raw text and corrections. This field can be null for older imports and other formats. 查看 PDF 连续阅读时，减去窗口的 `start` 即可得到可省略换行符在当前窗口中的位置。原文与范围纠正仍使用原始坐标。
 - The text response includes `pages` with PDF physical page numbers and half-open text ranges, `inline_styles` for formula scripts, and `images` with placement offsets and authenticated URLs. Fetch each returned URL as supplied. `GET /api/v1/tts/document-imports/{identifier}/images/{name}` requires its `revision` query parameter.
 - `GET /api/v1/tts/document-imports/{identifier}/locations` accepts `q` and `kind=text`, `heading` or `page`. It returns up to 30 items with an `offset`, `label` and optional physical `page`. Page queries use a PDF's physical page number, starting at 1. Send the current `analysis_revision`, when provided, as `revision` on text or location requests. A stale revision returns 409. Refresh the preview and fetch fresh coordinates and image URLs.
 - Preview includes `extraction_version`, grouped `diagnostics` and a `content_hash` for each section. Use `preview_revision` and the current section IDs for submission.
@@ -649,7 +650,7 @@ ZIP and complete MP3 downloads are streamed without stored exports. Handle 401/4
 
 For a successful document job, send an authenticated GET to `/api/v1/jobs/{job_id}/document/download`. The `complete` and `html_complete` modes accept `quality=compact` for streamed 32 kbps audio. The default is `original`.
 
-HTML readers accept `locale=zh-CN` (default) or `locale=en` for the controls. Book text carries its own language. For a successful document job, the authenticated `GET /api/v1/jobs/{job_id}/document/estimate` accepts the same locale. It returns estimated bytes for original whole-book HTML (`original_bytes`), compact whole-book HTML (`compact_bytes`) and the chapter HTML ZIP (`chapters_bytes`). The estimates include reader assets, text, base64 audio, embedded images and relevant ZIP headers. Use them to compare download options. Compact MP3 frame padding can change the final size.
+HTML readers accept `locale=zh-CN` (default) or `locale=en` for the controls. Book text carries its own language. The authenticated `GET /api/v1/jobs/{job_id}/document/estimate` accepts the same locale and estimates the full job. See [download selections and estimates](#选段下载--download-selected-sections) for the response fields.
 
 | Required mode | Response |
 |---|---|
@@ -660,13 +661,13 @@ HTML readers accept `locale=zh-CN` (default) or `locale=en` for the controls. Bo
 | `html_sections` | ZIP containing independent chapter HTML files with embedded audio |
 | `html_section` | Standalone chapter HTML. Supply `section_id` from `result.document.sections[].id` |
 
-When a new job includes all speakable sections, `reader` and `html_complete` keep fully skipped bibliography and index sections as read-only material in source order. `html_sections` includes that material in a separate `reference-material.html` entry when present. Partial-book and single-chapter exports retain the content within their selected ranges. Read-only material contributes to the HTML size estimates. The audio section IDs and MP3 archive continue to describe the synthesized tracks.
+When the synthesis job includes all speakable sections, its snapshot can retain fully skipped bibliography and index sections as read-only material. The online reader and whole-book HTML include that material in source order by default. The chapter HTML ZIP includes a separate `reference-material.html` entry when present. Single chapters keep material within their own ranges. Read-only sections have no audio tracks.
 
 整本文档下载支持 `quality=original`（默认）和 `quality=compact`。轻量版仅用于 `mode=complete` 和 `mode=html_complete`，下载时从已有章节流式编码为 32 kbps 单声道 MP3。每次下载独立转码，服务器无需存储副本。历史任务也可使用。
 
 Completed document jobs can be downloaded again for the current HTML reader, including font size and playback speed controls. For a compact whole-book MP3 or offline HTML, add `quality=compact` to the download URL.
 
-The online reader and HTML downloads embed retained EPUB and PDF illustrations at their saved text positions. Individual chapters include their own illustrations. The audio response modes keep the existing narration and file formats. Historical jobs can acquire illustrations through the [optional stopped-service backfill](DOCUMENT_TTS.md#有声书-html) when their saved source matches the historical text.
+When an EPUB or PDF cover can be identified reliably, the online reader and whole-book HTML place it before the title and embed a small browser tab icon. Both whole-book MP3 qualities include it as ID3v2.3 front cover art (APIC). Excluding the preface leaves the cover intact. If no reliable cover is available, HTML starts with the title and the MP3 omits the artwork. Individual chapters and ZIP archives retain their original scope. Historical jobs can acquire other illustrations through the [optional stopped-service backfill](DOCUMENT_TTS.md#有声书-html) when their saved source matches the historical text.
 
 Set `BASE_URL`, `JOB_ID` and `SECTION_ID` to the server, completed job and chapter.
 
@@ -676,7 +677,47 @@ curl --fail -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" "$BASE_URL/api/v1/jo
 curl --fail -G -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" "$BASE_URL/api/v1/jobs/$JOB_ID/document/download" --data-urlencode mode=html_section --data-urlencode "section_id=$SECTION_ID" -o chapter.html
 ```
 
-A missing or misplaced `section_id` returns 422. An unknown section returns 404. The inline reader depends on the job, while downloaded HTML remains usable after deletion. See [Document TTS](DOCUMENT_TTS.md#有声书-html).
+For GET downloads, a missing or misplaced `section_id` returns 422. An unknown section returns 404. The inline reader depends on the job, while downloaded HTML remains usable after deletion. See [Document TTS](DOCUMENT_TTS.md#有声书-html).
+
+### 选段下载 / Download selected sections
+
+从成功任务的 `result.document.sections[].id` 选择要合并的分段。用同一份表单先估算、再下载。每个 `section_ids` 字段提交一个分段 ID，可选不连续的分段，服务端按原书顺序合并。保留至少一个已合成分段。默认保留任务快照中的「仅阅读」资料，下载 HTML 时可传 `include_read_only=false` 排除。整本 MP3 不接受该字段。分段选择仅影响本次导出，原任务、在线阅读和分段 ZIP 范围不变。
+
+两项 POST 都使用 `application/x-www-form-urlencoded`，支持 Bearer 或同源浏览器会话，无需 `Idempotency-Key`。表单超过 1 MiB 返回 413，空选、重复 ID、未知 ID 或不适用的参数组合返回 422。GET 估算全书和分章 HTML ZIP，POST 只估算这次选择的整本 HTML 和 MP3。
+
+Use a Bearer token or a same-origin browser session. Both POST requests use `application/x-www-form-urlencoded` and require no `Idempotency-Key`. Supply one or more unique `section_ids` from the successful job's `result.document.sections[].id`, repeating the form field for each ID. The server combines them in book order, even if the form order differs. Both endpoints accept the query parameter `locale=zh-CN` (default) or `locale=en`.
+
+| Request | Parameters |
+|---|---|
+| `POST /api/v1/jobs/{job_id}/document/estimate` | Send the selected IDs and optional `include_read_only` boolean (default `true`) in the form. |
+| `POST /api/v1/jobs/{job_id}/document/download` | Set `mode=complete` or `mode=html_complete` and optional `quality=original` (default) or `quality=compact` in the query. Send the selected IDs in the form. Only `html_complete` accepts `include_read_only`, defaulting to `true`. |
+
+Both estimate methods return approximate byte counts for whole-book HTML (`original_bytes`, `compact_bytes`) and MP3 (`mp3_original_bytes`, `mp3_compact_bytes`), plus `has_cover` and the job's available `read_only_count`. GET also returns `chapters_bytes` for the full chapter HTML ZIP. POST estimates only the requested edition. HTML estimates account for the reader, text, embedded audio and images. Encoding and frame padding can change the final size.
+
+An empty selection, duplicate or unknown ID, or incompatible mode or form field returns 422. A form body over 1 MiB returns 413. Downloading a selection reuses existing audio without changing the job.
+
+以下示例使用已有的成功任务，从至少三段音频中取第一段和第三段。先估算文件大小，再下载不含仅阅读资料的轻量版 HTML 和相同选段的原版 MP3。
+
+This Bash example needs `jq`, `BASE_URL`, `AUDIO_INTEL_API_KEY` and the `JOB_ID` of a successful document job with at least three audio sections. It picks the first and third tracks, estimates and downloads compact HTML without read-only material, and downloads the same tracks as an original-quality MP3.
+
+```bash
+(
+  set -eu
+  job="${BASE_URL%/}/api/v1/jobs/$JOB_ID"
+  auth=(-H "Authorization: Bearer $AUDIO_INTEL_API_KEY")
+  ids=$(curl -fsS "${auth[@]}" "$job" | jq -er '
+    select(.state == "succeeded") | .result.document.sections |
+    select(length >= 3) | [.[0].id, .[2].id] | @tsv')
+  IFS=$'\t' read -r first third <<< "$ids"
+  form=(--data-urlencode "section_ids=$first" --data-urlencode "section_ids=$third")
+  curl -fsS "${auth[@]}" "${form[@]}" --data-urlencode include_read_only=false \
+    "$job/document/estimate?locale=en"
+  curl -fsS "${auth[@]}" "${form[@]}" --data-urlencode include_read_only=false \
+    "$job/document/download?mode=html_complete&quality=compact&locale=en" -o selected.html
+  curl -fsS "${auth[@]}" "${form[@]}" \
+    "$job/document/download?mode=complete&quality=original" -o selected.mp3
+)
+```
 
 ### 音频波形 / Audio waveforms
 

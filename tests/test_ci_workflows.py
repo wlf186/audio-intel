@@ -63,7 +63,21 @@ def test_full_checks_remain_on_main_and_tags_with_distinct_reports(platform):
         assert "if" not in job
         assert "--grep" not in check["run"] and "--shard" not in check["run"]
         if kind == "browser":
-            assert "matrix" not in job.get("strategy", {})
+            matrix = job["strategy"]["matrix"]["group"]
+            assert job["strategy"]["fail-fast"] is False
+            assert "--group ${{ matrix.group }}" in check["run"]
+            assert f"vars.CI_{platform.upper()}_BROWSER_SHARDS == '2'" in matrix
+            assert "github.ref_type == 'tag'" in matrix and "refs/heads/ci/quick/" in matrix
+            assert "inputs.stability_check" in matrix and "ci/stability/" in matrix
+            assert "inputs.compare_browser" in matrix and matrix.endswith("""|| '["all"]') }}""")
+            assert workflow["on"]["workflow_dispatch"]["inputs"]["compare_browser"]["default"] is False
+            gate = workflow["jobs"][platform]
+            coverage = next(s for s in gate["steps"] if s.get("name") == "Verify exact browser coverage")
+            assert coverage["if"] == "env.BROWSER_MODE != '1'"
+            assert "ci_tests.py merge-browser" in coverage["run"]
+            assert f"vars.CI_{platform.upper()}_BROWSER_SHARDS" in gate["env"]["BROWSER_MODE"]
+            assert all("${{ matrix.group }}" in s["with"]["name"] for s in job["steps"]
+                       if s.get("uses", "").startswith("actions/upload-artifact@"))
         artifacts.extend(step["with"]["name"] for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
     assert len(artifacts) == len(set(artifacts)) == 4
 

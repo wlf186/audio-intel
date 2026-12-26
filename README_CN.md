@@ -1,4 +1,4 @@
-<p align="center"><img src="frontend/public/sandevistan-audio.svg" width="76" alt=""></p>
+<p align="center"><img src="https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/frontend/public/sandevistan-audio.svg" width="76" alt="Sandevistan Audio"></p>
 
 <h1 align="center">Sandevistan Audio</h1>
 
@@ -27,9 +27,11 @@
 
 <a name="界面预览"></a>
 
-[![山间观月课的图文转写，按时间对应幻灯片和师生对话，可点击时间轴回听](docs/assets/readme/zh-CN/video-reading.webp)](docs/VIDEO_TRANSCRIPTION.md)
+图片未显示？[查看原图](docs/assets/readme/zh-CN) · [下载源码 ZIP](https://github.com/wlf186/audio-intel/archive/refs/heads/main.zip)，解压后打开 `docs/assets/readme/index.html` 浏览离线图册。
 
-*选中画面就能回到对应的讨论，还可把图片和文字一起导出为 Word 或离线 HTML。本文截图使用虚构素材和模拟语音处理结果。*
+[![山间观月课的图文转写，按时间对应幻灯片和师生对话，可点击时间轴回听](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/video-reading.webp)](docs/assets/readme/zh-CN/video-reading.webp)
+
+*[视频图文转写](docs/VIDEO_TRANSCRIPTION.md)中，选中画面就能回到对应的讨论，还可把图片和文字一起导出为 Word 或离线 HTML。本文截图使用虚构素材和模拟语音处理结果。*
 
 <a name="典型用途"></a>
 
@@ -42,24 +44,24 @@
 | [电子书或办公文档](docs/DOCUMENT_TTS.md) | 导入 EPUB、文本型 PDF、DOCX、XLSX、PPTX、Markdown 或 TXT，预览并选择章节，中断后可复用已合成章节。下载带专辑标签的 MP3 或 [HTML 有声书](docs/DOCUMENT_TTS.md#有声书-html)，支持离线播放、全文搜索、断点续听和保留 EPUB/PDF 插图。 |
 | [一段文字和一个声音](docs/QUICKSTART.md#再试一个场景) | 选择预置音色，经本人同意后用录音或声纹样本克隆声音，或用 1.7B VoiceDesign 描述想要的音色。可保存为 WAV、FLAC 或 MP3。 |
 
-**离线有声书** · 按目录选章，跟随高亮文字阅读，下次打开可从上次停下的地方继续听。
+**[离线有声书](docs/DOCUMENT_TTS.md#有声书-html)** · 按目录选章，跟随高亮文字阅读，下次打开可从上次停下的地方继续听。
 
-[![《湖对岸的灯火》离线有声书，包含章节目录、插图、段落高亮和续听控件](docs/assets/readme/zh-CN/audiobook.webp)](docs/DOCUMENT_TTS.md#有声书-html)
+[![《湖对岸的灯火》离线有声书，包含章节目录、插图、段落高亮和续听控件](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/audiobook.webp)](docs/assets/readme/zh-CN/audiobook.webp)
 
 <details>
 <summary>展开查看会议转写、声音克隆、合成试听和任务记录</summary>
 
 [声纹库和热词](docs/LIBRARY.md)帮助识别常见发言人及专业词汇。可以[单独修正一份转写中的姓名](docs/API.md#asr-speaker-names-and-notes)，其他历史任务不受影响。
 
-![两人对话的姓名、时间戳和分段回听](docs/assets/readme/zh-CN/asr-workspace.webp)
+[![两人对话的姓名、时间戳和分段回听](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/asr-workspace.webp)](docs/assets/readme/zh-CN/asr-workspace.webp)
 
 克隆前可对照参考音频校正识别文本。声纹库样本支持[选择 3–30 秒参考区间](docs/API.md#manual-voiceprint-reference-ranges)。
 
-![一次性声音克隆，显示参考音频和可编辑的识别文本](docs/assets/readme/zh-CN/voice-clone.webp)
+[![一次性声音克隆，显示参考音频和可编辑的识别文本](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/voice-clone.webp)](docs/assets/readme/zh-CN/voice-clone.webp)
 
-![语音合成结果，含波形、试听和 WAV 下载](docs/assets/readme/zh-CN/tts-workspace.webp)
+[![语音合成结果，含波形、试听和 WAV 下载](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/tts-workspace.webp)](docs/assets/readme/zh-CN/tts-workspace.webp)
 
-![任务记录，显示状态、耗时和存储占用](docs/assets/readme/zh-CN/job-history.webp)
+[![任务记录，显示状态、耗时和存储占用](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/job-history.webp)](docs/assets/readme/zh-CN/job-history.webp)
 
 </details>
 
@@ -105,7 +107,7 @@ Windows CI 覆盖服务启停和模拟任务。Windows GPU 真实模型推理、
 
 打开[本机 Swagger](http://127.0.0.1:20810/docs) 或访问服务的 `/openapi.json`。Swagger 资源随项目提供。启用鉴权后，客户端发送 `Authorization: Bearer <key>`。服务端 `.env` 不会将配置传回客户端终端。
 
-![本地 Swagger 中的快速开始](docs/assets/readme/api-docs.webp)
+[![本地 Swagger 中的快速开始](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/api-docs.webp)](docs/assets/readme/api-docs.webp)
 
 </details>
 

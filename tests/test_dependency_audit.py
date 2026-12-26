@@ -117,7 +117,7 @@ def test_exception_is_bound_to_version_date_and_exact_advisory():
         audit.apply_exceptions([], {"pkg": "1"}, [])
 
 
-def test_weekly_security_and_monthly_functional_workflows():
+def test_daily_security_and_monthly_functional_workflows():
     root = Path(__file__).resolve().parents[1]
     security = yaml.safe_load(
         (root / ".github/workflows/dependency-security.yml").read_text(encoding="utf-8")
@@ -125,7 +125,7 @@ def test_weekly_security_and_monthly_functional_workflows():
     linux = yaml.safe_load(
         (root / ".github/workflows/linux.yml").read_text(encoding="utf-8")
     )
-    assert security["on"]["schedule"] == [{"cron": "23 4 * * 1"}]
+    assert security["on"]["schedule"] == [{"cron": "23 4 * * *"}]
     assert "workflow_call" in security["on"] and "workflow_dispatch" in security["on"]
     assert linux["on"]["schedule"] == [{"cron": "43 4 1 * *"}]
     assert set(linux["jobs"]["linux"]["needs"]) == {"backend", "browser", "security"}

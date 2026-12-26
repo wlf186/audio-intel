@@ -19,7 +19,9 @@ API_DESCRIPTION = r"""
 
 New previews accept a `narration_options` JSON object and document submissions accept the same options as a JSON form string. High-confidence page numbers, note references, note bodies, repeated running headers/footers contents locators and visible URLs recognized in v3 analyses are skipped by default while retained in the annotated source preview. Ordinary numbers and bibliography entries remain. Natural pauses add 350/700 ms at paragraphs/chapters; ordinary chunks retain 180 ms. API-only range overrides use Unicode code-point offsets, not UTF-16 or byte offsets, and require the current analysis revision. Options are part of preview identity and idempotency. Capability discovery publishes categories and defaults; text windows return annotations and boundaries.
 
-PDF 解析 v9 按视觉行识别标题和分离的日期、编号与目录页码。预览 `diagnostics` 提供待核对页码。已确认的书末出处沿用 `bibliography` 跳读选项。PDF v9 groups fragmented titles and aligned list labels. Review uncertain pages in preview diagnostics. Verified source sections follow the bibliography preference.
+PDF 解析 v10 按行配对分离的日期、编号和跳转页码。已确认的出处、引注和导读定位分别沿用 `bibliography`、`note_reference`、`toc_locator`。预览 `diagnostics` 列出待核对页码，正文接口的 `pdf_joins` 是当前窗口中可在连续阅读时省略的换行符的绝对 Unicode 码点位置。旧版或其他格式可为 null。
+
+PDF v10 pairs detached labels, dates and linked locators. Source sections, references and page links honor the existing narration options. Review uncertain pages in preview diagnostics. The text endpoint returns optional `pdf_joins` for continuous reading. These are absolute code-point offsets of soft newlines in this window. Keep raw text and offsets unchanged.
 
 旧导入可通过 `POST /api/v1/tts/document-imports/{identifier}/reanalyze`（必需 `Idempotency-Key`）显式重新分析，失败保留旧解析。新任务快照固定处理结果；旧任务、重试检查点和历史音频不自动改写。
 

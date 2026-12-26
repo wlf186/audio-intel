@@ -2,6 +2,7 @@
 
 Example: .runtime/api/bin/python scripts/tts_document.py manuscript.epub --device gpu
 Office preview: .runtime/api/bin/python scripts/tts_document.py data.xlsx --preview-only
+Existing job: .runtime/api/bin/python scripts/tts_document.py --job-id JOB --download-mode html_complete --download-section-id ID --output selected.html
 Supported: EPUB, TXT, Markdown, text PDF, DOCX, XLSX, PPTX.
 Downloads are streamed to the client; no server-side full export is created.
 """
@@ -20,6 +21,34 @@ from urllib.parse import quote
 import httpx
 
 
+def download(client: httpx.Client, job: dict, args: argparse.Namespace) -> None:
+    sections = job["result"]["document"]["sections"]
+    params = {"quality": args.quality, "mode": args.download_mode}
+    if args.download_mode == "html_section":
+        params["section_id"] = args.section_id or sections[0]["id"]
+    form = {}
+    if args.download_section_id or args.omit_read_only:
+        form["section_ids"] = args.download_section_id or [s["id"] for s in sections]
+        if args.omit_read_only:
+            form["include_read_only"] = "false"
+    endpoint = f"/api/v1/jobs/{quote(job['id'], safe='')}/document/download"
+    with client.stream("POST" if form else "GET", endpoint, params=params, data=form or None) as response:
+        response.raise_for_status()
+        with args.output.open("wb") as target:
+            for chunk in response.iter_bytes(256 * 1024):
+                target.write(chunk)
+    if args.inspect_tags and args.download_mode in {"sections", "complete"}:
+        import av
+        import zipfile
+        if args.download_mode == "sections":
+            with zipfile.ZipFile(args.output) as archive:
+                with archive.open(archive.namelist()[0]) as handle, av.open(handle) as audio:
+                    print(json.dumps(dict(audio.metadata), ensure_ascii=False, indent=2))
+        else:
+            with av.open(str(args.output)) as audio:
+                print(json.dumps(dict(audio.metadata), ensure_ascii=False, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("document", type=Path, nargs="?")
@@ -28,6 +57,9 @@ def main() -> None:
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--retry-parse", action="store_true", help="Explicitly retry a failed retained import")
     parser.add_argument("--section-id", help="Section for html_section (defaults to the first selected section)")
+    parser.add_argument("--job-id", help="Download an existing successful document job without synthesizing")
+    parser.add_argument("--download-section-id", action="append", help="Repeat for the sections to merge from --job-id")
+    parser.add_argument("--omit-read-only", action="store_true", help="Exclude reference-only material from html_complete")
     parser.add_argument("--quality", choices=("original", "compact"), default="original")
     parser.add_argument("--download-mode", choices=("sections", "complete", "html_complete", "html_sections", "html_section"), default="sections")
     parser.add_argument("--base-url", default="http://127.0.0.1:20810")
@@ -50,6 +82,13 @@ def main() -> None:
     args = parser.parse_args()
     if args.quality == "compact" and args.download_mode not in {"complete", "html_complete"}:
         parser.error("Compact quality requires --download-mode complete or html_complete")
+    if args.job_id and (not args.output or any((args.document, args.import_id, args.list_imports, args.preview_only,
+                                                 args.retry_parse, args.reanalyze))):
+        parser.error("--job-id requires --output and cannot be combined with import or preview options")
+    if args.download_section_id and (not args.job_id or args.download_mode not in {"complete", "html_complete"}):
+        parser.error("--download-section-id requires --job-id and --download-mode complete or html_complete")
+    if args.omit_read_only and (not args.job_id or args.download_mode != "html_complete"):
+        parser.error("--omit-read-only requires --job-id and --download-mode html_complete")
     reference = {}
     if args.reference_start_seconds is not None or args.reference_end_seconds is not None:
         start, end = args.reference_start_seconds, args.reference_end_seconds
@@ -59,7 +98,7 @@ def main() -> None:
     voice = {"voice_mode":"voiceprint", "voiceprint_sample_id":args.voiceprint_sample_id, **reference} if args.voiceprint_sample_id else {"voice_mode":"preset", "speaker":args.speaker}
     if args.inspect_tags and (not args.output or args.preview_only or args.list_imports):
         parser.error("--inspect-tags requires --output and synthesis/download")
-    if not args.list_imports and bool(args.document) == bool(args.import_id):
+    if not args.list_imports and not args.job_id and bool(args.document) == bool(args.import_id):
         parser.error("Provide a document file or --import-id")
     narration = json.loads(args.narration_options.read_text(encoding="utf-8")) if args.narration_options else {}
     if args.no_skip: narration['skip_enabled'] = False
@@ -75,6 +114,12 @@ def main() -> None:
             response = client.get("/api/v1/tts/document-imports", params={"offset": args.offset, "limit": 20})
             response.raise_for_status()
             print(json.dumps(response.json(), ensure_ascii=False, indent=2))
+            return
+        if args.job_id:
+            job = read(f"/api/v1/jobs/{quote(args.job_id, safe='')}")
+            if job["state"] != "succeeded" or not job.get("result", {}).get("document"):
+                parser.error("Choose a successful document TTS job")
+            download(client, job, args)
             return
         if args.document:
             with args.document.open("rb") as source:
@@ -129,6 +174,9 @@ def main() -> None:
         for section in preview["sections"]:
             print(section["index"], section["title"], section["char_count"], section["basis"])
         if args.preview_only:
+            if preview.get('extraction_version') == 10:
+                window = read(f"/api/v1/tts/document-imports/{imported['id']}/text?limit=4000")
+                print("Soft line breaks in first window:", len(window.get('pdf_joins') or []))
             return
         if not any(s.get("speakable", True) for s in preview["sections"]):
             raise RuntimeError("No speakable sections; change narration options")
@@ -152,21 +200,7 @@ def main() -> None:
             name = job["result"]["document"]["sections"][0]["artifact_name"]
             print(json.dumps(read(f"/api/v1/jobs/{job['id']}/artifacts/{quote(name, safe='')}/waveform")))
         if args.output:
-            with client.stream("GET", f"/api/v1/jobs/{job['id']}/document/download", params={"quality": args.quality, "mode": args.download_mode, **({"section_id": args.section_id or job["result"]["document"]["sections"][0]["id"]} if args.download_mode=="html_section" else {})}) as response:
-                response.raise_for_status()
-                with args.output.open("wb") as target:
-                    for chunk in response.iter_bytes(256 * 1024):
-                        target.write(chunk)
-            if args.inspect_tags and args.download_mode in {"sections", "complete"}:
-                import av
-                import zipfile
-                if args.download_mode == "sections":
-                    with zipfile.ZipFile(args.output) as archive:
-                        with archive.open(archive.namelist()[0]) as handle, av.open(handle) as audio:
-                            print(json.dumps(dict(audio.metadata), ensure_ascii=False, indent=2))
-                else:
-                    with av.open(str(args.output)) as audio:
-                        print(json.dumps(dict(audio.metadata), ensure_ascii=False, indent=2))
+            download(client, job, args)
         print("Complete:", job["id"])
 
 

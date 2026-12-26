@@ -8,13 +8,32 @@ import re
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 
 MAX_SIDE = 2400
 MAX_PIXELS = 32_000_000
 MAX_PLACEMENTS = 10_000
 MANIFEST = "images.json"
+COVER_MANIFEST = "cover.json"
 FORMATS = {"JPEG", "PNG", "GIF", "WEBP"}
+
+
+def encode_image(image: Image.Image, photo: bool) -> bytes:
+    """Re-encode only pixels, without original metadata or active content."""
+    image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+    mode = "RGB" if photo else "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
+    pixels = Image.new(mode, image.size)
+    pixels.paste(image.convert(mode))
+    out = io.BytesIO()
+    pixels.save(out, format="JPEG" if photo else "PNG", **({"quality": 90} if photo else {}))
+    return out.getvalue()
+
+
+def raster_image(data: bytes) -> tuple[Image.Image, bool]:
+    with Image.open(io.BytesIO(data), formats=list(FORMATS)) as source:
+        if source.width * source.height > MAX_PIXELS:
+            raise ValueError("Image exceeds pixel limit")
+        return ImageOps.exif_transpose(source), source.format == "JPEG"
 
 
 class ImageBundle:
@@ -23,6 +42,7 @@ class ImageBundle:
         self.byte_limit = byte_limit
         self.archive = None
         self.images = []
+        self.cover: dict | None = None
         self.assets = set()
         self.total_bytes = 0
         self.omitted = 0
@@ -34,28 +54,19 @@ class ImageBundle:
 
     def __exit__(self, *exc):
         self.archive.close()
-        if exc[0] or not self.images:
+        if exc[0] or not (self.images or self.cover):
             self.path.unlink(missing_ok=True)
 
-    def raster(self, data: bytes, offset: int, alt: str) -> bool:
+    def raster(self, data: bytes, offset: int | None, alt: str) -> bool:
         try:
-            with Image.open(io.BytesIO(data), formats=list(FORMATS)) as source:
-                if source.width * source.height > MAX_PIXELS:
-                    raise ValueError("Image exceeds pixel limit")
-                return self.add(ImageOps.exif_transpose(source), offset, alt, photo=source.format == "JPEG")
-        except (OSError, ValueError, Image.DecompressionBombError, UnidentifiedImageError):
+            image, photo = raster_image(data)
+            return self.add(image, offset, alt, photo=photo)
+        except (OSError, ValueError, Image.DecompressionBombError):
             self.omitted += 1
             return False
 
-    def add(self, image: Image.Image, offset: int, alt: str = "", *, photo: bool = False) -> bool:
-        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
-        mode = "RGB" if photo else "RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB"
-        # Re-encode only pixels, so book downloads carry no original metadata or active content.
-        pixels = Image.new(mode, image.size)
-        pixels.paste(image.convert(mode))
-        out = io.BytesIO()
-        pixels.save(out, format="JPEG" if photo else "PNG", **({"quality": 90} if photo else {}))
-        data = out.getvalue()
+    def add(self, image: Image.Image, offset: int | None, alt: str = "", *, photo: bool = False) -> bool:
+        data = encode_image(image, photo)
         if len(self.images) >= MAX_PLACEMENTS or self.total_bytes + len(data) > self.byte_limit:
             self.omitted += 1
             return False
@@ -65,16 +76,27 @@ class ImageBundle:
             self.archive.writestr(name, data)
             self.assets.add(name)
         self.total_bytes += len(data)
-        self.images.append({"offset": offset, "name": name, "alt": alt[:500],
-                            "width": pixels.width, "height": pixels.height})
+        if offset is None:
+            # An EPUB jacket declared outside the spine has no chapter position.
+            self.cover = {"name": name}
+        else:
+            self.images.append({"offset": offset, "name": name, "alt": alt[:500],
+                                "width": image.width, "height": image.height})
         return True
 
     def finish(self, text_hash: str) -> None:
-        if self.images:
+        if self.images or self.cover:
+            images = sorted(self.images, key=lambda image: image["offset"])
             self.archive.writestr(MANIFEST, json.dumps({
-                "version": 1, "text_hash": text_hash,
-                "images": sorted(self.images, key=lambda image: image["offset"]),
+                "version": 1, "text_hash": text_hash, "images": images,
             }, ensure_ascii=False))
+            # Keep the chapter manifest unchanged, including the original placement
+            # for chapter ZIPs. An explicit null records a checked, absent cover.
+            self.archive.writestr(COVER_MANIFEST, json.dumps({
+                "version": 1, "text_hash": text_hash,
+                "name": self.cover["name"] if self.cover else None,
+                "placement": next((i for i, image in enumerate(images) if image is self.cover), None),
+            }))
 
 
 def placements(archive: zipfile.ZipFile, text_hash: str, length: int) -> list[dict]:

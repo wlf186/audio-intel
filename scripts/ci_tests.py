@@ -1,4 +1,4 @@
-"""Run a full suite, a tag smoke suite, or an isolated Windows pytest shard."""
+"""Run full, targeted or tag checks and verify independent browser and pytest groups."""
 from __future__ import annotations
 
 import argparse
@@ -6,7 +6,6 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from typing import Any
@@ -15,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ''):
     sys.path.insert(0, str(ROOT))
 
-from scripts import ci_selection
+from scripts import browser_checks, ci_selection
 
 REPORTS = ROOT / 'logs/ci'
 
@@ -66,14 +65,16 @@ class Inventory:
 def validate(reports: list[dict], expected: list[str]) -> None:
     by_group = {entry['group']: entry for entry in reports}
     if len(reports) != len(expected) or set(by_group) != set(expected):
-        raise ValueError('Missing or duplicate backend report')
+        raise ValueError('Missing or duplicate suite report')
     suite = reports[0]['collected']
     if not suite or len(set(suite)) != len(suite):
         raise ValueError('Missing or duplicate test identity')
     for item in reports:
         if (item['collected'] != suite or not item['selected']
                 or Counter(item['selected']) != Counter(item['finished'])):
-            raise ValueError('Incomplete pytest execution')
+            raise ValueError('Incomplete test execution')
+        if Counter(item['skipped']) - Counter(item['finished']):
+            raise ValueError('Unexpected skipped tests')
         if item['group'] == 'all' and item['selected'] != suite:
             raise ValueError('Incomplete control')
     if 'a' in expected:
@@ -90,37 +91,34 @@ def groups(mode: str) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['backend', 'browser', 'merge', 'route'])
+    parser.add_argument('action', choices=['backend', 'browser', 'merge', 'merge-browser', 'route'])
     parser.add_argument('--base', default='refs/remotes/origin/main')
     parser.add_argument('--group', choices=['all', 'a', 'b'], default='all')
-    parser.add_argument('--mode', default='1')
+    parser.add_argument('--mode', choices=['1', '2', 'trial'], default='1')
     args = parser.parse_args()
     if args.action == 'route':
         if ci_selection.git('status', '--porcelain'):
             raise ValueError('Commit the candidate before checking its route')
         print(json.dumps(ci_selection.candidate(args.base), indent=2))
         return
-    if args.action == 'merge':
-        reports = [json.loads(p.read_text(encoding='utf-8')) for p in REPORTS.rglob('inventory-*.json')]
+    if args.action in ('merge', 'merge-browser'):
+        pattern = 'inventory-*.json' if args.action == 'merge' else 'browser-*.json'
+        reports = [json.loads(p.read_text(encoding='utf-8')) for p in REPORTS.rglob(pattern)]
         validate(reports, groups(args.mode))
-        print('Verified', len(reports[0]['collected']), 'pytest identities')
+        print('Verified', len(reports[0]['collected']), 'test identities')
         return
     smoke = os.getenv('CI_TEST_MODE') == 'tag' and os.getenv('GITHUB_REF_TYPE') == 'tag' and os.getenv('GITHUB_EVENT_NAME') == 'push'
     os.chdir(ROOT)
     quick = ci_selection.quick()
     REPORTS.mkdir(parents=True, exist_ok=True)
     if args.action == 'browser':
+        filters = ['--grep', '@release-smoke'] if smoke else []
         if quick:
-            # Avoid cmd.exe interpreting regex metacharacters in corepack.cmd.
-            command = ['node', 'node_modules/@playwright/test/cli.js', 'test',
-                       '--grep', ci_selection.browser_filter(quick['browser'])]
-            subprocess.run(command, cwd=ROOT/'frontend', check=True)
+            filters = ['--grep', ci_selection.browser_filter(quick['browser'])]
+        browser_checks.run(args.group, REPORTS, partition, filters)
+        if quick:
             ci_selection.check_browser_report(REPORTS/'browser.xml', quick['browser'])
-            return
-        command = [shutil.which('corepack') or 'corepack', 'pnpm@10.34.5', '--dir', 'frontend', 'test:e2e']
-        if smoke:
-            command += ['--grep', '@release-smoke']
-        raise SystemExit(subprocess.call(command))
+        return
     import pytest
     options = ['-q', '--durations=20', '--junitxml=logs/ci/backend.xml']
     if smoke:

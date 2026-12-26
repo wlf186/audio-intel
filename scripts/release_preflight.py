@@ -12,75 +12,25 @@ import tempfile
 import time
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+from scripts.ci_selection import ROOT, changes, git, select, version_edits
+
 PNPM = ['pnpm@10.34.5', '--dir', 'frontend']
-SAFE = re.compile(r'^(?:docs/(?!dependency-exceptions\.json).+\.md|README(?:_CN)?\.md|frontend/src/(?:i18n/locales/(?:en-US|zh-CN)\.json|.+\.css))$')
-# Test selection is independent of merge risk. Unknown runtime changes get full coverage.
-AREAS = {
-    'document': (['tests/test_documents.py'], ['document', 'tts-workspace']),
-    'tts': (['tests/test_auth_models.py', 'tests/test_tts_generation_guard.py', 'tests/test_reference_ranges.py'], ['tts-', 'document', 'app.spec']),
-    'asr': (['tests/test_asr_resources.py'], ['asr-', 'app.spec', 'results-timeline']),
-    'auth': (['tests/test_auth_models.py'], ['app.spec']),
-    'job': (['tests/test_jobs.py', 'tests/test_events.py', 'tests/test_worker.py'], ['app.spec', 'tts-workspace', 'asr-workspace']),
-    'worker': (['tests/test_worker.py', 'tests/test_events.py'], ['app.spec']),
-    'api': (['tests/test_api.py', 'tests/test_auth_models.py'], ['app.spec']),
-    'layout': ([], ['desktop-reading-layout', 'design-system', 'app.spec']),
-    'i18n': (['tests/test_documentation.py'], ['i18n', 'app.spec']),
-}
-
-
-def git(*args: str) -> str:
-    return subprocess.check_output(['git', *args], cwd=ROOT, encoding='utf-8').strip()
-
-
-def changes(base: str) -> list[str]:
-    commit = git('rev-parse', '--verify', '--end-of-options', base + '^{commit}')
-    if git('merge-base', commit, 'HEAD') != commit:
-        raise ValueError('Base has diverged. Reconcile before release.')
-    delta = git('diff', '--no-renames', '--name-only', '-z', commit, 'HEAD')
-    return delta.rstrip('\0').split('\0') if delta else []
-
-
-def version_only(base: str, path: str) -> bool:
-    original = git('show', f'{base}:{path}')
-    current = git('show', f'HEAD:{path}')
-    if path == 'frontend/package.json':
-        old, new = json.loads(original), json.loads(current)
-        old.pop('version')
-        new.pop('version')
-        return old == new
-    pattern = r'(?m)^RELEASE_VERSION = "\d+\.\d+\.\d+"$'
-    return re.sub(pattern, '', original) == re.sub(pattern, '', current)
 
 
 def selection(files: list[str], version_files: set[str]) -> dict[str, Any]:
-    high, browser = [], {'@release-smoke'}
+    plan = select(files, version_files)
+    route = plan['route']
     backend = {'tests/test_version.py', 'tests/test_documentation.py', 'tests/test_api_docs.py',
                'tests/test_api_quickstart.py', 'tests/test_dependency_audit.py', 'tests/test_ci_workflows.py'}
-    full = False
-    for path in files:
-        if path in version_files or SAFE.fullmatch(path) and path.endswith('.md'):
-            continue
-        if not SAFE.fullmatch(path):
-            high.append(path)
-        if path.startswith(('scripts/release_', '.github/workflows/', 'scripts/ci_tests.', 'scripts/windows_test_')):
-            backend.add('tests/test_release_checks.py')
-            continue
-        if path.startswith('tests/') and path.endswith('.py') and (ROOT / path).is_file():
-            backend.add(path)
-            continue
-        if path.startswith('frontend/e2e/') and path.endswith('.spec.ts') and (ROOT / path).is_file():
-            browser.add(Path(path).name)
-            continue
-        matched = False
-        for key, (tests, patterns) in AREAS.items():
-            if key in path.lower():
-                matched = True
-                backend.update(tests)
-                browser.update(patterns)
-        if not matched or path in ('audio_intel/api.py', 'audio_intel/db.py') or path.startswith('frontend/src/lib/'):
-            full = True
-    return dict(risk='high' if high else 'normal', reasons=high, files=files,
+    backend.update(plan.get('backend', []))
+    browser = set(plan.get('browser', []))
+    if any('/i18n/' in path for path in files):
+        browser.add('i18n.spec.ts')
+    if any(path.endswith('.css') for path in files):
+        browser.update({'workbench-layout.spec.ts', 'desktop-reading-layout.spec.ts'})
+    full = route == 'full'
+    return dict(route=route, risk={'direct': 'normal', 'quick': 'mapped', 'full': 'high'}[route],
+                reasons=[plan['reason']] if 'reason' in plan else [], files=files,
                 backend=[] if full else sorted(backend), browser=[] if full else sorted(browser), full=full)
 
 
@@ -88,8 +38,29 @@ def risk(base: str) -> dict[str, Any]:
     if git('status', '--porcelain'):
         raise ValueError('Risk assessment requires a clean candidate')
     files = changes(base)
-    versions = {p for p in files if p in ('frontend/package.json', 'audio_intel/version.py') and version_only(base, p)}
-    return selection(files, versions)
+    versions = version_edits(base, files)
+    plan = selection(files, versions)
+    plan['base_sha'] = git('rev-parse', '--verify', '--end-of-options', base + '^{commit}')
+    plan['changed_inputs'] = [path for path in files if path not in versions and path.startswith((
+        'requirements', 'frontend/pnpm-lock', 'frontend/package.json', 'docs/dependency-exceptions',
+        'scripts/audit_dependencies', 'scripts/lock_dependencies', 'scripts/bootstrap',
+        'audio_intel/model_manifest', '.github/workflows/dependency-'))]
+    return plan
+
+
+def latest_security_audit() -> dict:
+    # This is a warning only. Always run the audit against the actual candidate.
+    from scripts.release_ci import api, epoch
+    try:
+        runs = api('actions/workflows/dependency-security.yml/runs?event=schedule&branch=main&per_page=1')['workflow_runs']
+        if runs:
+            last = runs[0]
+            age = time.time() - epoch(last['created_at'])
+            return dict(result=last['conclusion'] or last['status'], sha=last['head_sha'],
+                        url=last['html_url'], created_at=last['created_at'], stale=not 0 <= age <= 36*3600)
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return dict(result='unavailable')
 
 
 def version() -> str:
@@ -167,12 +138,11 @@ def isolated_checks(plan: dict[str, Any]) -> dict[str, float]:
                 run('browser', corepack, *PNPM, 'test:e2e')
             else:
                 run('browser', corepack, *PNPM, 'test:e2e', '--grep', '@release-smoke')
-                names = plan['browser']
-                specs = [p.name for p in (folder/'frontend/e2e').glob('*.spec.ts') if any(n in p.name for n in names)]
-                if not specs and set(names) != {'@release-smoke'}:
-                    raise ValueError('Related browser tests did not match any spec')
+                specs = plan['browser']
+                if any(not (folder/'frontend/e2e'/name).is_file() for name in specs):
+                    raise ValueError('Related browser tests missing')
                 if specs:
-                    run('related', corepack, *PNPM, 'test:e2e', *sorted(specs), '--grep-invert', '@release-smoke')
+                    run('related', corepack, *PNPM, 'test:e2e', *specs, '--grep-invert', '@release-smoke')
         finally:
             run('stop', service, 'stop', 'all')
         if git('rev-parse', 'HEAD') != sha or git('status', '--porcelain'):

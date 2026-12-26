@@ -1,0 +1,19 @@
+{
+  "commit": "1cd27eca229e5ec1ba3e64acfaecc70912665085",
+  "sha256": {
+    "frontend/public/sandevistan-audio.svg": "8caef5c854e8a01f585e70c46caf7c705092466b096d074512c36348eef3f9b5",
+    "docs/assets/readme/en-US/video-reading.webp": "213fa61d108142e03ddd79aff2563d31fd7e4561a02e0654ac48e4a9da4c7ca6",
+    "docs/assets/readme/en-US/audiobook.webp": "27edd69bfc4266f38f90f4fd204bb70c2ee964d395f1dd5d13bb40dc157a3215",
+    "docs/assets/readme/en-US/asr-workspace.webp": "b236e6ae6b2982831c60cef1449e373cdd5e6bcc2c812a7ddd40fcadb682902d",
+    "docs/assets/readme/en-US/voice-clone.webp": "f39afb12e3faa775777c2e2802b9671e6751d02f630d6248bb1a23202d4a83a5",
+    "docs/assets/readme/en-US/tts-workspace.webp": "2960981cb173b94c904c726b235b40bd8e513cc555e5ff50a0a843d4d30b311a",
+    "docs/assets/readme/en-US/job-history.webp": "d36860c0c2b5d88e0fba7e3cdd2960b314813a724db7f39bf185cc12731c59f7",
+    "docs/assets/readme/api-docs.webp": "f24e0005c0781b0687679f41ffbad2d0b0371b9186635645ec4e85219f8278a7",
+    "docs/assets/readme/zh-CN/video-reading.webp": "8e1643ad3fea3e6e9e9268f739cad06fda1fb050839959a4ead70ace6f4e18f5",
+    "docs/assets/readme/zh-CN/audiobook.webp": "0dd31c9c0ce31c33422533f24ebd7d2a39104f1d02b1fe21f2d2a61b0c249365",
+    "docs/assets/readme/zh-CN/asr-workspace.webp": "aa8f76967f611d6c59b8a5b9c0c2c1fa03acf0a3938a3cd077ec440d435211e7",
+    "docs/assets/readme/zh-CN/voice-clone.webp": "3715f93f89a6a9f9eef144351f6161ff0854bbf4c85372d57f8663be0c543f8d",
+    "docs/assets/readme/zh-CN/tts-workspace.webp": "29d188e78703eb1bc697cc02b1f465225b2854cd43fed2a0b9b3a02249be1dcf",
+    "docs/assets/readme/zh-CN/job-history.webp": "a077f9fc3bba59e660f94a7dba5cd2ce83f898c8cdbbe3870f2a67be6ab71542"
+  }
+}

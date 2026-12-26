@@ -5,7 +5,7 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
  const errors:string[]=[]
  page.on('pageerror',e=>errors.push(e.message))
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
- const text='🙂我认为，最\n85\n\n聪明的人能讲清楚。[11]\n\n脚注正文[22]仍然可见。\n\n下一段。'
+ const text='🙂我认为，最\n85\n\n聪明的人能讲清楚。市场趋\n势。[11]\n\n脚注正文[22]仍然可见。\n\n下一段。'
  const offset=(s:string)=>Array.from(text.slice(0,text.indexOf(s))).length
  const length=Array.from(text).length
  const kinds=['page_number','note_reference','note_body']
@@ -23,7 +23,7 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
   }
   if(action==='text'){
    const start=Number(url.searchParams.get('start'))
-   return route.fulfill({json:{text,start,total_chars:length*2,analysis_revision:revision,source_format:'pdf',annotations:annotations.map(a=>({...a,start:a.start+start,end:a.end+start})),boundaries:emptyBoundaries?[]:[{offset:start+offset('下一段'),kind:'paragraph'}]}})
+   return route.fulfill({json:{text,start,total_chars:length*2,analysis_revision:revision,source_format:'pdf',pdf_joins:[start+offset('势')-1],annotations:annotations.map(a=>({...a,start:a.start+start,end:a.end+start})),boundaries:emptyBoundaries?[]:[{offset:start+offset('下一段'),kind:'paragraph'}]}})
   }
   if(action==='reanalyze'){reanalyzed++;revision='analysis2'}
   return route.fulfill({status:action==='reanalyze'?202:200,json:{id:'narration',name:'朗读测试.pdf',state:'ready',size_bytes:100,storage_bytes:100,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),metadata:{narration_version:1}}})
@@ -67,6 +67,7 @@ for(const width of [1280,390])for(const emptyBoundaries of [false,true])test(`na
  await page.getByRole('tab',{name:'连续阅读',exact:true}).click()
  await expect(page.locator('.document-flow-paragraph')).toHaveCount(emptyBoundaries?1:2)
  await expect(page.locator('.document-flow-paragraph p').first()).toContainText('最聪明的人')
+ await expect(page.locator('.document-flow-paragraph p').first()).toContainText('市场趋势。')
  await expect(page.locator('.document-reader-notes')).toContainText('85')
  await expect(page.locator('.document-reader-notes')).toContainText('脚注正文')
  await expect(page.locator('.document-reader-notes .document-annotation').filter({hasText:/^\[22\]$/})).toHaveClass(/is-skipped/)

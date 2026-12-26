@@ -17,7 +17,10 @@ function embeddedAudio(node){
 // For distant seeks, start one second early on a frame boundary. Only use this
 // shortcut for the 24 kHz MPEG-2 mono CBR streams written by the book exporter.
 function mp3Start(input,time,duration){
-  if(time<60)return {pos:0,skip:0}
+  // loadedmetadata can fire after just one 48 KiB append (~4 seconds
+  // at 96 kbps). Keep the initial seek inside that buffer, otherwise
+  // a browser can silently clamp it to the end of the first append.
+  if(time<3)return {pos:0,skip:0}
   const head=input.read(0,16)
   let start=0
   if(head[0]===73 && head[1]===68 && head[2]===51){

@@ -157,6 +157,21 @@ def test_reference_sections_skip_audio_and_remain_in_full_book_exports(document_
         assert response.text.count(' · 仅阅读</a>') == 2
         assert response.text.count('data-src="') == 2
     assert abs(estimate['original_bytes'] - len(response.content)) < 512
+    assert estimate['read_only_count'] == 2 and not estimate['has_cover']
+    selected = {'section_ids': [playable[-1]['id']]}
+    book_url = url + '/download?mode=html_complete'
+    subset = client.post(book_url, data=selected)
+    assert subset.status_code == 200, subset.text[:300]
+    assert subset.text.count('data-src="') == 1 and bibliographic_entry in subset.text
+    assert 'The first chapter begins' not in subset.text
+    without = {**selected, 'include_read_only': 'false'}
+    stripped = client.post(book_url, data=without)
+    assert stripped.status_code == 200 and bibliographic_entry not in stripped.text and index_entry not in stripped.text
+    assert subset.text.split('data-book="')[1].split('"')[0] != stripped.text.split('data-book="')[1].split('"')[0]
+    size = client.post(url+'/estimate', data=without).json()
+    assert size['read_only_count'] == 2 and 'chapters_bytes' not in size
+    assert abs(size['original_bytes'] - len(stripped.content)) < 512
+    assert client.get(book_url).content == response.content
 
     archived = client.get(url+'/download', params={'mode': 'html_sections'})
     assert abs(estimate['chapters_bytes'] - len(archived.content)) < 4096
@@ -833,10 +848,32 @@ def test_epub_image_snapshot_and_authenticated_exports(document_client, tmp_path
     endpoint = f"/api/v1/jobs/{job['id']}/document/download"
     for mode in ('reader', 'html_complete'):
         html = client.get(endpoint, params={'mode': mode}).text
-        assert html.count('data:image/png;base64,') == 2
+        assert html.count('<img class="book-image"') == 2
+        assert html.index('id="book-cover"') < html.index('<h1>') < html.index('Before.')
+        assert html.count('id="book-cover"') == 1
+        assert 'rel="icon" type="image/png" sizes="64x64" href="data:image/png;base64,' in html
         assert html.index('Before.') < html.index('alt="Visual only"') < html.index('After.')
         assert 'invalid.example' not in html
     last = result['document']['sections'][-1]['id']
+    import av
+    for quality in ('original', 'compact'):
+        data = {'section_ids': [last]}
+        html = client.post(endpoint, params={'mode':'html_complete', 'quality':quality}, data=data)
+        assert html.status_code == 200 and 'Before.' not in html.text and 'Read this.' in html.text
+        assert html.text.index('id="book-cover"') < html.text.index('<h1>')
+        assert html.text.count('<img class="book-image"') == 1
+        assert '-selected' in html.headers['content-disposition']
+        mp3 = client.post(endpoint, params={'mode':'complete', 'quality':quality}, data=data)
+        assert mp3.status_code == 200 and mp3.content.startswith(b'ID3\x03')
+        assert mp3.content[10:14] == b'APIC'
+        with av.open(io.BytesIO(mp3.content)) as stream:
+            assert len(stream.streams.video) == 1
+            assert stream.metadata['album'] == job['request']['document']['audio_metadata']['album']
+            assert 'track' not in stream.metadata and next(stream.decode(audio=0)).samples > 0
+    assert client.get(endpoint, params={'mode':'complete'}).content[10:14] == b'APIC'
+    subset_estimate = client.post(endpoint.rsplit('/',1)[0]+'/estimate', data=data).json()
+    assert subset_estimate['has_cover']
+    assert abs(subset_estimate['original_bytes'] - len(client.post(endpoint, params={'mode':'html_complete'}, data=data).content)) < 512
     response = client.get(endpoint, params={'mode': 'html_section', 'section_id': last})
     assert response.status_code == 200 and 'data:image/' not in response.text
     response = client.get(endpoint, params={'mode': 'html_sections'})

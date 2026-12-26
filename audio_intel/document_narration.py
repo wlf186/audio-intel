@@ -175,6 +175,8 @@ def finish_analysis(document: dict[str, Any]) -> None:
     evidence = [VERSION, document['text_hash'], document['annotations'], document['boundaries']]
     if document.get('version', 0) >= 7:
         evidence.extend((document['version'], document.get('inline_styles', [])))
+    if 'pdf_joins' in document:
+        evidence.extend((document['pdf_joins'], document['display_moves']))
     document['analysis_revision'] = digest(evidence)
 
 

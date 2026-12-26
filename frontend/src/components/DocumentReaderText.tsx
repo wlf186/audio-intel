@@ -6,6 +6,10 @@ export function DocumentReaderText({data,flow,options}:{data:DocumentText;flow:b
  const {t}=useTranslation()
  const paragraphs=useMemo(()=>{
   const chars=Array.from(data.text),end=data.start+chars.length
+  if(flow)for(const at of data.pdf_joins||[]){
+   const i=at-data.start
+   if(chars[i]==='\n')chars[i]=''
+  }
   const annotations=data.annotations||[]
   const styles=data.inline_styles||[]
   const images=data.images||[]

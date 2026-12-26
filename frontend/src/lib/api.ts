@@ -136,7 +136,8 @@ export const api={
   documentPreview:(id:string,mode:'auto'|'length',target:number,narration_options?:NarrationOptions)=>request<DocumentPreview>(`/api/v1/tts/document-imports/${id}/preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({segmentation_mode:mode,target_section_chars:target,narration_options})}),
   documentText:(id:string,start:number,limit:number,stop?:number,revision?:string|null)=>request<DocumentText>(`/api/v1/tts/document-imports/${id}/text?${new URLSearchParams({start:String(start),limit:String(limit),...(stop==null?{}:{semantic:'true',stop:String(stop)}),...(revision?{revision}:{})})}`),
   documentLocations:(id:string,q:string,kind:string,revision?:string|null,signal?:AbortSignal)=>request<{items:DocumentLocation[]}>(`/api/v1/tts/document-imports/${id}/locations?${new URLSearchParams({q,kind,...(revision?{revision}:{})})}`,{signal}),
-  documentEstimate:(id:string,locale:string,signal:AbortSignal)=>request<DocumentEstimate>(`/api/v1/jobs/${id}/document/estimate?locale=${locale}`,{signal}),
+  documentEstimate:(id:string,locale:string,signal:AbortSignal,body?:URLSearchParams)=>request<DocumentEstimate>(
+    `/api/v1/jobs/${id}/document/estimate?locale=${locale}`,{signal,method:body?'POST':'GET',body}),
   documentSectionSummary:(id:string,sectionId:string,signal:AbortSignal)=>request<DocumentSectionSummary>(
     `/api/v1/jobs/${id}/document/section-summary${sectionId?'?'+new URLSearchParams({section_id:sectionId}):''}`,{signal}),
   submitTtsDocument:(data:FormData)=>submitForm<Job>('/api/v1/tts/document-jobs',data),

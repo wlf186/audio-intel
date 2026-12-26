@@ -235,7 +235,7 @@ def test_openapi_is_complete_bilingual_and_sdk_ready(tmp_path, monkeypatch) -> N
         for method, operation in methods.items()
         if method in HTTP_METHODS
     ]
-    assert len(operations) == 135
+    assert len(operations) == 137
     assert len({operation["operationId"] for operation in operations}) == len(operations)
     assert all(operation.get("tags") for operation in operations)
     assert all("**English:**" in operation.get("description", "") for operation in operations)
@@ -667,6 +667,19 @@ def test_reference_range_docs_match_generated_contract(tmp_path, monkeypatch):
     assert set(params["mode"]["schema"]["enum"]) == {"sections", "complete", "html_complete", "html_sections", "html_section", "reader"}
     assert params["mode"]["required"] and "html_section" in params["section_id"]["description"]
     assert set(download["responses"]["200"]["content"]) == {"text/html", "application/zip", "audio/mpeg"}
+    for action in ("download", "estimate"):
+        post = schema["paths"]["/api/v1/jobs/{job_id}/document/" + action]["post"]
+        form = post["requestBody"]["content"]["application/x-www-form-urlencoded"]
+        assert form["encoding"]["section_ids"]["explode"] is True
+        assert form["schema"]["$ref"].endswith("/DocumentExportSelection")
+        assert {"401", "409", "413", "422"} <= set(post["responses"])
+        assert "include_read_only" in post["description"]
+        if action == "download":
+            assert "429" in post["responses"]
+            assert set(post["responses"]["200"]["content"]) == {"text/html", "audio/mpeg"}
+    selection = schema["components"]["schemas"]["DocumentExportSelection"]
+    assert selection["required"] == ["section_ids"] and selection["additionalProperties"] is False
+    assert selection["properties"]["section_ids"]["minItems"] == 1
 
 
 def test_video_binary_contracts_and_examples(tmp_path, monkeypatch):

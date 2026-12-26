@@ -26,7 +26,7 @@ async function fixture(page:Page){
    state.submitted=job;state.jobs.unshift(job)
    return route.fulfill({status:202,json:job})
   }
-  if(path.endsWith('/document/estimate'))return route.fulfill({json:{original_bytes:32000,compact_bytes:15000,chapters_bytes:34000}})
+  if(path.endsWith('/document/estimate'))return route.fulfill({json:{original_bytes:32000,compact_bytes:15000,chapters_bytes:34000,mp3_original_bytes:24000,mp3_compact_bytes:8000,read_only_count:0,has_cover:false}})
   if(path.endsWith('/waveform')){state.waveformReads.push(path);return state.failWaveform?route.fulfill({status:503,json:{detail:'waveform temporarily unavailable'}}):route.fulfill({json:{artifact_name:'audio',duration:1,waveform:Array.from({length:240},(_,i)=>.1+(i%20)/25)}})}
   if(path.includes('/artifacts/')||path.endsWith('/audio')){
    const audio=wave(path.endsWith('/audio')?20:1)
@@ -43,6 +43,160 @@ async function fixture(page:Page){
  await expect(page.getByRole('tab',{name:'文本合成',exact:true})).toHaveAttribute('aria-selected','true')
  return {state,errors}
 }
+
+const fullEstimate={original_bytes:81920,compact_bytes:40960,chapters_bytes:102400,mp3_original_bytes:61440,mp3_compact_bytes:20480,read_only_count:2,has_cover:true}
+const customEstimate={original_bytes:32768,compact_bytes:17408,mp3_original_bytes:24576,mp3_compact_bytes:8192,read_only_count:2,has_cover:true}
+
+for(const width of [1440,390])test(`whole book selection, search and streamed downloads at ${width}px`,async({page},info)=>{
+ await page.setViewportSize({width,height:844})
+ const {state,errors}=await fixture(page)
+ const sections=state.jobs[0].result!.document!.sections
+ sections.push(...Array.from({length:10},(_,i)=>({...sections[0],id:'s'+i,index:i+3,title:i?'章节 '+(i+3):'目录 '+'AnUnbrokenLongTitle'.repeat(5),duration:i+3})))
+ const estimates:string[]=[]
+ await page.route('**/document/estimate?*',route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:fullEstimate})
+  estimates.push(route.request().postData()!)
+  return route.fulfill({json:customEstimate})
+ })
+ const downloads:{mode:string|null;quality:string|null;ids:string[];refs:string|null}[]=[]
+ await page.route('**/document/download?*',route=>{
+  const request=route.request()
+  expect(request.method()).toBe('POST')
+  expect(request.headers()['content-type']).toContain('application/x-www-form-urlencoded')
+  const params=new URL(request.url()).searchParams
+  expect(params.has('section_ids')).toBe(false)
+  const body=new URLSearchParams(request.postData()!)
+  downloads.push({mode:params.get('mode'),quality:params.get('quality'),ids:body.getAll('section_ids'),refs:body.get('include_read_only')})
+  return route.fulfill({headers:{'Content-Disposition':'attachment; filename=book.'+(params.get('mode')==='complete'?'mp3':'html')},body:'test'})
+ })
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ const heading=page.locator('.book-export-heading')
+ await expect(heading).toContainText('已选 12 / 12 段 · 00:01:17 · 含封面')
+ const choose=heading.getByRole('button')
+ const dialog=page.getByRole('dialog',{name:'选择下载分段'})
+ await choose.click()
+ await dialog.getByRole('button',{name:'清空'}).click()
+ await expect(dialog.getByRole('button',{name:'应用选择'})).toBeDisabled()
+ await expect(dialog.getByText('请至少选择一个有声分段')).toBeVisible()
+ await page.keyboard.press('Escape')
+ await expect(choose).toBeFocused()
+ await choose.click()
+ await expect(dialog.getByRole('checkbox',{checked:true})).toHaveCount(12)
+ await dialog.getByRole('checkbox').first().uncheck()
+ const search=dialog.getByRole('searchbox')
+ await search.fill('目录')
+ await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+ await dialog.getByRole('button',{name:'取消匹配项'}).click()
+ await search.clear()
+ await expect(dialog.getByRole('checkbox',{checked:true})).toHaveCount(10)
+ await dialog.getByRole('switch').uncheck()
+ expect(estimates).toEqual([])
+ for(const element of await dialog.locator('button,label,input[type=search]').all()){
+  const box=(await element.boundingBox())!
+  expect(Math.min(box.width,box.height)).toBeGreaterThanOrEqual(44)
+ }
+ expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+ await page.screenshot({path:info.outputPath('book-picker.png')})
+ await dialog.getByRole('button',{name:'应用选择'}).click()
+ await expect(heading).toContainText('已选 10 / 12 段 · 00:01:13 · 含封面')
+ const ids=sections.filter((_,i)=>i!==0&&i!==2).map(section=>section.id)
+ const table=page.locator('.book-exports')
+ await expect(table.getByRole('button')).toHaveText(['↓ ≈ 8.0 KB','↓ ≈ 24.0 KB','↓ ≈ 17.0 KB','↓ ≈ 32.0 KB'])
+ expect(estimates).toHaveLength(1)
+ const body=new URLSearchParams(estimates[0])
+ expect(body.getAll('section_ids')).toEqual(ids)
+ expect(body.get('include_read_only')).toBe('false')
+ for(const [i,button] of (await table.getByRole('button').all()).entries()){
+  const downloaded=page.waitForEvent('download')
+  await button.click()
+  expect(await (await downloaded).failure()).toBeNull()
+  expect(downloads[i]).toEqual({mode:i<2?'complete':'html_complete',quality:i%2?'original':'compact',ids,refs:i<2?null:'false'})
+ }
+ await expect(page).toHaveURL(/\/#tts$/)
+ await expect(page.getByRole('link',{name:'打开有声书'})).toHaveAttribute('href',/mode=reader&locale=zh-CN$/)
+ await expect(page.locator('.document-results select')).toHaveValue('0')
+ await page.getByText('按分段下载',{exact:true}).click()
+ await expect(page.locator('.book-extra a[href*="mode=html_sections"]')).toContainText('100.0 KB')
+ await choose.click()
+ await dialog.getByRole('button',{name:'全选',exact:true}).click()
+ await dialog.getByRole('button',{name:'应用选择'}).click()
+ await expect(table.getByRole('link')).toHaveCount(2)
+ await expect(table.getByRole('link').first()).toHaveAttribute('href',/mode=complete&quality=compact/)
+ await page.locator('.language-switcher select:visible').first().selectOption('en-US')
+ await choose.click()
+ const en=page.getByRole('dialog',{name:'Choose sections to download'})
+ await en.getByRole('searchbox').fill('unbrokenlong')
+ await expect(en.getByRole('checkbox')).toHaveCount(1)
+ expect(await en.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true)
+ await en.getByRole('button',{name:'Cancel'}).click()
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ expect(errors).toEqual([])
+})
+
+test('a failed selection estimate can retry while the download stays available',async({page,responseGate})=>{
+ const {errors}=await fixture(page)
+ const retry=responseGate()
+ let custom=0
+ await page.route('**/document/estimate?*',async route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:fullEstimate})
+  if(!custom++)return route.abort()
+  await retry.hold()
+  return route.fulfill({json:customEstimate})
+ })
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ const choose=page.locator('.book-export-heading button')
+ await choose.click()
+ const dialog=page.getByRole('dialog')
+ await dialog.getByRole('checkbox').first().uncheck()
+ await dialog.getByRole('button',{name:'应用选择'}).click()
+ const alert=page.locator('.document-results .resource-state')
+ await expect(alert).toContainText('仍可下载')
+ await expect(page.locator('.book-exports button')).toHaveCount(4)
+ await alert.getByRole('button',{name:'重试'}).click()
+ await retry.arrived
+ await expect(alert).toContainText('正在估算')
+ await choose.click()
+ await dialog.getByRole('button',{name:'全选',exact:true}).click()
+ await dialog.getByRole('button',{name:'应用选择'}).click()
+ retry.release()
+ await expect(page.locator('.book-exports a').first()).toContainText('20.0 KB')
+ await expect(alert).toHaveCount(0)
+ expect(errors.filter(msg=>!msg.includes('net::ERR_FAILED'))).toEqual([])
+})
+
+test('long book selection submits large sets with a short URL and resets between jobs',async({page})=>{
+ test.setTimeout(60000)
+ const {state,errors}=await fixture(page)
+ const sections=state.jobs[0].result!.document!.sections
+ sections.push(...Array.from({length:1998},(_,i)=>({...sections[0],id:String(i).padStart(24,'0'),index:i+3,title:`Chapter ${i+3}`})))
+ await page.route('**/document/download?*',route=>route.fulfill({
+  status:429,contentType:'application/problem+json',json:{status:429,detail:'Download busy',retry_after_seconds:5}
+ }))
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ await page.locator('.book-export-heading button').click()
+ const dialog=page.getByRole('dialog')
+ await dialog.getByRole('searchbox').fill('Chapter 2000')
+ await dialog.getByRole('checkbox').uncheck()
+ await expect(dialog.getByRole('switch')).toHaveCount(0)
+ const estimate=page.waitForRequest(r=>r.url().includes('/document/estimate')&&r.method()==='POST')
+ await dialog.getByRole('button',{name:'应用选择'}).click()
+ const params=new URLSearchParams((await estimate).postData()!)
+ expect(params.getAll('section_ids')).toEqual(sections.slice(0,-1).map(section=>section.id))
+ expect(params.get('include_read_only')).toBe('true')
+ const download=page.waitForRequest(r=>r.url().includes('/document/download'))
+ await page.locator('.book-exports button').last().click()
+ const request=await download
+ expect(request.url().length).toBeLessThan(200)
+ expect(request.postData()).toBe(params.toString())
+ await expect(page.locator('.document-results > [role=alert]')).toContainText('Download busy')
+ const jobs=page.locator('.tts-recent-jobs')
+ await jobs.getByRole('button').filter({hasText:'文本任务'}).click()
+ await expect(page.locator('.document-results')).toHaveCount(0)
+ await jobs.getByRole('button').filter({hasText:'文档任务'}).click()
+ await expect(page.locator('.book-export-heading')).toContainText('2000 / 2000')
+ await expect(page.locator('.book-exports a')).toHaveCount(4)
+ expect(errors.filter(msg=>!msg.includes('429'))).toEqual([])
+})
 
 for(const width of [1440,1280,1024,720,390]){
  test(`fixed navigation and a single result surface at ${width}px`,async({page})=>{

@@ -152,7 +152,7 @@ Full model-lock audits additionally update hydra-core to 1.3.7, urllib3 to 2.8.0
 
 ## CI 安全巡检与依赖更新
 
-`Dependency security audit` 每周一 04:23 UTC 独立执行，也由现有提交、PR、标签和手动 Linux 检查调用。完整功能回归按原有事件执行，并在每月 1 日 04:43 UTC 于 Linux 和原生 Windows 定时执行。GitHub 排队可能延迟实际启动。Linux 汇总要求 backend、browser、security 全部成功；安全失败不阻断独立的功能诊断。
+`Dependency security audit` 每天 04:23 UTC 独立执行，也由现有提交、PR、标签和手动 Linux 检查调用。完整功能回归按原有事件执行，并在每月 1 日 04:43 UTC 于 Linux 和原生 Windows 定时执行。GitHub 排队可能延迟实际启动。Linux 汇总要求 backend、browser、security 全部成功；安全失败不阻断独立的功能诊断。
 
 在已安装 API 运行时且 Node/Corepack 可用的环境执行：
 

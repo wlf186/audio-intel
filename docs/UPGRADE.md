@@ -1,5 +1,11 @@
 # 升级指南
 
+## PDF 解析 v10 / PDF extraction v10
+
+无需数据库迁移或额外升级备份。重建工作台并按原配置重启服务。历史任务、音频和已保存的解析继续可用。旧版 PDF 预览提示重新分析，用户主动更新后复核分段和跳读项，再提交新任务。重新分析失败会保留上次成功结果。详见[文档朗读](DOCUMENT_TTS.md)。
+
+Rebuild the workbench and restart the previously enabled services. No migration is needed. Use **Reanalyze** on selected PDFs, review the preview and submit a new job. Old jobs keep their original plans.
+
 ## 从 v0.1.51 升级至 v0.1.52 / Upgrading from v0.1.51 to v0.1.52
 
 - 无需数据迁移或额外升级备份。SQLite 保持 v31，模型和推理依赖不变。API 的 pypdf 升级至 7.2.0，修复 PDF 字符映射解析的内存消耗问题。更早版本请先核对[中间版本的备份要求](#upgrade-backup-scope)。

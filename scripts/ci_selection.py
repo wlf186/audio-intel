@@ -1,13 +1,47 @@
 """Select early feedback for a push to ci/quick/**. Unknown changes get full CI."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import xml.etree.ElementTree as ET
 
-from scripts.release_preflight import ROOT, SAFE, changes, git
+ROOT = Path(__file__).resolve().parents[1]
+SAFE = re.compile(r'^(?:docs/(?!dependency-exceptions\.json).+\.md|README(?:_CN)?\.md|frontend/src/(?:i18n/locales/(?:en-US|zh-CN)\.json|.+\.css))$')
+
+
+def git(*args: str) -> str:
+    return subprocess.check_output(['git', *args], cwd=ROOT, encoding='utf-8').strip()
+
+
+def changes(base: str) -> list[str]:
+    commit = git('rev-parse', '--verify', '--end-of-options', base + '^{commit}')
+    if git('merge-base', commit, 'HEAD') != commit:
+        raise ValueError('Base has diverged. Reconcile before release.')
+    delta = git('diff', '--no-renames', '--name-only', '-z', commit, 'HEAD')
+    return delta.rstrip('\0').split('\0') if delta else []
+
+
+def version_only(base: str, path: str) -> bool:
+    original = git('show', f'{base}:{path}')
+    current = git('show', f'HEAD:{path}')
+    if path == 'frontend/package.json':
+        old, new = json.loads(original), json.loads(current)
+        for manifest in (old, new):
+            if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.pop('version', ''))):
+                return False
+        return old == new
+    pattern = r'(?m)^RELEASE_VERSION = "\d+\.\d+\.\d+"$'
+    return (len(re.findall(pattern, original)) == len(re.findall(pattern, current)) == 1
+            and re.sub(pattern, '', original) == re.sub(pattern, '', current))
+
+
+def version_edits(base: str, files: list[str]) -> set[str]:
+    return {path for path in files if path in ('frontend/package.json', 'audio_intel/version.py')
+            and version_only(base, path)}
+
 
 # A change must have an explicit owner here. Shared fixtures, workflow edits,
 # dependency locks and new unclassified paths all require the full suites.
@@ -39,10 +73,10 @@ BASE_TESTS = ('tests/test_version.py', 'tests/test_api_docs.py', 'tests/test_ci_
               'tests/test_ci_selection.py')
 
 
-def select(files: list[str]) -> dict:
+def select(files: list[str], versions: set[str] | None = None) -> dict:
     areas = set()
     for path in files:
-        if SAFE.fullmatch(path):
+        if SAFE.fullmatch(path) or (versions and path in versions):
             continue
         area = PATHS.get(path)
         if re.fullmatch(r'audio_intel/assets/(audiobook|reader)/[^/]+\.(css|js)', path):
@@ -70,7 +104,8 @@ def select(files: list[str]) -> dict:
 
 def candidate(base: str) -> dict:
     try:
-        return select(changes(base))
+        files = changes(base)
+        return select(files, version_edits(base, files))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         return dict(route='full', reason=type(exc).__name__)
 

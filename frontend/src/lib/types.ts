@@ -60,8 +60,11 @@ export type NarrationKind='page_number'|'note_reference'|'note_body'|'running_he
 export type NarrationOptions={skip_enabled:boolean;skip_kinds:NarrationKind[];natural_pauses:boolean;analysis_revision?:string|null;overrides?:{start:number;end:number;action:'speak'|'skip'}[]}
 export type DocumentAnnotation={start:number;end:number;kind:NarrationKind;reason:string;page?:number}
 export type DocumentLocation={offset:number;label:string;page?:number|null}
-export type DocumentText={text:string;start:number;total_chars:number;analysis_revision?:string|null;source_format?:string|null;annotations?:DocumentAnnotation[];boundaries?:{offset:number;kind:'paragraph'|'chapter'}[];inline_styles?:{start:number;end:number;kind:'sup'|'sub'}[];images?:{offset:number;name:string;url:string;alt:string;width:number;height:number;page?:number|null;text_ranges?:[number,number][]}[];pages?:{number:number;start:number;end:number}[]}
-export type DocumentEstimate={original_bytes:number;compact_bytes:number;chapters_bytes:number}
+export type DocumentText={pdf_joins?:number[]|null;text:string;start:number;total_chars:number;analysis_revision?:string|null;source_format?:string|null;annotations?:DocumentAnnotation[];boundaries?:{offset:number;kind:'paragraph'|'chapter'}[];inline_styles?:{start:number;end:number;kind:'sup'|'sub'}[];images?:{offset:number;name:string;url:string;alt:string;width:number;height:number;page?:number|null;text_ranges?:[number,number][]}[];pages?:{number:number;start:number;end:number}[]}
+export type DocumentEstimate={
+ original_bytes:number;compact_bytes:number;chapters_bytes?:number
+ mp3_original_bytes:number;mp3_compact_bytes:number;read_only_count:number;has_cover:boolean
+}
 export type DocumentCapability={supported:boolean;formats:string[];max_upload_bytes:number;max_total_chars:number;max_sections:number;default_target_section_chars:number;min_target_section_chars:number;max_target_section_chars:number}
 export type DocumentImport={replacement_required?:boolean;id:string;name:string;size_bytes:number;storage_bytes:number;created_at:string;updated_at:string;state:'queued'|'running'|'ready'|'failed';metadata:{title?:string;total_chars?:number;warnings?:string[];analysis_revision?:string;narration_version?:number;reanalysis_error?:string|null};error?:string}
 export type DocumentSection={spoken_chars?:number|null;speakable?:boolean;id:string;index:number;title:string;start:number;end:number;char_count:number;basis:string;page_start?:number|null;page_end?:number|null;content_hash?:string|null}

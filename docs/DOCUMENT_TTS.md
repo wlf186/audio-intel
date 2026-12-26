@@ -12,15 +12,34 @@
 
 分段 ZIP 使用 ZIP_STORED 和 ZIP64，原版完整 MP3 仅重封装现有音频包；两者即时流式传输，背压限制缓冲，不额外写入服务器 SSD。默认同时最多两项批量下载。断开连接释放文件和下载名额，下载中不能删除任务。批量下载不支持 Range，失败后从头下载；单段 MP3 支持 Range。MP3 编码帧可能在章节边界留下少量填充，不承诺无缝播放。反向代理应遵循 `X-Accel-Buffering: no` 并允许长连接。
 
-## PDF 解析 v9 / PDF extraction v9
+## PDF 解析 v10 / PDF extraction v10
 
-部分 PDF 把大标题按字绘制，或先绘制一整列日期、编号和目录页码。v9 结合基线、间距及完整文字行判断段落。仅在能逐行配对时恢复分离的目录页码、年表日期、连续编号和出处页码范围。条目换行保留在原条目内。已识别的双栏正文继续按栏阅读。正文中的部分中文偏旁兼容字符会按上下文转为对应汉字，书签定位也允许排版空白差异。
+对保留的 PDF，在「朗读处理」中选择「重新分析文档」。核对章节选择、解析提醒和跳读范围，再提交新任务。重新上传同一文件可能复用旧记录。已完成任务、原有音频和重试使用的朗读计划保持不变。
 
-检查预览中的解析提醒，可跳转到疑似逐字朗读、书签定位不明和列表顺序不确定的页面。证据不足时保留原顺序，仍可继续合成。目录定位码默认跳读，普通日期和编号正常朗读。书末出处章节有标题和成组页码范围两项证据时可识别为参考书目。要听这些条目，在「朗读处理」中取消跳过参考书目。选择全部可读章节时，整书 HTML 也保留跳读的参考资料。
+- 解析器结合文字行、字号、位置和 PDF 内部链接，将分离的日期、列表编号和定位页码放回对应条目。正文编号和日期保留。导读中的主题与推荐理由正常朗读，已确认的跳转页码遵循目录定位选项。
+- 正文引注与书末出处分别遵循引用标记和参考书目选项。带括号的标记需要匹配目标条目。没有链接时需要连续的编号定义和明确的引用语境。选中全部可朗读分段时，整书 HTML 默认保留仅阅读的参考资料。若不需要，可在下载选择窗口取消。
+- 连续阅读和整书 HTML 根据版面连接换行，把已识别的页码放到段落旁。原文预览保留换行。分辑页上独立的矢量插画可保留在标题和题词之间。阅读器不会为无图文档生成封面。
+- 当分栏顺序、引注、插画或汉字间距缺乏可靠依据时，检查预览的「解析提醒」。可以跳到对应 PDF 页核对，疑似编号仍可朗读。提示不会阻止提交。仅有扫描图像的正文仍需用户先做 OCR。
 
-To update a retained PDF, choose **Reanalyze** and review the new preview before submitting a new job. The v9 parser groups fragmented titles and pairs reliably aligned list labels and contents locators. Check page warnings for uncertain layouts. Existing audio and retries keep their original plans.
+For retained PDFs, choose **Reanalyze** and review the chapter selection and any page warnings before submitting a new job. PDF v10 pairs detached dates and list labels, checks linked citations against source entries and retains guide text while skipping verified page locators. Existing audio and retry plans stay unchanged. Continuous reading uses verified line joins. The raw view keeps its original breaks.
 
-开发回归可在仓库根目录执行 `AUDIO_INTEL_LOAD_ENV=0 .runtime/api/bin/python -m scripts.compare_document_parses data/documents/*/`，参数为已成功解析且含原件的导入目录。工具逐本比较已保存结果与新版提取，向标准输出写入 JSON 摘要，不写回书库。每次仅在临时目录生成一本书的图片包，默认上限 256 MiB，比较后删除。报告包含解析时间、采样峰值内存、图片包字节数及解析 JSON 估算大小。字符统计忽略空白和已知偏旁差异，仍须核对变更页的内容顺序。
+用以下命令预览一个 PDF，检查章节、解析提醒以及第一个正文窗口中的软换行数。命令只导入和预览，不提交合成任务。
+
+```bash
+.runtime/api/bin/python scripts/tts_document.py example.pdf --preview-only
+```
+
+### 开发回归 / Regression checks
+
+```bash
+AUDIO_INTEL_LOAD_ENV=0 .runtime/api/bin/python -m scripts.compare_document_parses --corpus data
+```
+
+将 `data` 替换为实际数据目录。工具按原件 SHA-256 去重，逐本检查已导入原件及历史任务留存的原件。PDF 用同一原件分别生成 v9、v10 结果，并用 PDFium 单独核对链接、行列配对与插画。也可将单个导入目录作为位置参数，与已保存的解析比较。每份文档向标准输出写一行 JSON 摘要，报告解析时间、采样峰值内存和图包大小。图片编码后流入字节计数器，全库检查不生成临时图片包，不写回书库。
+
+检查退出码及 `errors`。对照 `added`、`removed`、`reordered_pages` 和 `risk_pages` 复核新增跳读、插画变化、可疑孤立数字和行列顺序。仅凭字符总量或两个版本输出一致无法判断是否正确。发现的新案例应提炼为匿名测试并加入反例，原件和本机报告留在本地。
+
+The command checks imports and retained job sources one at a time. It returns a nonzero status for parsing or integrity failures. Review flagged pages and changed omissions separately. Never publish private inputs or the local report.
 
 ## API 调用与资源限制 / API workflow and limits
 
@@ -49,6 +68,8 @@ $baseUrl = if ($env:AUDIO_INTEL_BASE_URL) { $env:AUDIO_INTEL_BASE_URL } else { '
 
 服务端在创建事务内保存可选的 `request.document.audio_metadata`（`version: 1`、`album`、`artist`、`album_artist`），不接受调用方传入这些字段。后续声纹改名、删除、任务重试和幂等重放不会改变专辑。标题沿用保存的文档标题，不自动缩短或改写书名。分段 ZIP 与单段下载包含相同标签；完整 MP3 使用相同专辑，Title 为“文档标题 · 完整音频”，不写分段曲序，即时流式导出。
 
+原版和轻量版整本 MP3 下载时都会尝试嵌入已确认的原书封面（ID3v2.3 APIC 正面封面帧）。分段勾选只改变合并的音频范围，不会改动专辑信息、单段文件或 ZIP。历史任务即使没有专辑文字标签，也可在下载整本 MP3 时获得可识别的原封面。
+
 旧任务默认保持原样。需要定向补写时，先用 `.runtime/api/bin/python scripts/tag_document_audio.py --job-id JOB_ID` 只读预览；停止使用该数据目录的服务后添加 `--apply`。工具校验原始检查点，备份 SQLite 和该任务文件，验证补写前后的编码音频包和解码内容一致，再更新该任务的文件大小及 SHA-256。备份位于 `data/backups/document-metadata/`；停服状态下使用 `--job-id JOB_ID --rollback BACKUP_DIRECTORY` 可恢复。支持 `--data-dir`，不支持全量补写；已经完整写入时重复执行不修改文件。已有客户端文件需要重新下载。
 
 English: Newly submitted document jobs write ID3v2.3 album, artist, album artist, title and track tags. Album names combine the saved document title, voice/person name and creation time in UTC (`YYMMDDHHmm`); same-minute name collisions receive `· 2`, `· 3`, etc. Track numbers run from 1/N through N/N for the selected sections. Profile names are snapshotted; unnamed inline clones and voice designs use fixed mode labels. The server persists an optional `request.document.audio_metadata` snapshot with version 1, album, artist and album_artist; callers cannot supply it. Renaming/removing a voice, retrying or replaying a submission preserves the album. Complete MP3 streams use the same album and a complete-audio title without a track number. Existing jobs stay unchanged unless explicitly processed by the offline, single-job `scripts/tag_document_audio.py` tool. Preview is read-only; `--apply` creates verified backups and updates artifact checksums, while `--rollback BACKUP_DIRECTORY` restores that job. Re-download previously obtained files to receive their new tags. No schema migration, additional model inference, re-encoding or cached complete export is needed for tagging.
@@ -66,7 +87,7 @@ BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
 2. 轮询 `GET /api/v1/tts/document-imports/{identifier}` 至 `ready`。
 3. `POST .../{identifier}/preview`，JSON `segmentation_mode`、`target_section_chars`。`GET .../{identifier}/text?start=0&limit=4000` 按需读取正文。
 4. `POST /api/v1/tts/document-jobs`，multipart `document_import_id`、`preview_revision`、重复的 `section_ids` 字段、相同分段配置及现有音色参数；必须带新的 `Idempotency-Key`。不接受 `text` 或未声明字段，输出固定 MP3。
-5. 使用现有任务详情、事件、取消和重试接口。`GET /api/v1/jobs/{job_id}/document/sections` 分页查询检查点；成功后 `/document/download?mode=sections|complete` 直接下载。
+5. 使用现有任务详情、事件、取消和重试接口。`GET /api/v1/jobs/{job_id}/document/sections` 分页查询检查点；成功后用 `GET /api/v1/jobs/{job_id}/document/download` 下载。选段合并时，可向同一任务的 `/document/estimate` 和 `/document/download` 提交 POST 表单。参见[选段估算与下载示例](API.md#选段下载--download-selected-sections)。
 
 交互式字段及错误契约见本地 `/docs`、`/openapi.json`。
 
@@ -87,7 +108,26 @@ English: Document TTS accepts EPUB, TXT, Markdown, text PDFs, DOCX, XLSX and PPT
 
 生成中的文档会显示已完成的分段数。打开「选择试听分段」即可切换任一已生成的分段，使用「播放」或「下载此段 MP3」。新完成的分段会自动加入列表，页面刷新进度时保留当前试听。失败或取消后仍可试听已完成的分段，也可从任务标题旁重试。
 
-整本下载可选择原版或 32 kbps 轻量版 MP3、离线 HTML。轻量版按次使用 CPU 转码，直接发送到浏览器，历史任务可复用已有章节。CLI 在整本下载模式加 `--quality compact`。
+### 整本下载与选段 / Whole-book downloads
+
+1. 打开已成功的文档任务，在「整本下载」旁点击「选择分段」。默认勾选这个任务实际合成的全部分段。
+2. 取消不需要的分段，例如前置正文和目录。可按名称搜索，使用「全选匹配项」或「取消匹配项」批量调整，其他勾选保持不变。至少保留一个有声分段。
+3. 如果任务保留了单独的参考书目或索引，默认勾选「包含仅供阅读的参考资料」。取消后，这些资料会从整本 HTML 中移除。该选项不影响 MP3。
+4. 点击「应用选择」，核对已选数量、时长和预计大小，再下载 MP3 或离线 HTML。可选原版或 32 kbps 轻量版。轻量版按次使用 CPU 转码并直接发送到浏览器。CLI 的整本下载模式可加 `--quality compact`。
+
+所选分段按原书顺序合并，允许不连续或只选一段。下载选项只在当前任务结果页临时保留，刷新页面或切换任务会恢复全选。原任务、合成草稿、在线阅读、试听与分段下载范围保持不变。选段无需重新合成。
+
+In a successful document job, click **Choose sections** under whole-book downloads. All synthesized tracks start selected. Search by title to change only matching items, keep at least one audio section, then choose **Apply selection**. Check the duration and estimated size before downloading original or compact MP3 or HTML. The server joins the selected tracks in book order. Separate read-only references are included by default in HTML and can be unchecked. Reloading or switching jobs resets the download selection. The saved job, draft, online reader, preview and chapter downloads keep their existing scope. See the [API example for an existing job](API.md#选段下载--download-selected-sections).
+
+也可以直接从已有的成功任务下载。用任务详情中的 `result.document.sections[].id` 替换示例 ID。重复指定 `--download-section-id` 可选择多段，省略则下载全部。此模式不提交新任务。
+
+To download an existing job without synthesizing again, supply its job ID and repeat `--download-section-id` for the tracks to keep. Use `--omit-read-only` to leave out reference-only sections in HTML.
+
+```sh
+.runtime/api/bin/python scripts/tts_document.py --job-id "$JOB_ID" \
+  --download-mode html_complete --download-section-id "$SECTION_ID" \
+  --omit-read-only --output selected.html
+```
 
 「按分段下载」提供当前分段的 MP3 音频或 HTML 听读网页，也可下载本次合成的全部分段，每段一个文件，打包为 ZIP。分段下载使用原版音质。
 
@@ -243,9 +283,13 @@ The document toolbar opens segmentation and narration settings in separate dialo
 
 ### 有声书 HTML
 
+在线阅读和整本 HTML 会把可靠识别的 EPUB 或 PDF 原封面放在书名大标题之前，点击可放大。即使取消勾选前置正文或只下载中间一章，整本下载仍保留封面。浏览器标签页可使用内嵌的封面缩略图，文件管理器中的 HTML 文件图标由操作系统决定。论文、纯文本或无法确认封面的旧书直接从标题开始，正文插图仍在原位。旧任务可用任务保留的图片或原件识别封面，重新下载即可更新已有文件，无需重新合成。
+
+When a reliable original EPUB or PDF cover is available, the online reader and whole-book HTML show it before the title and embed a thumbnail as a browser tab icon. File manager icons depend on the operating system. The cover stays even if you exclude the preface. Both MP3 qualities include the artwork as an ID3v2.3 front cover (APIC). If the original cover cannot be verified, HTML starts with the title and MP3 downloads omit the picture. Download the book again to use the assets retained by an older job.
+
 在成功的文档任务中点击「打开有声书」即可在线听读。下载完整 HTML 可离线跨段连播，分段 HTML ZIP 中每个文件都含本段音频，当前分段也可单独下载。手机需使用支持脚本和音频播放的浏览器打开文件。长书可解压 ZIP 后逐章打开。删除任务后在线页失效，已下载文件仍可独立使用。新合成分段使用采样边界高亮，历史录音支持章节定位。续听位置和倍速保存在当前浏览器的本地存储，清除网站数据会清除进度。「更多」可直接跳到上一片段、重播本片段或跳到下一片段。整书可跨章节跳转，缺少时间索引的历史录音按章跳转。
 
-多章有声书点击章节名右侧的「本章剩余」或「全书剩余」即可切换进度条和剩余时间的范围，播放不会中断。全书进度覆盖本次合成的音轨，跳过仅阅读章节。拖动可跨章定位，剩余收听时间随倍速更新。首次默认本章，选择随续听位置保存在当前浏览器本地存储中，清除网站数据后恢复默认。单章文件及缺少有效章节时长的历史任务只显示本章进度。重新打开在线阅读器或重新下载完整 HTML 即可使用。
+多章有声书点击章节名右侧的「本章剩余」或「全书剩余」即可切换进度条和剩余时间的范围，播放不会中断。全书进度覆盖当前书籍实际包含的音轨，跳过仅阅读章节。拖动可跨章定位，剩余收听时间随倍速更新。首次默认本章，选择随续听位置保存在当前浏览器本地存储中，清除网站数据后恢复默认。单章文件及缺少有效章节时长的历史任务只显示本章进度。重新打开在线阅读器或重新下载完整 HTML 即可使用。
 
 Click the remaining time next to the chapter title to switch the seek bar and speed-adjusted time between Chapter and Book. Book mode seeks across narrated chapters. The reader stores this preference with the resume position in local storage, defaulting to Chapter.
 
@@ -253,9 +297,17 @@ Click the remaining time next to the chapter title to switch the seek bar and sp
 
 将原版或轻量版完整 HTML 保存到手机本地，用允许脚本和音频播放的浏览器打开。文件内已包含播放器、正文和音频，播放无需联网。支持 MP3 连续缓冲的浏览器按需准备后续音频，换章时沿用同一个播放源。通常向前缓冲约 120 秒，保留约 30 秒已播音频，空间不足时缩小缓冲。部分 iPhone 浏览器使用 Managed Media Source 时会禁用远程播放。浏览器不支持或初始化失败时自动改为逐章播放，最多提前准备下一章的 4 MiB 数据。锁屏、省电策略、系统回收页面或其他应用接管声音仍可能中断播放，此时回到页面点「继续」。重新下载完整 HTML 即可更新旧书，无需重新合成。
 
-播放器不改写下载的 HTML，也不主动将音频保存到浏览器持久存储。浏览器仍可能自行使用临时文件。正常播放约每 30 秒保存一次简短的续听记录，暂停、修改偏好、切到后台、离开页面或整书播完时也会尝试保存，跳过相同记录。每小时定期保存约 120 次，另计操作和退出。系统强制关闭可能丢失最近的位置。本地文件的存储权限因浏览器而异，移动或重命名文件、换浏览器、无痕浏览或清除网站数据可能影响续听。
+在线和离线有声书在点击「从这里听」、松开进度条或使用跳播、重播、返回操作时，立即记录目标章节和章内时间。音频就绪后跟随实际播放位置。翻目录、搜索和滚动只用于浏览。刷新页面后，播放器保持暂停，优先回到续听位置并在有时间索引时高亮正文。点「继续」即可播放。首次打开带目录锚点的链接仍可按链接定位。
 
-Complete HTML files include all audio for offline playback. Compatible browsers buffer across chapters with a single media source. Others fall back to chapter playback. Managed Media Source can disable remote playback. Device suspension and audio interruptions may require Resume. Playback saves a small local position record about every 30 seconds and on pause, preference changes, hiding, exit or completion when storage is available. Identical records are skipped. Browser-managed temporary storage may still be used.
+全选并保留仅阅读资料时，整本 HTML 沿用原有续听记录。选择部分分段或去掉已有的仅阅读资料时，播放器按本次导出内容分别记录进度，避免覆盖完整版位置。原版和轻量版使用相同的选段规则。浏览器仍可能按本地文件路径隔离存储。
+
+The full edition keeps its existing resume key. A different set of tracks or the removal of available read-only material gets a separate position, so a shorter edition can be played independently. Browsers may also isolate local storage by file path.
+
+播放器不改写下载的 HTML，也不主动将音频保存到浏览器持久存储。浏览器仍可能自行使用临时文件。正常播放约每 5 秒保存一次简短的续听记录，连续播放一小时约 720 次。另在明确跳转、暂停、修改偏好、切到后台、离开页面或整书播完时尝试保存，跳过相同记录。系统强制关闭可能丢失最近的位置。浏览器拒绝本地存储时，播放器会提示手动记下进度，仍可正常播放。移动或重命名本地文件、换浏览器、无痕浏览或清除网站数据可能影响续听。
+
+Complete HTML files include all audio for offline playback. Compatible browsers buffer across chapters with a single media source. Others fall back to chapter playback. Managed Media Source can disable remote playback. Device suspension and audio interruptions may require Resume. When browser storage is available, the player saves a small position record about every 5 seconds during playback (roughly 720 times per hour). It also saves on pause, preference changes, hiding, exit or completion. Identical records are skipped. Browser-managed temporary storage may still be used.
+
+Online and downloaded readers immediately save the chapter and time when you start from a paragraph or commit a seek, including jumps, replays and undo. Browsing and searching leave playback progress intact. Reloading opens the saved passage paused, even if the address still contains an older chapter link. Press Resume to listen. If the browser blocks storage, note your position manually. Download existing books again to update the embedded player without generating new audio.
 
 ### 阅读操作 / Reading controls
 
@@ -267,9 +319,9 @@ Complete HTML files include all audio for offline playback. Compatible browsers 
 
 同一受鉴权下载接口支持 mode=reader（在线页面）、html_complete、html_sections 和 html_section，最后一种需传 section_id。CLI 可用 `--download-mode html_complete --output book.html`。导出时分块读取已有 MP3 并直接发送，服务器仅额外保存朗读时间索引。
 
-选择全部可朗读分段时，独占分段且整段跳读的参考书目和索引会作为仅阅读章节按原书顺序呈现在整书 HTML 的正文和目录中，也可以搜索和打印。整书分章 ZIP 会额外附上 `reference-material.html`。单章和只选部分章节的 HTML 保留所选章节范围内的资料。仅阅读章节不生成音轨，文件大小估算包含这些资料。
+提交合成时选中全部可朗读分段，任务会保留独占分段且整段跳读的参考书目和索引。下载时即使只选部分音轨，整本 HTML 也默认包含这些仅阅读章节，按原书顺序排列，可搜索和打印。仅阅读章节计入 HTML 大小估算，不生成音轨。分章 ZIP 仍会单独附上 `reference-material.html`（如有）。单章下载仅保留本章范围内的资料。
 
-EPUB 的内嵌位图、封面和插页，以及 PDF 中可定位的位图、独立矢量图、封面和插图页，在在线和离线 HTML 中随正文显示。PDF 已绘入插图的字样随原图显示，能确认属于插图的文字层或 OCR 不再重复进入正文和朗读。普通图题及邻近段落仍进入朗读。引用号按字形及来源编号识别。扫描原件缺少可靠的脚注标记时，系统保留提取文本，并在能识别分章尾注时提示核对。选段 HTML 只包含对应分段的图片，离线也可查看。
+EPUB 的内嵌位图和插页，以及 PDF 中可定位的位图、独立矢量图和插图页，在在线和离线 HTML 中随正文显示。PDF 已绘入插图的字样随原图显示，能确认属于插图的文字层或 OCR 不再重复进入正文和朗读。普通图题及邻近段落仍进入朗读。引用号按字形及来源编号识别。扫描原件缺少可靠的脚注标记时，系统保留提取文本，并在能识别分章尾注时提示核对。除独立封面外，整本 HTML 保留所选内容对应的图片，离线也可查看。
 
 为选定的历史任务补图或更新排版时，按维护流程停服，传入实际数据目录下的任务路径。先运行 `--dry-run`，确认保留的 EPUB/PDF 原件可复现已保存的正文 SHA-256，并核对图片数量、目录和注释识别结果。
 

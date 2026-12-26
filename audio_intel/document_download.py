@@ -108,6 +108,51 @@ class Sink(io.RawIOBase):
         return value
 
 
+class _Mp3Sink(Sink):
+    """Insert an optional picture into the first ID3v2.3 block, before any audio."""
+
+    def __init__(self, cover_jpeg: bytes | None):
+        super().__init__()
+        self.cover_jpeg = cover_jpeg
+
+    def drain(self) -> bytes:
+        # FFmpeg's attached-picture muxer seeks back to write the tag size
+        # after flushing the header. That leaves a zero size on a streaming
+        # sink. Extend its completed text tag instead, once per download.
+        if self.cover_jpeg:
+            self._insert_cover(self.cover_jpeg)
+            self.cover_jpeg = None
+        return super().drain()
+
+    def _insert_cover(self, jpeg: bytes) -> None:
+        from PIL import Image
+        from .document_images import MAX_SIDE
+
+        if (len(jpeg) > 2 * 1024**2 or not jpeg.endswith(b"\xff\xd9")
+                or len(self.pending) < 10 or not self.pending.startswith(b"ID3\x03\x00\x00")
+                or any(value > 127 for value in self.pending[6:10])):
+            return
+        try:
+            with Image.open(io.BytesIO(jpeg), formats=["JPEG"]) as image:
+                if max(image.size) > MAX_SIDE:
+                    return
+                image.draft("RGB", (64, 64))
+                image.load()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return
+
+        # ISO-8859-1, JPEG, front cover (3), empty description. The tag size
+        # uses seven bits per byte, while v2.3 frame lengths are big endian.
+        fields = b"\x00image/jpeg\x00\x03\x00"
+        payload_size = len(fields) + len(jpeg)
+        shifts = (21, 14, 7, 0)
+        old_size = sum(value << shift for value, shift in zip(self.pending[6:10], shifts))
+        size = old_size + 10 + payload_size
+        if size < 1 << 28:
+            self.pending[6:10] = bytes((size >> shift) & 127 for shift in shifts)
+            self.pending[10:10] = b"APIC" + payload_size.to_bytes(4, "big") + b"\x00\x00" + fields + jpeg
+
+
 def zip_stream(files: list[tuple[str, Path]]) -> Iterator[bytes]:
     sink = Sink()
     with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
@@ -125,9 +170,10 @@ def zip_stream(files: list[tuple[str, Path]]) -> Iterator[bytes]:
         yield sink.drain()
 
 
-def mp3_stream(files: list[tuple[str, Path]], metadata: dict[str, str] | None = None) -> Iterator[bytes]:
+def mp3_stream(files: list[tuple[str, Path]], metadata: dict[str, str] | None = None,
+               *, cover_jpeg: bytes | None = None) -> Iterator[bytes]:
     import av
-    sink = Sink()
+    sink = _Mp3Sink(cover_jpeg)
     cursor = 0
     expected = None
     with av.open(sink, "w", format="mp3", options={"write_xing": "0", "id3v2_version": "3", "write_id3v1": "0"}) as target:
@@ -155,11 +201,12 @@ def mp3_stream(files: list[tuple[str, Path]], metadata: dict[str, str] | None = 
         yield sink.drain()
 
 
-def compact_mp3(files: list[tuple[str, Path]], metadata: dict[str, str] | None = None) -> Iterator[bytes]:
+def compact_mp3(files: list[tuple[str, Path]], metadata: dict[str, str] | None = None,
+                *, cover_jpeg: bytes | None = None) -> Iterator[bytes]:
     """Encode continuously across chapter boundaries, retaining only a small output buffer."""
     import av
 
-    sink = Sink()
+    sink = _Mp3Sink(cover_jpeg)
     with av.open(sink, "w", format="mp3", options={"write_xing": "0", "id3v2_version": "3"}) as target:
         target.metadata.update(metadata or {})
         stream = target.add_stream("libmp3lame", rate=24000)

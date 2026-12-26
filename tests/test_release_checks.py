@@ -139,7 +139,10 @@ def test_risk_and_regression_union():
     assert pre.selection(['frontend/package.json'], set())['risk'] == 'high'
     result = pre.selection(['asr/pipeline.py', 'frontend/src/pages/TtsPage.tsx'], set())
     assert result['risk'] == 'high'
-    assert {'tts-', 'asr-', 'document', '@release-smoke'} <= set(result['browser'])
+    assert result['full'] and result['route'] == 'full'
+    mapped = pre.selection(['frontend/src/pages/AsrPage.tsx', 'frontend/src/pages/TtsPage.tsx'], set())
+    assert mapped['route'] == 'quick' and not mapped['full']
+    assert {'tts-workspace.spec.ts', 'asr-workspace.spec.ts', 'document-interactions.spec.ts'} <= set(mapped['browser'])
     assert pre.selection(['audio_intel/db.py'], set())['full']
 
 
@@ -254,3 +257,70 @@ def test_delivery_counts_only_matching_pushes_and_bounds_history(tmp_path, monke
     assert rows[-1]['runner_seconds'] == 11 and rows[-1]['queue_seconds'] == 2
     assert rows[-1]['total_seconds'] == 14 and rows[-1]['backend_runner_seconds'] == 9
     assert 'p90' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('platform', ['linux', 'windows'])
+def test_browser_trials_and_summary_require_complete_coverage(monkeypatch, platform):
+    from datetime import datetime, timedelta, timezone
+
+    origin = datetime(2026, 12, 26, tzinfo=timezone.utc)
+
+    def stamp(seconds):
+        return (origin + timedelta(seconds=seconds)).isoformat()
+
+    runs = success()
+    jobs = runs[platform]['jobs']
+    browser = next(job for job in jobs if job['name'] == 'browser')
+    jobs.remove(browser)
+    jobs.extend(dict(browser, name=f'browser ({group})') for group in 'ab')
+    assert not ci.passed(runs)
+    gate = next(job for job in jobs if job['name'] == platform)
+    gate['steps'].append(dict(name='Verify exact browser coverage', conclusion='success'))
+    assert ci.passed(runs)
+    b = jobs.pop()
+    assert not ci.passed(runs)
+    jobs.extend([b, browser])
+    assert not ci.passed(runs)  # A comparison cannot serve as main or tag evidence.
+    durations = {'browser': 900, 'browser (a)': 460, 'browser (b)': 480, platform: 940}
+
+    def lookup(path):
+        start = int(path.split('/')[2])*1000
+        return dict(event='workflow_dispatch', path=f'.github/workflows/{platform}.yml',
+                    conclusion='success', run_attempt=1, head_sha=SHA, head_branch='ci/trial',
+                    created_at=stamp(start), updated_at=stamp(start+945))
+
+    def pages(path, *args, **kwargs):
+        start = int(path.split('/')[2])*1000
+        return [dict(j, started_at=stamp(start+10), completed_at=stamp(start+durations.get(j['name'], 680)))
+                for j in jobs]
+
+    monkeypatch.setattr(ci, 'api', lookup)
+    monkeypatch.setattr(ci, 'pages', pages)
+    results = ci.compare_browser_trials(platform, [1, 2])
+    assert all(t['saved_seconds'] == 220 and t['extra_runner_seconds'] == 30 and t['qualified'] for t in results)
+    durations['browser (a)'] = 781
+    assert not ci.compare_browser_trials(platform, [1, 2])[0]['qualified']
+    for ids in ([1, 1], [2, 1]):
+        with pytest.raises(ValueError):
+            ci.compare_browser_trials(platform, ids)
+    monkeypatch.setattr(ci, 'api', lambda path: dict(lookup(path), run_attempt=2))
+    with pytest.raises(ValueError):
+        ci.compare_browser_trials(platform, [1, 2])
+    monkeypatch.setattr(ci, 'api', lookup)
+    gate['steps'].pop()
+    with pytest.raises(ValueError, match='evidence'):
+        ci.compare_browser_trials(platform, [1, 2])
+
+
+def test_scheduled_audit_advisory_never_substitutes_for_candidate(monkeypatch):
+    monkeypatch.setattr(ci, 'api', lambda path: {'workflow_runs': []})
+    assert pre.latest_security_audit()['result'] == 'unavailable'
+    row = dict(head_sha=SHA, created_at='2026-12-25T00:00:00Z', html_url='url', conclusion='failure')
+    monkeypatch.setattr(ci, 'api', lambda path: {'workflow_runs': [row]})
+    assert pre.latest_security_audit()['result'] == 'failure'
+    monkeypatch.setattr(pre.time, 'time', lambda: ci.epoch(row['created_at']) + 36*3600 + 1)
+    assert pre.latest_security_audit()['stale']
+    monkeypatch.setattr(pre, 'git', lambda *args: '')
+    monkeypatch.setattr(pre, 'changes', lambda base: ['requirements-lock/linux/api.txt'])
+    plan = pre.risk('origin/main')
+    assert plan['full'] and plan['changed_inputs'] == ['requirements-lock/linux/api.txt']

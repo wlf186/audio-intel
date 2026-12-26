@@ -15,7 +15,17 @@
   let objectUrl
   let index = -1, revision = 0, current, picked, returning, following = true, lastSave = Date.now()
   let cues = [], resume, chosenStart, finished = false
-  try { resume = JSON.parse(localStorage.getItem(key)) } catch {}
+  function storageWarning(){
+    if(el('storage-warning'))return
+    const warning=document.createElement('small')
+    warning.id='storage-warning'
+    warning.setAttribute('role','status')
+    warning.textContent=label('无法保存续听位置，请记下进度。','Resume unavailable. Note your position.')
+    document.querySelector('footer').prepend(warning)
+  }
+  try { resume = JSON.parse(localStorage.getItem(key)) } catch(error) {
+    if(!(error instanceof SyntaxError))storageWarning()
+  }
   function clock(t){
     const minutes=Math.floor(t/60)
     const pad=n=>String(n).padStart(2,'0')
@@ -24,6 +34,11 @@
   const seek=el('seek')
   const remaining=document.querySelector('time')
   const lengths=sections.map(section=>Number(section.dataset.duration))
+  const savedIndex=sections.findIndex(s=>s.dataset.id===resume?.id)
+  if(resume && (savedIndex<0 || !Number.isFinite(resume.time) || resume.time<0 ||
+      (lengths[savedIndex]>0 && resume.time>lengths[savedIndex]+1))){
+    resume={...resume,id:undefined,time:undefined,ended:false}
+  }
   const offsets=[0]
   for(const length of lengths)offsets.push(Math.round((offsets.at(-1)+length)*1000)/1000)
   const available=lengths.length>1 && lengths.every(n=>Number.isFinite(n)&&n>0)
@@ -38,14 +53,20 @@
       try{if(type?.isTypeSupported?.('audio/mpeg')){Source=type;break}}catch{}
     }
   }
+  // A new source starts its own media clock at zero. Until the requested
+  // position takes effect, only the user's chapter-relative target is valid.
+  let loading=false, seeking=false, pendingTime=0
+  function settled(){
+    return !loading && !seeking && audio.readyState>0
+  }
   function localTime(){
-    if(!audio.readyState)return pendingTime
+    if(!settled())return pendingTime
     return Math.max(0,audio.currentTime-(stream?.start(index)??0))
   }
   function snapshot(){
-    const i=stream && audio.readyState?stream.chapter(audio.currentTime):index
+    const i=stream && settled()?stream.chapter(audio.currentTime):index
     const time=i===index?localTime():audio.currentTime-stream.start(i)
-    return {id:sections[i]?.dataset.id,time,ended:finished,speed:Number(speed.value)}
+    return {id:sections[i]?.dataset.id,time,ended:finished}
   }
   const speed = el('speed')
   let font = Number.isInteger(resume?.font) ? Math.max(80,Math.min(200,resume.font)) : 100
@@ -71,18 +92,21 @@
   function persist(state){
     const value=JSON.stringify({...state,whole,speed:Number(speed.value),font,lowerPitch:pitch.checked})
     if(value===lastStored)return
-    lastStored=value
     lastSave=Date.now()
-    try { localStorage.setItem(key,value) } catch {}
+    try {
+      localStorage.setItem(key,value)
+      lastStored=value
+      el('storage-warning')?.remove()
+    } catch { storageWarning() }
   }
-  function preferences(){persist(index>=0 && audio.readyState ? snapshot() : resume)}
+  function preferences(){if(index>=0)save();else persist(resume)}
   for(const [id,delta] of [['smaller',-10],['larger',10],['font-reset',0]]){
     el(id).onclick=()=>{font=delta?font+delta:100;applyFont();preferences()}
   }
   applyFont()
   applyRate()
   function save() {
-    if (index < 0 || !audio.readyState) return
+    if(index<0 || (!loading && !seeking && !audio.readyState))return
     const state = snapshot()
     resume=state
     persist(state)
@@ -101,7 +125,7 @@
   const starts = sections.map(section => [...new Set(
     Array.from(section.querySelectorAll('[data-at]'), node => Number(node.dataset.at))
   )])
-  let visibleChapter = -1, pinned = false, pendingTime = 0
+  let visibleChapter = -1, pinned = false
   function markChapter(i, link=links[i]) {
     if (visibleChapter === i && link?.hasAttribute('aria-current')) return
     el('toc').querySelector('[aria-current]')?.removeAttribute('aria-current')
@@ -159,7 +183,7 @@
   mode(whole)
   function sync() {
     if(index < 0) return
-    if(stream && audio.readyState){
+    if(stream && settled()){
       const i=stream.chapter(audio.currentTime)
       if(i!==index)select(i)
       stream.pump()
@@ -181,7 +205,7 @@
       }
     }
     if(!dragging) progress(index,t)
-    if(!audio.paused && Date.now()-lastSave>=30000)save()
+    if(!audio.paused && Date.now()-lastSave>=5000)save()
     if(!stream && !audio.paused && audio.duration-t<45 && prepared!==false){
       try{prepareNext()}catch{prepared=false}
     }
@@ -226,6 +250,19 @@
     links[i]?.classList.add('listening')
     message(sections[i].dataset.title+(cues.length?'':label(' · 本段支持按时间定位',' · Seek by time')))
   }
+  function seekMedia(i){
+    const target=pendingTime+(stream?.start(i)??0)
+    audio.currentTime=stream?target:Math.min(target,audio.duration||target)
+    seeking=audio.seeking
+  }
+  // Explicit navigation is a checkpoint, even when a reload interrupts
+  // loading. Normal playback and automatic chapter changes stay coalesced.
+  function navigate(i,time=0,start=true,follow=true){
+    if(!sections[i])return
+    resume={id:sections[i].dataset.id,time,ended:false}
+    persist(resume)
+    open(i,time,start,follow)
+  }
   function open(i,time=0,start=true,follow=true,automatic=false,force=false){
     if(i<0 || i>=sections.length)return
     following=follow
@@ -234,12 +271,14 @@
     finished=false
     if(!force && i===index && (!stream || stream.contains(i,time))){
       if(follow){pinned=true;markChapter(i)}
-      if(audio.readyState)audio.currentTime=time+(stream?.start(i)??0)
+      if(!loading && audio.readyState)seekMedia(i)
       if(start && audio.paused)void play()
       sync()
       return
     }
     const token=++revision
+    loading=true
+    seeking=false
     intent++
     stream?.close()
     stream=null
@@ -278,9 +317,9 @@
     audio.src=objectUrl||sections[i].dataset.src
     applyRate()
     audio.onloadedmetadata=()=>{
-      if(token!==revision)return
-      const target=pendingTime+(stream?.start(i)??0)
-      if(target>0)audio.currentTime=stream?target:Math.min(target,audio.duration||target)
+      if(token!==revision || !audio.readyState || audio.currentSrc!==audio.src)return
+      loading=false
+      if(pendingTime>0)seekMedia(i)
       sync()
     }
     audio.onpause=()=>{
@@ -298,25 +337,27 @@
     const time=audio.readyState?localTime():pendingTime
     open(index,time,!audio.paused,following,false,true)
   }
-  function restore(state){
+  function restore(state,explicit=false){
     const i=sections.findIndex(s=>s.dataset.id===state?.id)
     if(i>=0 && Number.isFinite(state.time) && state.time>=0){
       const atEnd=i===sections.length-1 && lengths[i]>0 && state.time>=lengths[i]
-      open(i,state.ended||atEnd?0:state.time)
+      const time=state.ended||atEnd?0:state.time
+      if(explicit || state.ended || atEnd)navigate(i,time)
+      else open(i,time)
       return true
     }
     return false
   }
-  function jump(i,t){if(index>=0){returning=snapshot();el('undo').disabled=false}open(i,t)}
+  function jump(i,t){if(index>=0){returning=snapshot();el('undo').disabled=false}navigate(i,t)}
   if(resume && sections.some(s=>s.dataset.id===resume.id)){
     el('play-label').textContent=resume.ended ? label('重听','Replay') : label('继续 ','Resume ')+clock(resume.time)
     message(sections.find(s=>s.dataset.id===resume.id).dataset.title)
   }
   el('play').onclick=()=>{
     if(index<0){
-      if(chosenStart)open(chosenStart.index,chosenStart.time)
+      if(chosenStart)navigate(chosenStart.index,chosenStart.time)
       else if(!restore(resume))open(0)
-    } else if(finished)open(index)
+    } else if(finished)navigate(index)
     else if(audio.paused)void play()
     else {intent++;audio.pause()}
   }
@@ -325,9 +366,14 @@
     el('play-label').textContent=label('暂停','Pause')
     if(el('status').classList.contains('error'))message(sections[index].dataset.title)
   }
-  audio.ontimeupdate=audio.onseeked=sync
+  audio.ontimeupdate=sync
+  audio.onseeked=()=>{
+    if(loading || audio.seeking || !audio.readyState)return
+    seeking=false
+    sync()
+  }
   audio.onended=()=>{
-    if(!audio.ended)return
+    if(!audio.ended || !settled())return
     sync()
     if(index+1<sections.length)open(index+1,0,true,following,true)
     else{
@@ -341,14 +387,14 @@
   audio.onwaiting=()=>stream?.pump()
   audio.onerror=()=>{if(audio.error)stream?fallback():showAudioError()}
   function showAudioError(){message(label('音频无法播放，请重新打开文件或下载当前分段。','Audio unavailable. Reopen the file or download this section again.'),true)}
-  el('back').onclick=()=>{if(index>=0)open(index,Math.max(0,localTime()-10),!audio.paused,following)}
+  el('back').onclick=()=>{if(index>=0)navigate(index,Math.max(0,localTime()-10),!audio.paused,following)}
   if(navigator.mediaSession){
     const actions={
       play:()=>{if(audio.paused)el('play').click()},
       pause:()=>{intent++;audio.pause()},
       seekbackward:()=>el('back').click(),
-      nexttrack:()=>open(index+1,0,!audio.paused,following),
-      previoustrack:()=>open(index-1,0,!audio.paused,following)
+      nexttrack:()=>navigate(index+1,0,!audio.paused,following),
+      previoustrack:()=>navigate(index-1,0,!audio.paused,following)
     }
     for(const [action,handler] of Object.entries(actions)){
       try{navigator.mediaSession.setActionHandler(action,handler)}catch{}
@@ -367,7 +413,7 @@
       index>=0?index:chosenStart?.index??Math.max(0,saved)
     const time=whole?value-offsets[i]:value
     const playing=!audio.paused
-    open(i,time,playing,following)
+    navigate(i,time,playing,following)
     if(!playing)el('play-label').textContent=label('继续','Resume')
   }
   const panel=el('speed-panel')
@@ -390,18 +436,18 @@
     if(index<0)return
     const times=starts[index]
     const pos=cueIndex(times,localTime())
-    if(direction===0){open(index,times[Math.max(0,pos)]??0);return}
+    if(direction===0){navigate(index,times[Math.max(0,pos)]??0);return}
     const target=times[pos+direction]
-    if(target!==undefined){open(index,target);return}
+    if(target!==undefined){navigate(index,target);return}
     const adjacent=index+direction
     if(adjacent<0 || adjacent>=sections.length)return
-    open(adjacent,(direction<0?starts[adjacent].at(-1):starts[adjacent][0])??0)
+    navigate(adjacent,(direction<0?starts[adjacent].at(-1):starts[adjacent][0])??0)
   }
   el('prev').onclick=()=>move(-1)
   el('restart').onclick=()=>move(0)
   el('next').onclick=()=>move(1)
   el('follow').onclick=()=>{following=true;pinned=true;markChapter(index);el('follow').hidden=true;const node=sections[index]?.querySelector('.active')||sections[index];(el(node?.dataset.picture)||node)?.scrollIntoView({block:'center'})}
-  el('undo').onclick=()=>{restore(returning);el('undo').disabled=true}
+  el('undo').onclick=()=>{restore(returning,true);el('undo').disabled=true}
   el('more').onclick=()=>{el('extras').hidden=!el('extras').hidden;el('more').setAttribute('aria-expanded',String(!el('extras').hidden))}
   const nav = el('toc')
   const mobile = matchMedia('(max-width:1199px)')
@@ -479,7 +525,25 @@
   addEventListener('scroll',trackScroll,{passive:true})
   addEventListener('resize',trackScroll)
   trackScroll()
-  if(location.hash)selectAnchor(location.hash)
+  // A reload keeps the last table-of-contents fragment even after playback
+  // has moved elsewhere. Honor fresh deep links and subsequent navigation.
+  const reload=performance.getEntriesByType('navigation')[0]?.type==='reload'
+  if(location.hash && !reload)selectAnchor(location.hash)
+  else if(resume?.id && !resume.ended){
+    const section=sections[savedIndex]
+    const time=starts[savedIndex][Math.max(0,cueIndex(starts[savedIndex],resume.time))]
+    const matches=[...section.querySelectorAll('[data-at]')].filter(n=>Number(n.dataset.at)===time)
+    matches.forEach(node=>node.classList.add('active'))
+    pinned=true
+    markChapter(savedIndex)
+    if(reload)history.scrollRestoration='manual'
+    addEventListener('pageshow',e=>{
+      if(e.persisted || index>=0 || !following)return
+      const node=matches[0]||section
+      const target=el(node.dataset.picture)||node
+      target.scrollIntoView({block:matches.length?'center':'start'})
+    },{once:true})
+  }else if(location.hash)selectAnchor(location.hash)
   document.addEventListener('click',e=>{
     if(el('toc').classList.contains('open') && !e.target.closest('#toc,#menu'))menu(false)
   })

@@ -5,7 +5,7 @@ run-name: Dependency security audit · ${{ github.event_name }} · ${{ github.re
   workflow_call: null
   workflow_dispatch: null
   schedule:
-  - cron: 23 4 * * 1
+  - cron: 23 4 * * *
 permissions:
   contents: read
 concurrency:

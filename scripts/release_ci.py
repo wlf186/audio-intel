@@ -68,6 +68,7 @@ def evidence(sha: str, ref: str, event: str = 'push', cached: dict | None = None
         jobs = pages(f"actions/runs/{run['id']}/jobs", 'jobs', filter='latest')
         result[platform] = {k: run[k] for k in ('id', 'run_attempt', 'head_sha', 'head_branch', 'event',
                                                 'created_at', 'updated_at', 'status', 'conclusion', 'html_url')}
+        result[platform]['platform'] = platform
         result[platform]['jobs'] = [{key: job[key] for key in (
             'name', 'id', 'status', 'conclusion', 'created_at', 'started_at', 'completed_at', 'steps'
         )} for job in jobs]
@@ -82,31 +83,43 @@ def passed(runs: dict[str, Record], *, fresh: bool = False) -> bool:
         if fresh and (run.get('event') != 'push' or run.get('head_branch') != 'main'
                       or not 0 <= time.time() - epoch(run['created_at']) <= 86400):
             return False
-        jobs = run['jobs']
-        names = {job['name'] for job in jobs}
-        if len(names) != len(jobs) or not {platform, 'browser'} <= names:
+        if not platform_passed(platform, run['jobs']):
             return False
-        if platform == 'linux' and not {'backend', 'security / audit'} <= names:
+    return True
+
+
+def platform_passed(platform: str, jobs: list[Record]) -> bool:
+    names = {job['name'] for job in jobs}
+    browser = {name for name in names if name.startswith('browser')}
+    if (len(names) != len(jobs) or platform not in names
+            or browser not in ({'browser'}, {'browser (a)', 'browser (b)'})):
+        return False
+    if platform == 'linux' and not {'backend', 'security / audit'} <= names:
+        return False
+    if platform == 'windows':
+        backend = {n for n in names if n.startswith('backend')}
+        if backend not in ({'backend'}, {'backend (all)'}, {'backend (a)', 'backend (b)'},
+                           {'backend (all)', 'backend (a)', 'backend (b)'}):
             return False
-        if platform == 'windows':
-            backend = {n for n in names if n.startswith('backend')}
-            if backend not in ({'backend'}, {'backend (all)'}, {'backend (a)', 'backend (b)'},
-                               {'backend (all)', 'backend (a)', 'backend (b)'}):
-                return False
-        for job in jobs:
-            if job['status'] != 'completed' or job['conclusion'] != 'success':
-                return False
-            name = job['name']
-            required = ('Backend checks' if name.startswith('backend') else
-                        'Browser checks' if name == 'browser' else
-                        'Require every check to pass' if name == platform else
-                        'Audit every locked environment and tool' if name == 'security / audit' else None)
-            if required and [s['conclusion'] for s in job['steps'] if s['name'] == required] != ['success']:
-                return False
-            if name == 'windows' and 'backend' not in names and not any(
-                s['name'] == 'Verify exact pytest coverage' and s['conclusion'] == 'success' for s in job['steps']
-            ):
-                return False
+    for job in jobs:
+        if job['status'] != 'completed' or job['conclusion'] != 'success':
+            return False
+        name = job['name']
+        required = ('Backend checks' if name.startswith('backend') else
+                    'Browser checks' if name in browser else
+                    'Require every check to pass' if name == platform else
+                    'Audit every locked environment and tool' if name == 'security / audit' else None)
+        if required and [s['conclusion'] for s in job['steps'] if s['name'] == required] != ['success']:
+            return False
+        if name == platform and len(browser) == 2 and not any(
+            s['name'] == 'Verify exact browser coverage' and s['conclusion'] == 'success'
+            for s in job['steps']
+        ):
+            return False
+        if name == 'windows' and 'backend' not in names and not any(
+            s['name'] == 'Verify exact pytest coverage' and s['conclusion'] == 'success' for s in job['steps']
+        ):
+            return False
     return True
 
 
@@ -141,10 +154,12 @@ def tag_mode() -> str:
 
 
 def failure_kind(message: str) -> str:
-    if re.search(r'HTTP 403|Resource not accessible|permission denied', message, re.I):
+    if re.search(r'HTTP 403|Resource not accessible', message, re.I):
         return 'permissions'
-    if re.search(r'AssertionError|Error: expect\(|FAILED tests/|[2-9]\d* failed', message, re.I):
+    if re.search(r'AssertionError|Error: expect\(|FAILED tests[/\\]|\b(?:[2-9]|\d{2,}) failed', message, re.I):
         return 'code-or-test'
+    if re.search(r'permission denied', message, re.I):
+        return 'permissions'
     if re.search('ERR_NO_BUFFER_SPACE|runner has lost communication|runner lost communication', message, re.I):
         return 'infrastructure'
     if re.search('dependency|audit|vulnerabilit', message, re.I):
@@ -152,17 +167,24 @@ def failure_kind(message: str) -> str:
     return 'investigate'
 
 
-def rerun_infrastructure(job: Record) -> None:
-    # No credentials, redirects or unredacted job logs are stored in the journal.
+def diagnose(job: Record) -> str:
+    """Return only a fixed classification. Never print or save job logs."""
     env = os.environ.copy()
     if env.get('GHTK_AUIN'):
         env['GH_TOKEN'] = env['GHTK_AUIN']
     path = 'actions/jobs/' + str(int(job['id']))
-    data = subprocess.run(['gh', 'api', 'repos/{owner}/{repo}/' + path + '/logs'],
-                          env=env, timeout=60, capture_output=True)
-    if data.returncode or failure_kind(data.stdout.decode(errors='replace')) != 'infrastructure':
+    try:
+        data = subprocess.run(['gh', 'api', 'repos/{owner}/{repo}/' + path + '/logs'],
+                              env=env, timeout=15, capture_output=True)
+    except (OSError, subprocess.TimeoutExpired):
+        return 'unavailable'
+    return 'unavailable' if data.returncode else failure_kind(data.stdout.decode(errors='replace'))
+
+
+def rerun_infrastructure(job: Record) -> None:
+    if diagnose(job) != 'infrastructure':
         raise RuntimeError('No conclusive infrastructure evidence. Inspect failed steps before retrying.')
-    api(path + '/rerun', rerun=True)
+    api('actions/jobs/' + str(int(job['id'])) + '/rerun', rerun=True)
 
 
 def poll_seconds(runs: dict[str, Record], unchanged: int) -> int:
@@ -174,24 +196,58 @@ def poll_seconds(runs: dict[str, Record], unchanged: int) -> int:
     return 90 if unchanged >= 2 and any(j['status'] == 'in_progress' for j in pending) else 60
 
 
+def active_seconds(intervals: list[tuple[float, float]]) -> float:
+    """Measure wall time once even if CI for multiple SHAs/platforms overlaps."""
+    total = end = 0.
+    for start, finish in sorted(intervals):
+        total += max(0., finish - max(start, end))
+        end = max(end, finish)
+    return total
+
+
 def timing(runs: dict[str, Record]) -> Record:
-    result = {'runner_seconds': 0, 'queue_seconds': 0, 'steps': {}}
+    result = {'runner_seconds': 0, 'queue_seconds': 0, 'steps': {}, 'attempts': []}
+    refs, shas = {}, {}
     seen = set()
-    for r in runs.values():
+    for r in sorted(runs.values(), key=lambda r: (r['id'], r['run_attempt'])):
+        sha, ref = r.get('head_sha', ''), r['head_branch']
+        platform = r.get('platform') or next((j['name'] for j in r['jobs'] if j['name'] in ('linux', 'windows')), None)
+        attempt = dict(sha=sha, ref=ref, platform=platform, run_id=r['id'], attempt=r['run_attempt'],
+                       conclusion=r['conclusion'], runner_seconds=0., queue_seconds=0.)
+        jobs = []
         for job in r['jobs']:
             if not job['started_at'] or not job['completed_at']:
                 continue
-            identity = (r['id'], job['name'], job['started_at'])
-            if identity in seen:  # successful jobs carried forward on partial reruns
+            # GitHub can assign a fresh job ID and creation time to carried
+            # successes. The original execution keeps its name and start time.
+            identity = (sha, r['id'], job['name'], job['started_at'])
+            if identity in seen or (r['run_attempt'] > 1 and epoch(job['completed_at']) < epoch(job['created_at'])):
                 continue
             seen.add(identity)
+            jobs.append(job)
             start = epoch(job['started_at'])
-            result['runner_seconds'] += epoch(job['completed_at']) - start
-            result['queue_seconds'] += max(0, start - epoch(job['created_at']))
+            attempt['runner_seconds'] += epoch(job['completed_at']) - start
+            attempt['queue_seconds'] += max(0, start - epoch(job['created_at']))
             for s in job['steps']:
                 if s.get('started_at') and s.get('completed_at'):
                     label = f"{job['name']} / {s['name']}"
                     result['steps'][label] = result['steps'].get(label, 0) + epoch(s['completed_at']) - epoch(s['started_at'])
+        if not jobs:
+            continue
+        # GitHub keeps created_at from attempt 1 even after a partial rerun.
+        start = epoch(r['created_at']) if r['run_attempt'] == 1 else min(epoch(j['created_at']) for j in jobs)
+        end = max(epoch(j['completed_at']) for j in jobs)
+        components = [j for j in jobs if j['name'] not in ('linux', 'windows')]
+        last = max(components or jobs, key=lambda j: epoch(j['completed_at']))
+        attempt.update(started=start, completed=end, wall_seconds=end-start, last_job=last['name'])
+        result['attempts'].append(attempt)
+        result['runner_seconds'] += attempt['runner_seconds']
+        result['queue_seconds'] += attempt['queue_seconds']
+        refs.setdefault(ref, []).append((start, end))
+        shas.setdefault(sha, []).append((start, end))
+    result['by_ref_seconds'] = {k: active_seconds(v) for k, v in refs.items()}
+    result['by_sha_seconds'] = {k: active_seconds(v) for k, v in shas.items()}
+    result['active_ci_seconds'] = active_seconds([v for values in refs.values() for v in values])
     return result
 
 
@@ -226,4 +282,42 @@ def compare_trials(ids: list[int]) -> list[Record]:
         results.append(dict(sha=sha, run_id=run_id, full_seconds=full, pair_seconds=pair,
                             extra_runner_seconds=extra,
                             saved_seconds=full-pair, qualified=extra is not None and full-pair >= 120))
+    return results
+
+
+def compare_browser_trials(platform: str, ids: list[int]) -> list[Record]:
+    """Measure both arms from creation through the last required component."""
+    if platform not in ('linux', 'windows') or len(set(ids)) != 2 or len(ids) != 2:
+        raise ValueError('Need two distinct browser comparisons on one platform')
+    results = []
+    identity = None
+    previous_end = 0.
+    for run_id in ids:
+        run = api(f'actions/runs/{run_id}')
+        current = (run['head_sha'], run['head_branch'])
+        start = epoch(run['created_at'])
+        if (run['event'] != 'workflow_dispatch' or run['path'] != f'.github/workflows/{platform}.yml'
+                or run['conclusion'] != 'success' or run['run_attempt'] != 1
+                or (identity and current != identity) or start < previous_end):
+            raise ValueError('Require sequential, successful, unretried trials on the same branch and SHA')
+        identity = current
+        previous_end = epoch(run['updated_at'])
+        jobs = pages(f'actions/runs/{run_id}/jobs', 'jobs', filter='latest')
+        pair = {'browser (a)', 'browser (b)'}
+        shared = [j for j in jobs if j['name'] not in pair | {'browser'}]
+        for arm in [pair, {'browser'}]:
+            if not platform_passed(platform, shared + [j for j in jobs if j['name'] in arm]):
+                raise ValueError('Missing browser comparison evidence')
+        if (any(not j['started_at'] or not j['completed_at'] for j in jobs)
+                or any(j['name'].startswith('browser') for j in shared)
+                or (platform == 'windows' and sum(j['name'].startswith('backend') for j in shared) > 2)):
+            raise ValueError('Unexpected comparison jobs or missing timing')
+        finish = {j['name']: epoch(j['completed_at']) - start for j in jobs}
+        runtime = {j['name']: epoch(j['completed_at']) - epoch(j['started_at']) for j in jobs}
+        common = max(finish[j['name']] for j in shared if j['name'] != platform)
+        full = max(common, finish['browser'])
+        split = max(common, *(finish[n] for n in pair))
+        results.append(dict(platform=platform, sha=current[0], run_id=run_id, full_seconds=full,
+                            pair_seconds=split, saved_seconds=full-split, qualified=full-split >= 120,
+                            extra_runner_seconds=sum(runtime[n] for n in pair)-runtime['browser']))
     return results

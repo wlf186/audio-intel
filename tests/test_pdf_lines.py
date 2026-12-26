@@ -121,7 +121,7 @@ def test_part_prefix_and_final_sources_follow_skip_preferences():
     assert [c['text'] for c in chunks(doc, skip_kinds=[])][-6:] == sources.splitlines()[1:]
 
 
-def test_v8_snapshot_and_v9_reanalysis(tmp_path):
+def test_v8_v9_snapshot_and_v10_reanalysis(tmp_path):
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
     from audio_intel.document_text import extract
@@ -140,9 +140,11 @@ def test_v8_snapshot_and_v9_reanalysis(tmp_path):
     source = tmp_path/'list.pdf'
     writer.write(source)
     old = extract(source, 1000, 10000, pdf_v8=True)
+    prior = extract(source, 1000, 10000, pdf_v9=True)
+    assert prior['version'] == 9 and preview(prior, 'auto', 1000, 100, None)['analysis_stale']
     new = extract(source, 1000, 10000)
     assert old['version'] == 8 and old['text'].startswith('01\n02\n03\n')
-    assert new['version'] == 9 and new['text'].startswith('Notes\n01 One\n02 Two\n03 Three')
+    assert new['version'] == 10 and new['text'].startswith('Notes\n01 One\n02 Two\n03 Three')
     assert preview(old, 'auto', 1000, 100, None)['analysis_stale']
     assert not preview(new, 'auto', 1000, 100, None)['analysis_stale']
     with pytest.raises(LookupError):

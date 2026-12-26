@@ -1,4 +1,4 @@
-<p align="center"><img src="frontend/public/sandevistan-audio.svg" width="76" alt=""></p>
+<p align="center"><img src="https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/frontend/public/sandevistan-audio.svg" width="76" alt="Sandevistan Audio"></p>
 
 <h1 align="center">Sandevistan Audio</h1>
 
@@ -27,9 +27,11 @@
 
 <a name="interface-preview"></a>
 
-[![Illustrated video transcript of a moonrise lesson, with a seekable timeline, slides and two speakers](docs/assets/readme/en-US/video-reading.webp)](docs/VIDEO_TRANSCRIPTION.md)
+Images missing? [View originals](docs/assets/readme/en-US) or [download the source ZIP](https://github.com/wlf186/audio-intel/archive/refs/heads/main.zip), unzip and open `docs/assets/readme/index.html` for the offline gallery.
 
-*Select a frame to revisit the discussion, then export the slides and text to Word or offline HTML. Screenshots use fictional examples and simulated speech processing.*
+[![Illustrated video transcript of a moonrise lesson, with a seekable timeline, slides and two speakers](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/video-reading.webp)](docs/assets/readme/en-US/video-reading.webp)
+
+*[Select a video frame](docs/VIDEO_TRANSCRIPTION.md) to revisit the discussion, then export the slides and text to Word or offline HTML. Screenshots use fictional examples and simulated speech processing.*
 
 <a name="typical-uses"></a>
 
@@ -42,24 +44,24 @@
 | [A book or document](docs/DOCUMENT_TTS.md) | Preview chapters from EPUB, text PDF, DOCX, XLSX, PPTX, Markdown or TXT. Select chapters, resume synthesis after interruptions and download album-tagged MP3 or searchable [HTML audiobooks](docs/DOCUMENT_TTS.md#有声书-html) with offline playback, position saving and EPUB/PDF illustrations. |
 | [Text and a voice](docs/QUICKSTART.md#try-another-workflow) | Use preset voices, clone a consenting speaker from a recording or a saved sample, or describe a new voice with 1.7B VoiceDesign. Save WAV, FLAC or MP3. |
 
-**Illustrated audiobook** · Select a chapter, follow the highlighted passage or pick up where you stopped.
+**[Illustrated audiobook](docs/DOCUMENT_TTS.md#有声书-html)** · Select a chapter, follow the highlighted passage or pick up where you stopped.
 
-[![The Light Across the Lake in the offline reader with chapter navigation, illustration and playback controls](docs/assets/readme/en-US/audiobook.webp)](docs/DOCUMENT_TTS.md#有声书-html)
+[![The Light Across the Lake in the offline reader with chapter navigation, illustration and playback controls](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/audiobook.webp)](docs/assets/readme/en-US/audiobook.webp)
 
 <details>
 <summary>Explore the meeting transcript, voice reference editor, audio player and task history</summary>
 
 [Voiceprints and hotwords](docs/LIBRARY.md) help recognize recurring speakers and specialized vocabulary. You can [correct a name](docs/API.md#asr-speaker-names-and-notes) in a single transcript without rewriting other jobs.
 
-![Two named speakers with timestamps and segment replay](docs/assets/readme/en-US/asr-workspace.webp)
+[![Two named speakers with timestamps and segment replay](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/asr-workspace.webp)](docs/assets/readme/en-US/asr-workspace.webp)
 
 Check the recognized words against the reference before generating speech. Library samples support [3–30 second ranges](docs/API.md#manual-voiceprint-reference-ranges).
 
-![One-time voice clone with a reference recording and editable transcript](docs/assets/readme/en-US/voice-clone.webp)
+[![One-time voice clone with a reference recording and editable transcript](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/voice-clone.webp)](docs/assets/readme/en-US/voice-clone.webp)
 
-![Synthesized speech with a waveform and WAV download](docs/assets/readme/en-US/tts-workspace.webp)
+[![Synthesized speech with a waveform and WAV download](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/tts-workspace.webp)](docs/assets/readme/en-US/tts-workspace.webp)
 
-![Task history with status, elapsed time and storage use](docs/assets/readme/en-US/job-history.webp)
+[![Task history with status, elapsed time and storage use](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/job-history.webp)](docs/assets/readme/en-US/job-history.webp)
 
 </details>
 
@@ -105,7 +107,7 @@ Already installed? [Check the upgrade steps](docs/UPGRADE.md) before changing pr
 
 Open [local Swagger](http://127.0.0.1:20810/docs) or fetch `/openapi.json` on your server. All Swagger assets are hosted locally. Authenticated clients send `Authorization: Bearer <key>`. Client shells do not inherit service settings from `.env`.
 
-![Quick start in the locally hosted Swagger guide](docs/assets/readme/api-docs.webp)
+[![Quick start in the locally hosted Swagger guide](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/api-docs.webp)](docs/assets/readme/api-docs.webp)
 
 </details>
 

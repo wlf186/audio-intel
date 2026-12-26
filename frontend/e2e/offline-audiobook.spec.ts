@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {execFileSync} from 'node:child_process'
+import {readFileSync} from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
@@ -16,17 +17,20 @@ from PIL import Image
 out=Path(sys.argv[1]); root=out.parent
 (root/'input').mkdir(parents=True); (root/'reading').mkdir()
 lines=['阅读时，声音跟随文字。','第二片段。','第三片段。']
+variant=sys.argv[2] if len(sys.argv)>2 else ''
+resume=variant.startswith('resume')
+if resume:lines.extend('第%d段。'%i+'这是一段很长的试听内容。'*10 for i in range(3,18))
 aux=['676','这是一条原书的脚注。','85','重复页眉','9 1','https://example.org/'+('a'*150),'来源文献','索引词条']
 chapter=''.join(lines)+'\\n'+'\\n'.join(aux)
 kinds=['note_reference','note_body','page_number','running_header_footer','toc_locator','url','bibliography','book_index']
 annotations=[dict(start=chapter.index(t),end=chapter.index(t)+len(t),kind=kind) for t,kind in zip(aux,kinds)]
-variant=sys.argv[2] if len(sys.argv)>2 else ''
 ids=['one','two']
+if variant=='resume-single':ids=['one']
 seconds=4
 if variant in ('sequence','compact'):
     ids.extend(str(i) for i in range(3,22))
     seconds=.6
-elif variant=='large':seconds=180
+elif variant=='large' or resume:seconds=180
 source=chapter*len(ids)
 reference_start=len(source)
 read_only=[]
@@ -38,6 +42,9 @@ if len(sys.argv)>2:
 (root/'input/document.txt').write_text(source,encoding='utf-8')
 (root/'input/document.json').write_text(json.dumps({'sections':[dict(id=id,start=i*len(chapter),end=(i+1)*len(chapter)) for i,id in enumerate(ids)],'plans':{id:[dict(text=t) for t in lines] for id in ids},'headings':[dict(offset=len(lines[0]),title=lines[1],level=2)],'annotations':annotations,'narration_options':{'skip_enabled':True},'read_only_sections':read_only}),encoding='utf-8')
 with ImageBundle(root/'input/document-images.zip', 1024**2) as images:
+    if variant=='cover':
+        images.add(Image.new('RGB', (640, 960), 'teal'), 6)
+        images.cover=images.images[-1]
     images.add(Image.new('RGB', (1400, 1000), 'lightblue'), len(lines[0]), '测试插图')
     images.finish(hashlib.sha256(source.encode()).hexdigest())
 mp3=root/'001.mp3'
@@ -52,18 +59,69 @@ with av.open(str(mp3),'w') as container:
     for packet in stream.encode(frame):container.mux(packet)
     for packet in stream.encode():container.mux(packet)
 digest=hashlib.sha256(mp3.read_bytes()).hexdigest()
-for id in ids:(root/'reading'/f'{id}.json').write_text(json.dumps({'version':1,'sha256':digest,'samples':[[0,24000],[30000,54000],[60000,96000]]}))
+samples=[[i*240000,(i+1)*240000] for i in range(18)] if resume else [[0,24000],[30000,54000],[60000,96000]]
+for id in ids:(root/'reading'/f'{id}.json').write_text(json.dumps({'version':1,'sha256':digest,'samples':samples}))
 section=dict(id='one',title='第一章',artifact_name=mp3.name,duration=seconds,sample_rate=24000)
 job=dict(id='book',request={'document':{'title':'离线听读','text_hash':hashlib.sha256(source.encode()).hexdigest()}},result={'artifacts':[{'name':mp3.name,'sha256':digest}],'document':{'sections':[section,dict(section,id='two',title='第二章')]+[dict(section,id=i,title='Track '+i) for i in ids[2:]]}})
+if variant=='resume-single':job['result']['document']['sections'].pop()
 book=Book(job,root,[(mp3.name,mp3)])
+if variant=='cover':
+    with out.open('wb') as handle:handle.writelines(book.html(book.sections))
+    selected=Book(job,root,[(mp3.name,mp3)],sections=book.sections[-1:],include_read_only=False)
+    with (root/'selected.html').open('wb') as handle:handle.writelines(selected.html(selected.sections,compact=True))
+    sys.exit()
 if variant=='legacy':book.sections[1].pop('duration')
 if variant=='long':
     book.sections[0]['title']='A very long chapter title '*8
     book.sections[1]['duration']=360000
-with out.open('wb') as handle:handle.writelines(book.html(book.sections,compact=variant not in ('sequence','large'),locale='en' if variant=='long' else 'zh-CN'))
+with out.open('wb') as handle:handle.writelines(book.html(book.sections,single=variant=='resume-single',online=variant=='resume-online',compact=variant not in ('sequence','large','resume','resume-single'),locale='en' if variant=='long' else 'zh-CN'))
+if resume:sys.exit()
 (root/'reading/two.json').unlink()
 with (root/'single.html').open('wb') as handle:handle.writelines(book.html([book.sections[1]],single=True))
 `
+for(const width of [390,1440])test('book cover and independent selection resume at '+width,async({page,context},info)=>{
+ const file=info.outputPath('with-cover.html')
+ execFileSync(python,['-c',fixture,file,'cover'],{cwd:root})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ page.on('request',r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
+ await context.setOffline(true)
+ await page.setViewportSize({width,height:width===390?844:720})
+ await page.goto(pathToFileURL(file).href)
+ await expect(page.locator('article img')).toHaveCount(1)
+ await expect(page.locator('main > .cover:first-child + h1')).toHaveText('离线听读')
+ await expect(page.locator('link[rel=icon]')).toHaveAttribute('href',/^data:image\/png;base64,/)
+ expect(await page.evaluate(async()=>{
+  const icon=new Image()
+  icon.src=document.querySelector<HTMLLinkElement>('link[rel=icon]')!.href
+  await icon.decode()
+  return [icon.naturalWidth,icon.naturalHeight]
+ })).toEqual([64,64])
+ const cover=page.locator('#book-cover')
+ await expect(cover).toHaveJSProperty('naturalHeight',960)
+ await expect(cover).toBeInViewport({ratio:1})
+ expect(await page.locator('h1').evaluate(h=>h.getBoundingClientRect().bottom<=document.querySelector('footer')!.getBoundingClientRect().top)).toBe(true)
+ await page.getByRole('button',{name:'放大封面'}).click()
+ await expect(page.locator('#image-dialog img')).toHaveJSProperty('naturalWidth',640)
+ await page.keyboard.press('Escape')
+ await page.locator('.chapter').first().click()
+ await page.goto(pathToFileURL(info.outputPath('selected.html')).href)
+ await expect(page.locator('main section')).toHaveCount(1)
+ await expect(page.locator('main section')).toHaveAttribute('data-id','two')
+ await expect(cover).toBeVisible()
+ const key=await page.locator('body').getAttribute('data-book')
+ expect(key).toMatch(/^book:selection:/)
+ await page.locator('.chapter').click()
+ await page.reload()
+ await expect(page.locator('#play')).toContainText('继续')
+ expect(await page.evaluate(k=>['book',k].map(id=>JSON.parse(localStorage.getItem('audio-intel:book:1:'+id)!).id),key)).toEqual(['one','two'])
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+ await page.emulateMedia({media:'print'})
+ await expect(cover).toBeVisible()
+ expect(errors).toEqual([])
+})
+
 for(const width of [390,1440])test('offline audiobook playback and resume at '+width,async({page,context},info)=>{
  const file=info.outputPath('book.html')
  execFileSync(python,['-c',fixture,file],{cwd:root})
@@ -336,10 +394,13 @@ for(const variant of ['sequence','compact'])test('offline continuous playback ac
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
  page.on('request',r=>{if(/^https?:/.test(r.url()))errors.push(r.url())})
  await page.addInitScript(()=>{
-  const stats={plays:0,loads:0,writes:0,tracks:new Set<string>()}
+  // Exclude slow page startup from the 21 x 0.6 second playback clock.
+  const now=Date.now()
+  Date.now=()=>now+Math.floor((document.querySelector('audio')?.currentTime||0)*1000)
+  const stats={plays:0,loads:0,endedAtWrite:[] as boolean[],tracks:new Set<string>()}
   Object.assign(window,{stats})
   const set=Storage.prototype.setItem
-  Storage.prototype.setItem=function(k,v){stats.writes++;set.call(this,k,v)}
+  Storage.prototype.setItem=function(k,v){stats.endedAtWrite.push(JSON.parse(v).ended);set.call(this,k,v)}
   document.addEventListener('play',()=>stats.plays++,true)
   document.addEventListener('loadstart',()=>stats.loads++,true)
   document.addEventListener('timeupdate',()=>{
@@ -359,7 +420,8 @@ for(const variant of ['sequence','compact'])test('offline continuous playback ac
  expect(stats.plays).toBe(1)
  expect(stats.loads).toBe(1)
  expect(stats.tracks).toBe(21)
- expect(stats.writes).toBe(1)
+ // Two periodic saves and one at completion, with no extra chapter writes.
+ expect(stats.endedAtWrite).toEqual([false,false,true])
  expect(errors).toEqual([])
 })
 
@@ -415,7 +477,7 @@ for(const scenario of ['unsupported','broken'])test('fallback chapter change '+s
  await expect(audio).toHaveJSProperty('paused',true)
 })
 
-test('resume writes use 30 second intervals and coalesce pause and page exit',async({page,context},info)=>{
+test('resume writes use 5 second intervals and coalesce pause and page exit',async({page,context},info)=>{
  const file=info.outputPath('book.html')
  execFileSync(python,['-c',fixture,file,'large'],{cwd:root})
  await context.setOffline(true)
@@ -434,16 +496,159 @@ test('resume writes use 30 second intervals and coalesce pause and page exit',as
   (window as any).elapsed=value
   document.querySelector('audio')!.dispatchEvent(new Event('timeupdate'))
  },ms)
- await tick(29000)
+ await tick(4999)
  expect(await writes()).toBe(0)
- await tick(30000)
+ await tick(5000)
  expect(await writes()).toBe(1)
- await tick(59000)
+ await tick(9999)
  expect(await writes()).toBe(1)
- await tick(60000)
+ await tick(10000)
  expect(await writes()).toBe(2)
  await page.locator('#play').click()
  await expect.poll(writes).toBe(3)
+ await tick(15000)
+ expect(await writes()).toBe(3)
  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')))
  expect(await writes()).toBe(3)
+})
+
+// Sample chapter positions on both sides of the former 60-second shortcut.
+for(const [variant,width,delay,seconds] of [
+ ['resume',390,0,40],['resume-lite',1440,100,100],['resume-single',390,1000,160],
+ ['resume-online',1440,5000,90],['resume-fallback',390,100,130]
+] as const)test('chapter-relative checkpoint on reload '+variant,async({page,context},info)=>{
+ const file=info.outputPath('resume.html')
+ execFileSync(python,['-c',fixture,file,variant],{cwd:root})
+ const online=variant==='resume-online'
+ const single=variant==='resume-single'
+ if(variant==='resume-fallback')await page.addInitScript(()=>{
+  Object.defineProperty(window,'MediaSource',{value:undefined})
+ })
+ const url=online?'http://reader.test/book':pathToFileURL(file).href
+ if(online){
+  await page.route(url,r=>r.fulfill({path:file,contentType:'text/html'}))
+  const mp3=readFileSync(info.outputPath('001.mp3'))
+  await page.route('http://reader.test/api/**',r=>{
+   const range=r.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/)
+   const start=Number(range?.[1]||0)
+   const end=Math.min(Number(range?.[2]||mp3.length-1),mp3.length-1)
+   const headers:Record<string,string>={'Accept-Ranges':'bytes'}
+   if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+mp3.length
+   return r.fulfill({status:range?206:200,headers,body:mp3.subarray(start,end+1),contentType:'audio/mpeg'})
+  })
+ }else await context.setOffline(true)
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ await page.setViewportSize({width,height:width===390?844:720})
+ await page.goto(url)
+ const link=await page.locator('#toc a.subhead').first().getAttribute('href')
+ await page.goto(url+link)
+ await expect(page.locator('#play')).toHaveText('从这里听')
+ const section=page.locator('section[data-id]').last()
+ const audio=page.locator('audio')
+ const seek=page.locator('#seek')
+ const whole=variant==='resume-lite'
+ const offset=whole?180:0
+ if(whole)await page.locator('#scope').click()
+ if(!delay){
+  // Hold all buffered data until the next page. Both requested positions
+  // must survive even though there is no media clock to sample.
+  await page.evaluate(()=>{SourceBuffer.prototype.appendBuffer=()=>{}})
+  await page.locator('section[data-id]').first().locator('[data-at="40.000000"]').press('Enter')
+  await expect(audio).toHaveJSProperty('readyState',0)
+ }
+ const cue=section.locator('[data-at="'+seconds+'.000000"]').first()
+ await cue.click()
+ await section.locator('.chapter').click()
+ const key='audio-intel:book:1:book'+(single?':one':'')
+ const saved=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)!),key)
+ expect(await saved()).toMatchObject({id:single?'one':'two',time:seconds,whole})
+ if(delay){
+  await page.waitForFunction(()=>document.querySelector('audio')!.readyState>=2&&!document.querySelector('audio')!.seeking)
+  await page.evaluate(ms=>new Promise(resolve=>setTimeout(resolve,ms)),delay)
+ }else await expect(audio).toHaveJSProperty('readyState',0)
+ const before=Number(await seek.inputValue())
+ expect(Math.abs(before-offset-seconds-delay/1000)).toBeLessThan(1)
+ await page.reload()
+ await expect(audio).toHaveJSProperty('paused',true)
+ await expect(page.locator('#play')).toContainText('继续')
+ await expect(cue).toHaveClass(/active/)
+ await expect(page.locator('#toc [aria-current]')).toContainText(single?'第一章':'第二章')
+ expect(Math.abs(Number(await seek.inputValue())-before)).toBeLessThan(1)
+ const position=(await saved()).time
+ expect(Math.abs(position+offset-before)).toBeLessThan(1)
+ await expect.poll(()=>cue.evaluate(node=>{
+  const box=node.getBoundingClientRect()
+  return box.bottom>document.querySelector('header')!.getBoundingClientRect().bottom&&
+    box.top<document.querySelector('footer')!.getBoundingClientRect().top
+ })).toBe(true)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+ await page.locator('#play').click()
+ const actual=await page.waitForFunction(()=>{
+  const a=document.querySelector('audio')!
+  return !a.paused&&!a.seeking&&a.readyState>=2&&a.currentTime
+ })
+ const streaming=variant==='resume'||variant==='resume-lite'
+ const skip=streaming?Math.floor((position-1)/.024)*.024:0
+ expect(Math.abs(Number(await actual.jsonValue())+skip-position)).toBeLessThan(1)
+ await expect(cue).toHaveClass(/active/)
+ expect(Math.abs(Number(await seek.inputValue())-before)).toBeLessThan(1)
+ expect(errors).toEqual([])
+})
+
+test('pending jumps survive rapid changes, browsing never commits a jump',async({page,context},info)=>{
+ const file=info.outputPath('jump.html')
+ execFileSync(python,['-c',fixture,file,'resume'],{cwd:root})
+ await context.setOffline(true)
+ await page.goto(pathToFileURL(file).href)
+ await page.evaluate(()=>{
+  Object.assign(window,{writes:0})
+  const set=Storage.prototype.setItem
+  Storage.prototype.setItem=function(k,v){(window as any).writes++;set.call(this,k,v)}
+  SourceBuffer.prototype.appendBuffer=()=>{}
+ })
+ const writes=()=>page.evaluate(()=>(window as any).writes)
+ const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('audio-intel:book:1:book')!))
+ await page.locator('#toc a[href="#s1"]').click()
+ await page.locator('#find').click()
+ await page.locator('#search-query').fill('第二片段')
+ await page.locator('#search-results button').first().click()
+ await page.mouse.wheel(0,180)
+ expect(await writes()).toBe(0)
+ await page.locator('#seek').fill('70')
+ expect(await saved()).toMatchObject({id:'one',time:70})
+ await page.locator('#more').click()
+ await page.locator('#next').click()
+ expect(await saved()).toMatchObject({id:'one',time:80})
+ await page.locator('#prev').click()
+ await page.locator('#restart').click()
+ expect(await writes()).toBe(3)
+ await page.locator('#s1 [data-at="110.000000"]').press('Enter')
+ expect(await saved()).toMatchObject({id:'two',time:110})
+ await page.locator('#undo').click()
+ await page.evaluate(()=>{
+  const media=document.querySelector('audio')!
+  for(const name of ['timeupdate','seeked','pause','ended'])media.dispatchEvent(new Event(name))
+  window.dispatchEvent(new Event('pagehide'))
+ })
+ expect(await saved()).toMatchObject({id:'one',time:70})
+ expect(await writes()).toBe(5)
+ await page.reload()
+ await expect(page.locator('#seek')).toHaveValue('70')
+})
+
+test('storage failures warn without stopping the audiobook',async({page,context},info)=>{
+ const file=info.outputPath('unavailable.html')
+ execFileSync(python,['-c',fixture,file],{cwd:root})
+ await context.setOffline(true)
+ await page.setViewportSize({width:390,height:844})
+ await page.addInitScript(()=>{
+  Object.defineProperty(window,'localStorage',{get(){throw new DOMException('blocked','SecurityError')}})
+ })
+ await page.goto(pathToFileURL(file).href)
+ await page.locator('.chapter').first().click()
+ await expect(page.locator('#storage-warning')).toHaveText(/无法保存续听位置/)
+ await expect.poll(()=>page.locator('audio').evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeGreaterThan(0)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })

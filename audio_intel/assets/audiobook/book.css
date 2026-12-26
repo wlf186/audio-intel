@@ -107,6 +107,8 @@ main h3{font-size:calc(19px * var(--book-scale,1))}
 .book-provenance{display:block}
 .image-zoom{display:block;max-width:100%;margin:1rem auto;padding:0;background:none;cursor:zoom-in}
 .image-zoom .book-image{margin:0 auto}
+.image-zoom.cover{margin:0 auto clamp(20px,4vh,36px);break-inside:avoid}
+#book-cover{max-height:clamp(110px,48dvh,520px);box-shadow:0 5px 18px #0002}
 dialog{width:min(720px,calc(100% - 28px));max-height:90dvh;overflow:auto;background:var(--reader-paper);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px 16px}
 dialog::backdrop{background:rgb(0 0 0 / 60%)}
 dialog form{float:right}
@@ -122,6 +124,7 @@ dialog form{float:right}
   main{width:auto;margin:0;padding:0}
   main section{break-inside:auto;margin-top:18pt}
   .image-zoom{display:block}
+  #book-cover{max-height:55vh;box-shadow:none}
   [data-at].active,[data-at].picked{background:none;outline:0;box-shadow:none}
 }
 #close-toc{float:inline-end}
