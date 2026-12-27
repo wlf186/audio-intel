@@ -75,7 +75,26 @@ export default function App(){
  const detailRef=useRef<Record<string,JobDetailResource>>({})
  const detailRequests=useRef(new Map<string,Promise<Job>>())
  const refreshVoiceprintGroups=useCallback(async()=>{setVoiceprintGroupsState(current=>current==='ready'?'ready':'loading');try{const response=await api.voiceprintGroups();setVoiceprintGroups(response.items);setVoiceprintGroupsState('ready')}catch(error){setVoiceprintGroupsState('error');throw error}},[])
- const refreshVoiceprints=useCallback(async()=>{const people=async()=>{setVoiceprintsState(current=>current==='ready'?'ready':'loading');try{const response=await api.voiceprints();setVoiceprints(response.items);setVoiceprintsState('ready')}catch(error){setVoiceprintsState('error');throw error}};const results=await Promise.allSettled([people(),refreshVoiceprintGroups()]);const failed=results.find(result=>result.status==='rejected');if(failed?.status==='rejected')throw failed.reason},[refreshVoiceprintGroups])
+ const peopleRequest=useRef(0)
+ const refreshVoiceprints=useCallback(async()=>{
+  const sequence=++peopleRequest.current
+  const people=async()=>{
+   setVoiceprintsState(current=>current==='ready'?'ready':'loading')
+   try{
+    const response=await api.voiceprints()
+    if(sequence!==peopleRequest.current)return
+    setVoiceprints(response.items)
+    setVoiceprintsState('ready')
+   }catch(error){
+    if(sequence!==peopleRequest.current)return
+    setVoiceprintsState('error')
+    throw error
+   }
+  }
+  const results=await Promise.allSettled([people(),refreshVoiceprintGroups()])
+  const failed=results.find(result=>result.status==='rejected')
+  if(failed?.status==='rejected')throw failed.reason
+ },[refreshVoiceprintGroups])
  const refreshHotwordLists=useCallback(async()=>{setHotwordsState(current=>current==='ready'?'ready':'loading');try{const response=await api.hotwordLists();setHotwordLists(response.items);setHotwordsState('ready')}catch(error){setHotwordsState('error');throw error}},[])
  const refreshPeopleAndHotwords=useCallback(async()=>{await Promise.all([refreshVoiceprints(),refreshHotwordLists()])},[refreshHotwordLists,refreshVoiceprints])
  const onLibraryImported=useCallback(async(mode:LibraryMode)=>{if(mode==='replace'){clearPeopleSession();if(personFromHash()){history.replaceState(history.state,'','#library/voiceprints');acceptedLocation.current.hash='#library/voiceprints';setPersonId(undefined)}resetLibraryPreferences();window.dispatchEvent(new Event('audio-intel:library-replaced'));setLibraryEpoch(value=>value+1)}await refreshPeopleAndHotwords()},[refreshPeopleAndHotwords])
@@ -138,6 +157,12 @@ export default function App(){
   if(capabilityResult.status==='rejected')setCapabilitiesState('error')
  },[authenticated,refreshHotwordLists,refreshVoiceprints])
  useEffect(()=>{void refreshResources()},[refreshResources])
+ useEffect(()=>{
+  if(!authenticated)return
+  const changed=(event:StorageEvent)=>{if(event.key==='audio-intel:sample-change')void refreshVoiceprints().catch(()=>{})}
+  window.addEventListener('storage',changed)
+  return()=>{peopleRequest.current++;window.removeEventListener('storage',changed)}
+ },[authenticated,refreshVoiceprints])
  const hasPendingVoiceprint=voiceprints.some(person=>person.samples.some(sample=>sample.state==='pending'))
  useEffect(()=>{if(!authenticated||!hasPendingVoiceprint)return;const timer=setInterval(()=>void refreshVoiceprints().catch(()=>undefined),2000);return()=>clearInterval(timer)},[authenticated,hasPendingVoiceprint,refreshVoiceprints])
  const acceptHash=useCallback((hash:string,index:number,preserveScroll=false)=>{

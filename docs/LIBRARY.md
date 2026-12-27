@@ -83,3 +83,13 @@ English: Enrollment offers Original (default on every open) and Enhanced indepen
 ## 脱敏规则 / Redaction rules
 
 完整包包括共享关键词、全名和去姓开关。合并追加目标库尚未配置的原词；同一原词的冲突保留目标库替换值。人名开关沿用目标库配置，目标从未保存配置时采用包内设置；替换恢复包内配置。v1/v2 包保留当前脱敏配置。两种人名形式都来自已勾选「加入热词库」的人员，按实际称呼缩写。手工规则最多 100 条，同词优先；支持空替换值。关闭脱敏后按原文导出。
+
+## 裁剪声纹样本 / Trim a sample
+
+在人员详情中点击可用样本旁的剪刀。拖动波形两端的手柄或输入秒数，试听选区。保存会精确保留所选音频，包括选区内的静音。修改选区会重置文字编辑。切到半个词或缺少时间戳时，请对照试听修正文字，勾选确认。没有可靠时间戳的样本在需要对齐时沿用 TTS 离线对齐流程。
+
+- **另存为新样本**默认保留原件，允许修改名称，同名自动追加序号。新样本独立参与声纹识别。按人员调用的旧声音档案会使用最新的可用样本。
+- **替换原样本**经确认后永久更新音频和文字。人员、名称和样本 ID 保留，已提交的任务保持原样。声纹特征在下次识别时重新计算。
+- 裁剪可保留超过 30 秒，短于 3 秒的样本只能自动截取。只想调整 TTS 使用哪一段时，请在合成设置中[调整参考区间](API.md#manual-voiceprint-reference-ranges)。
+
+Open a ready sample with the scissors button. Drag the handles or enter seconds and listen. Changing the selection resets text edits. Verify the transcript if the cut crosses a word or timestamps are missing. **Save as new sample** keeps the original and creates a separate sample for the same person. Legacy profiles select the latest eligible sample. **Replace sample** permanently changes audio and text after confirmation, keeping the name, owner, ID and submitted job snapshots. ASR rebuilds the speaker embedding on demand. Trims can exceed 30 seconds. Samples under three seconds support automatic TTS selection only.

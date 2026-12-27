@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react'
-import { api, artifactUrl, formatTime, isUploadCancelled, uploadLimitMessage, type SubmissionProgress as UploadProgress } from '../lib/api'
+import { api, HttpError, artifactUrl, formatTime, isUploadCancelled, uploadLimitMessage, type SubmissionProgress as UploadProgress } from '../lib/api'
 import type {
   ComputeDevice,
   ResourceState,
@@ -27,7 +27,7 @@ import type {
   VoiceprintPerson,
 } from '../lib/types'
 import { ReferenceRangeControl } from '../components/ReferenceRangeControl'
-import {loadReferenceRanges,saveReferenceRanges,rangeError,referenceTime,type ReferenceRange} from '../lib/referenceRanges'
+import {reconcileRanges,rememberedRange,loadReferenceRanges,saveReferenceRanges,rangeError,referenceTime,type ReferenceRange} from '../lib/referenceRanges'
 import { DocumentInput } from '../components/DocumentInput'
 import { DocumentResults } from '../components/DocumentResults'
 import type { DocumentInputState } from '../lib/documentSelection'
@@ -175,10 +175,22 @@ export function TtsPage({
   const [preferences, setPreferences] =
     useState<TtsPreferences>(()=>loadTtsPreferences(defaultComputeDevice))
   const [content, setContent] = useState<TtsContent>(()=>loadTtsContent(t('tts.defaultText')))
-  const [referenceRanges,setReferenceRanges]=useState(loadReferenceRanges)
+  const [referenceRanges,setReferenceRanges]=useState(()=>loadReferenceRanges())
   useEffect(()=>{const reset=()=>{setPreferences(current=>({...current,personId:'',sampleId:''}));setReferenceRanges({})};addEventListener('audio-intel:library-replaced',reset);return()=>removeEventListener('audio-intel:library-replaced',reset)},[])
+  useEffect(()=>{
+    if(voiceprintsState!=='ready')return
+    const {ranges,reset}=reconcileRanges(voiceprints.flatMap(person=>person.samples))
+    setReferenceRanges(ranges)
+    if(reset)setNotice(t('trim.auto'))
+  },[voiceprints,voiceprintsState,t])
   const changeReferenceRange=(sampleId:string,value?:ReferenceRange)=>{
-    setReferenceRanges(current=>{const next={...current};if(value)next[sampleId]=value;else delete next[sampleId];saveReferenceRanges(next);return next})
+    const next={...loadReferenceRanges(referenceRanges)}
+    if(value)next[sampleId]=sample?.audio_revision
+      ?{start:value.start,end:value.end,revision:sample.audio_revision,offset:sample.trim_offset_seconds||0}
+      :value
+    else delete next[sampleId]
+    saveReferenceRanges(next)
+    setReferenceRanges(next)
   }
   const [referenceSource, setReferenceSource] =
     useState<ReferenceSource>('upload')
@@ -270,7 +282,7 @@ export function TtsPage({
     ),
   )
   const rangeCapability=selectedTtsModel?.controls.reference_range
-  const selectedReferenceRange=sample?referenceRanges[sample.id]:undefined
+  const selectedReferenceRange=sample?rememberedRange(sample,referenceRanges[sample.id]):undefined
   const usingLibrary=draft.mode==='inline_clone'&&draft.cloneSource==='voiceprint'
   const referenceRangeError=usingLibrary&&selectedReferenceRange
     ?(!rangeCapability?.voice_modes.includes('voiceprint')?'unsupported':rangeError(selectedReferenceRange,sample?.duration,rangeCapability,false)):undefined
@@ -562,6 +574,7 @@ export function TtsPage({
       } else if (draft.cloneSource === 'voiceprint') {
         data.set('voice_mode', 'voiceprint')
         data.set('voiceprint_sample_id', sample!.id)
+        if(sample!.audio_revision)data.set('voiceprint_audio_revision',sample!.audio_revision)
         if(selectedReferenceRange){data.set('reference_start_seconds',String(selectedReferenceRange.start));data.set('reference_end_seconds',String(selectedReferenceRange.end))}
       } else {
         data.set('voice_mode', 'inline_clone')
@@ -574,6 +587,11 @@ export function TtsPage({
       setLastSubmitted(current=>({...current,[inputMode]:job}))
       setNotice('')
     } catch (cause) {
+      if(usingLibrary&&cause instanceof HttpError&&cause.status===409&&cause.code==='sample_revision_changed'){
+        await refreshVoiceprints().catch(()=>{})
+        setNotice(t('trim.changed'))
+        return
+      }
       setError((cause as Error).message)
     } finally {
       setBusy(false)
@@ -1163,7 +1181,7 @@ export function TtsPage({
                 </small>
               ) : null}
             </label>
-            {sample&&rangeCapability?.voice_modes.includes('voiceprint')?<ReferenceRangeControl key={sample.id} sample={sample} capability={rangeCapability} value={selectedReferenceRange} onChange={value=>changeReferenceRange(sample.id,value)}/>:null}
+            {sample&&rangeCapability?.voice_modes.includes('voiceprint')?<ReferenceRangeControl key={sample.id+sample.audio_revision} sample={sample} capability={rangeCapability} value={selectedReferenceRange} onChange={value=>changeReferenceRange(sample.id,value)}/>:null}
             {referenceRangeError==='unsupported'?<p className="error" role="alert">{t('referenceRange.unsupported')} <button type="button" onClick={()=>sample&&changeReferenceRange(sample.id)}>{t('referenceRange.useAuto',{seconds:maxCloneReferenceSeconds})}</button></p>:null}
             </div>
           ) : null}

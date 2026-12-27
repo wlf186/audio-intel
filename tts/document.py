@@ -71,7 +71,7 @@ def process_loaded(context: Any, request: dict[str, Any], model: Any, device: st
     items = store.sections(context.job_id)
     prompt = None
     if model is not None and request["voice_mode"] not in {"preset", "voice_design"}:
-        prompt = model.create_voice_clone_prompt(ref_audio=request["reference_audio_path"], ref_text=request["reference_text"], x_vector_only_mode=False)
+        prompt = pipeline.clone.create_prompt(model, request)
     configured = int(acceleration["target_batch_size"]) if acceleration["requested"] else 1
     artifacts = []; results = []; completed_chars = 0; fallbacks = []; actual = 1
     gaps = []

@@ -868,6 +868,8 @@ class VoiceListResponse(PublicModel):
 
 
 class VoiceprintSampleResponse(PublicModel):
+    audio_revision: str = "0"
+    trim_offset_seconds: float = 0
     name: str = Field(description="持久化样本名称，同一人员内规范化后唯一 / Persistent sample name; normalized names are unique within each person")
     id: str
     person_id: str

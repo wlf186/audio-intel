@@ -2050,3 +2050,16 @@ Executable example: `python3 scripts/optimize_transcript.py --url http://localho
 """
 
 # Topic outline and export organization are also documented by the typed operation schemas.
+
+
+API_DESCRIPTION += """
+### 声纹样本裁剪 / Trim voiceprint samples
+
+`POST /api/v1/voiceprints/people/{person_id}/samples/{sample_id}/trim` 使用 `Idempotency-Key` 和最新的 `audio_revision`。
+`copy` 另存，`replace` 永久替换。跨词或没有时间戳时传入核对过的 `transcript`。
+单条和文档合成可传 `voiceprint_audio_revision`，版本冲突时刷新选区。
+
+Send start_seconds and end_seconds with the current audio_revision and a unique Idempotency-Key.
+Copy returns 201. Replacement and replay return 200. Supply verified text for unaligned cuts.
+Refresh on revision conflicts (409). Single and document voiceprint jobs accept optional voiceprint_audio_revision.
+"""

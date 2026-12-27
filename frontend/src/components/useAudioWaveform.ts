@@ -8,7 +8,8 @@ export function useAudioWaveform(src:string,hasPeaks:boolean,active:boolean){
  const [visible,setVisible]=useState(false)
  const [attempt,setAttempt]=useState(0)
  const [state,setState]=useState<State>({url:''})
- const url=`${src}/waveform`
+ const [path,query]=src.split("?")
+ const url=path+"/waveform"+(query?"?"+query:"")
  useEffect(()=>{
   const element=container.current
   if(!element)return

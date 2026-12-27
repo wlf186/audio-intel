@@ -123,7 +123,7 @@ def main() -> None:
                     warm = False
                 prompt = None
                 if request['voice_mode'] not in {'preset','voice_design'}:
-                    prompt = model.create_voice_clone_prompt(ref_audio=request['reference_audio_path'],ref_text=request['reference_text'],x_vector_only_mode=False)
+                    prompt = pipeline.clone.create_prompt(model, request)
                 if warm:
                     pipeline._generate_tts_batch(model,request,[source['texts'][0]],prompt,progress_callback=idle)
                 pair = {}

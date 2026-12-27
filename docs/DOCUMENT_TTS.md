@@ -246,6 +246,10 @@ PDF 页码需要页边位置和相邻页面编号规律等证据。引用标记�
 
 新文档默认开启自然停顿：段落增加约 350 ms，章节增加约 700 ms，标题与正文之间增加约 350 ms；长段落内普通生成块保留 180 ms 间隔。重合边界不累加，换页本身不增加段落停顿。这些是新增静音量，模型自身的停顿仍保留。关闭自然停顿恢复原有分块间隔，不关闭辅助文本过滤。跨章节音频文件的停顿写入前一文件末尾，整本最后不补停顿，完整 MP3 下载不重复添加。
 
+[所有声音克隆入口](API.md#voice-clone-reference-flow)都会在生成前给参考音频的内部编码补上两帧（160 ms）静音，减少参考尾音被带到下一段开头的情况。生成和解码共用这份在内存中准备的参考，输出时连同参考一起移除补入的静音。原始声纹、参考区间和设置的段间停顿保持不变，正文首字和语气词不做裁剪。新合成的语速和时长可能变化。已有音频保持原样，如需应用此处理，请新建合成任务。
+
+[All voice cloning paths](API.md#voice-clone-reference-flow) append two frames (160 ms) of silence to the in-memory reference codes before generation to reduce carryover into the next chunk. Generation and decoding share this reference. The decoder removes the padding with the reference, leaving the start of speech and any interjections intact. The voice sample, reference range and configured pauses stay the same. Pace and duration can vary. Submit a new job to apply this processing to an existing book.
+
 `POST .../document-imports/{id}/preview` 接受可选的 `narration_options` JSON 对象；`POST /api/v1/tts/document-jobs` 使用同名 JSON **字符串表单字段**。两次调用使用相同选项及返回的 `preview_revision`。能力接口 `tts.document_jobs.narration` 公布类别、默认值、版本及纠正数量上限。
 
 ```json

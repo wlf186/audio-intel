@@ -2,7 +2,7 @@ import type {NarrationOptions,DocumentText,DocumentLocation,DocumentEstimate,Doc
 import type {TFunction} from 'i18next'
 import i18n from '../i18n'
 
-export class HttpError extends Error{status:number;retryAfter?:number;constructor(status:number,message:string,retryAfter?:number){super(message);this.status=status;this.retryAfter=retryAfter}}
+export class HttpError extends Error{status:number;retryAfter?:number;code?:string;constructor(status:number,message:string,retryAfter?:number,code?:string){super(message);this.code=code;this.status=status;this.retryAfter=retryAfter}}
 export type SubmissionPhase='preparing'|'verifying'|'uploading'|'creating'
 export type SubmissionProgress={phase:SubmissionPhase;loadedBytes:number;totalBytes?:number;percent?:number}
 export type SubmissionOptions={idempotencyKey?:string;onProgress?:(progress:SubmissionProgress)=>void;signal?:AbortSignal}
@@ -68,10 +68,10 @@ function requestForm<T>(path:string,data:FormData,key:string,{onProgress,signal}
       try{body=xhr.responseText?JSON.parse(xhr.responseText):undefined}catch{body={detail:xhr.statusText}}
       if(xhr.status>=200&&xhr.status<300){resolve(body as T);return}
       if(xhr.status===401)window.dispatchEvent(new Event('audio-intel:unauthorized'))
-      const responseBody=(body&&typeof body==='object'?body:{}) as {detail?:unknown;title?:unknown;retry_after_seconds?:unknown}
+      const responseBody=(body&&typeof body==='object'?body:{}) as {detail?:unknown;title?:unknown;retry_after_seconds?:unknown;code?:string}
       const retryAfter=Number(xhr.getResponseHeader('Retry-After')||responseBody.retry_after_seconds)||undefined
       const detail=detailMessage(responseBody.detail||responseBody.title,xhr.status)
-      reject(new HttpError(xhr.status,retryAfter?i18n.t('errors.retryAfter',{detail,seconds:retryAfter}):detail,retryAfter))
+      reject(new HttpError(xhr.status,retryAfter?i18n.t('errors.retryAfter',{detail,seconds:retryAfter}):detail,retryAfter,responseBody.code))
     })
     xhr.onerror=()=>finish(()=>reject(new Error(i18n.t('errors.network'))))
     xhr.ontimeout=()=>finish(()=>reject(new Error(i18n.t('errors.uploadTimeout'))))

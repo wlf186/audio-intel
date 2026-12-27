@@ -485,6 +485,22 @@ def init_db() -> None:
         db.execute("UPDATE schema_meta SET version=29 WHERE version<29")
         from .transcript_guide import migrate as migrate_guides
         migrate_guides(db)
+        _migrate_trim(db)
+
+
+def _migrate_trim(conn: sqlite3.Connection) -> None:
+    if conn.execute("SELECT version FROM schema_meta").fetchone()[0] >= 32:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(voiceprint_samples)")}
+    if "audio_revision" not in columns:
+        conn.execute("ALTER TABLE voiceprint_samples ADD COLUMN audio_revision TEXT NOT NULL DEFAULT '0'")
+        conn.execute("ALTER TABLE voiceprint_samples ADD COLUMN trim_offset_seconds REAL NOT NULL DEFAULT 0")
+    conn.execute("""CREATE TABLE IF NOT EXISTS sample_trim_receipts(
+        key_hash TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, sample_id TEXT NOT NULL
+        REFERENCES voiceprint_samples(id) ON DELETE CASCADE, revision TEXT NOT NULL)""")
+    conn.execute("UPDATE schema_meta SET version=32 WHERE version<32")
+    conn.execute("COMMIT")
 
 
 def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -1438,7 +1454,7 @@ def list_voiceprint_people() -> list[dict[str, Any]]:
     return [{**dict(row), "samples": by_person.get(row["id"], [])} for row in rows]
 
 
-def update_voiceprint_sample(sample_id: str, **values: Any) -> dict[str, Any] | None:
+def update_voiceprint_sample(sample_id: str, *, expected_audio_path: str | None = None, **values: Any) -> dict[str, Any] | None:
     allowed = {
         "state", "language", "audio_path", "transcript", "words_json", "duration",
         "embedding", "embedding_model", "embedding_error", "source_job_id",
@@ -1454,7 +1470,11 @@ def update_voiceprint_sample(sample_id: str, **values: Any) -> dict[str, Any] | 
     changes["updated_at"] = utcnow()
     assignment = ",".join(f"{key}=?" for key in changes)
     with connect() as db:
-        db.execute(f"UPDATE voiceprint_samples SET {assignment} WHERE id=?", (*changes.values(), sample_id))
+        condition = " AND audio_path=?" if expected_audio_path else ""
+        params = [*changes.values(), sample_id]
+        if expected_audio_path:
+            params.append(expected_audio_path)
+        db.execute(f"UPDATE voiceprint_samples SET {assignment} WHERE id=?{condition}", params)
     return get_voiceprint_sample(sample_id)
 
 

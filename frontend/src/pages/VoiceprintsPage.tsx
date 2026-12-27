@@ -1,3 +1,6 @@
+import {Scissors} from 'lucide-react'
+import {SampleTrimEditor} from '../components/ReferenceRangeControl'
+import {reconcileRanges,sampleAudio} from '../lib/referenceRanges'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   CircleStop,
@@ -100,6 +103,7 @@ export function VoiceprintsPage({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editorError,setEditorError]=useState('')
+  const [trimming,setTrimming]=useState<VoiceprintSample>()
   const [renamingSample,setRenamingSample]=useState<VoiceprintSample>()
   const [sampleName,setSampleName]=useState('')
   const [renameError,setRenameError]=useState('')
@@ -640,7 +644,12 @@ export function VoiceprintsPage({
                             ? formatTime(sample.duration)
                             : t('voiceprints.waitingAnalysis')}
                         </span>
-                        <div className="sample-head-actions"><button className="icon-button" disabled={busy} aria-label={t('voiceprintNames.renameNamed',{name:voiceprintSampleName(sample,selected.samples,t)})} onClick={()=>{setRenamingSample(sample);setSampleName(voiceprintSampleName(sample,selected.samples,t));setRenameError('')}}><Pencil/></button>
+                        <div className="sample-head-actions">
+                          {sample.state==='ready'&&sample.audio_url&&sample.audio_revision?<button className="icon-button" disabled={busy||microphoneActive} title={t('trim.title')} aria-label={t('trim.named',{name:voiceprintSampleName(sample,selected.samples,t)})} onClick={()=>{
+                            document.querySelectorAll<HTMLAudioElement>('.samples-panel audio').forEach(audio=>audio.pause())
+                            setTrimming(sample)
+                          }}><Scissors/></button>:null}
+                          <button className="icon-button" disabled={busy} aria-label={t('voiceprintNames.renameNamed',{name:voiceprintSampleName(sample,selected.samples,t)})} onClick={()=>{setRenamingSample(sample);setSampleName(voiceprintSampleName(sample,selected.samples,t));setRenameError('')}}><Pencil/></button>
                         <button
                           className="icon-button danger"
                           aria-label={t('voiceprints.deleteSampleNamed',{id:sample.id})}
@@ -652,7 +661,7 @@ export function VoiceprintsPage({
                         </div>
                       </div>
                       {sample.audio_url ? (
-                        <audio controls preload="none" src={sample.audio_url} />
+                        <audio controls preload="none" src={sampleAudio(sample)} />
                       ) : null}
                       <p>
                         {sample.transcript ||
@@ -693,6 +702,17 @@ export function VoiceprintsPage({
           ):state==='loading'?<div className="empty voiceprint-guide" role="status"><Fingerprint/><h2>{t('voiceprints.preparingLibrary')}</h2><p>{t('voiceprints.preparingHelp')}</p></div>:<div className="empty voiceprint-guide" role="alert"><Fingerprint/><h2>{t('voiceprints.unavailable')}</h2><p>{t('voiceprints.unavailableHelp')}</p><button className="button" onClick={()=>void refresh().catch(()=>{})}>{t('common.actions.reload')}</button></div>}
         </section>
       </div>
+      {trimming?<SampleTrimEditor sample={trimming} onClose={()=>setTrimming(undefined)}
+        onRefresh={()=>{setTrimming(undefined);void refresh().catch(()=>{})}}
+        onSaved={saved=>{
+          const {reset}=reconcileRanges([saved])
+          setTrimming(undefined)
+          setNotice(t('trim.saved')+(reset?' · '+t('trim.auto'):''))
+          if(saved.id===trimming.id){
+            try{localStorage.setItem('audio-intel:sample-change',saved.audio_revision!)}catch{/* Storage may be disabled. */}
+          }
+          void refresh().catch(()=>{})
+        }}/>:null}
       {confirmBatchDelete?<ConfirmDialog title={t('voiceprintGroups.deletePeople')} description={t('voiceprintGroups.deletePeopleDescription',{count:checked.size})} confirmLabel={t('common.actions.deletePermanently')} danger busy={busy} onClose={()=>{if(!busy)setConfirmBatchDelete(false)}} onConfirm={deleteSelected}/>:null}
       {leaveAction?<ConfirmDialog title={t('workspaceUx.discardSampleTitle')} description={t('workspaceUx.discardSampleHelp')} confirmLabel={t('workspaceUx.discardAndContinue')} danger onClose={()=>setLeaveAction(undefined)} onConfirm={()=>{const proceed=leaveAction;setLeaveAction(undefined);discardDraft();proceed()}}/>:null}
       {editorMode?<Modal title={t(editorMode==='create'?'voiceprints.newPersonDialogTitle':'voiceprints.editPersonTitle')} closeLabel={t('voiceprints.closePersonEditor')} onClose={()=>{if(!busy)setEditorMode(undefined)}}><p>{t('voiceprints.editorHelp')} {t('voiceprintNames.personIdentityHelp')}</p>{editorError?<p className="error" role="alert">{editorError}</p>:null}<ResourceStatePanel state={groupsState} loadingLabel={t('voiceprintGroups.loading')} errorLabel={t('voiceprintGroups.failed')} retry={()=>void refreshGroups().catch(()=>{})}/><label>{t('workspaceUx.personGroup')}<select value={personGroup} disabled={busy||groupsState!=='ready'} onChange={event=>setPersonGroup(event.target.value)}>{groups.map(group=><option key={group.id} value={group.id}>{groupLabel(group,t('voiceprintGroups.ungrouped'))}</option>)}</select></label><label>{t('voiceprints.nameRequiredLabel')}<input ref={personNameRef} aria-invalid={Boolean(editorError)} value={personName} maxLength={80} autoFocus onChange={event=>setPersonName(event.target.value)}/></label><label>{t('voiceprints.noteOptional')}<input value={personNote} maxLength={20} placeholder={t('voiceprints.notePlaceholder')} onChange={event=>setPersonNote(event.target.value)}/><small>{t('voiceprints.noteCount',{current:personNote.trim().length})}</small></label><label className="toggle-label person-hotword-toggle"><input type="checkbox" checked={includeInHotwordLibrary} onChange={event=>setIncludeInHotwordLibrary(event.target.checked)}/><span>{t('voiceprints.addToHotwords')}</span><small>{t('voiceprints.addToHotwordsHelp')}</small></label><div className="modal-actions"><button className="button" disabled={busy} onClick={()=>setEditorMode(undefined)}>{t('common.actions.cancel')}</button><button className="primary" disabled={busy||!personName.trim()||personNote.trim().length>20||groupsState!=='ready'||!groups.some(group=>group.id===personGroup)} onClick={savePerson}>{busy?t('voiceprints.saving'):t('voiceprints.savePerson')}</button></div></Modal>:null}

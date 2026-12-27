@@ -151,3 +151,71 @@ test('waveform retry, invalid input and both UI submission forms',async({page})=
  expect(state.submissions[1].body).toMatch(/name="reference_end_seconds"\r\n\r\n40/)
  expect(errors).toEqual([])
 })
+
+for(const width of [1440,390]){
+ test('trim copy and replace preserve only usable clone preferences at '+width,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:840})
+  const {errors}=await setup(page)
+  const dialog=await selectRange(page,'12','25')
+  await dialog.getByRole('button',{name:'应用区间'}).click()
+  const now=new Date().toISOString()
+  const sample={id:'a',name:'区间裁剪',state:'ready',duration:45,person_id:'person',language:'Chinese',audio_revision:'0',trim_offset_seconds:0,tts_eligible:true,embedding_status:'ready',audio_url:'/api/v1/voiceprints/samples/a/audio',transcript:Array.from({length:45},(_,i)=>String(i)).join(' '),words:Array.from({length:45},(_,i)=>({text:String(i),start:i,end:i+1}))}
+  const samples=[sample]
+  await page.route('**/api/v1/voiceprints/people',route=>route.fulfill({json:{items:[{id:'person',name:'测试人员',sample_count:samples.length,samples,created_at:now,updated_at:now,include_in_hotword_library:true}]}}))
+  await page.route('**/samples/a/trim',route=>{
+   const body=route.request().postDataJSON()
+   expect(route.request().headers()['idempotency-key']).toBeTruthy()
+   expect([body.start_seconds,body.end_seconds]).toEqual([5,35])
+   const result={...sample,duration:30,audio_revision:'1',words:sample.words.slice(5,35).map(w=>({...w,start:w.start-5,end:w.end-5})),trim_offset_seconds:5}
+   if(body.mode==='copy')samples.push({...result,id:'copy',name:body.name})
+   else Object.assign(sample,result)
+   return route.fulfill({json:body.mode==='copy'?samples[1]:sample})
+  })
+  await page.goto('/#library/voiceprints/person')
+  await page.reload()
+  const open=page.getByRole('button',{name:'裁剪 区间裁剪',exact:true})
+  const editor=page.getByRole('dialog',{name:'裁剪样本'})
+  for(const replace of [false,true]){
+   if(!replace)await page.screenshot({path:testInfo.outputPath('samples.png')})
+   await open.click()
+   await editor.getByLabel('开始时间（秒）').fill('5')
+   await editor.getByLabel('结束时间（秒）').fill('35')
+   await expect(editor.getByRole('textbox').first()).toHaveValue(/^5 6 /)
+   expect(await editor.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+   await expect(editor.getByRole('button',{name:'另存为新样本'})).toBeEnabled()
+   if(!replace)await page.screenshot({path:testInfo.outputPath('trim.png')})
+   if(replace){
+    await editor.getByLabel('保存方式').selectOption('replace')
+    await editor.getByRole('button',{name:'替换原样本'}).click()
+    await page.getByRole('dialog',{name:'替换原样本'}).getByRole('button',{name:'替换原样本',exact:true}).click()
+   }else await editor.getByRole('button',{name:'另存为新样本'}).click()
+   await expect(editor).toHaveCount(0)
+   const stored=await page.evaluate(k=>JSON.parse(localStorage.getItem(k)||'{}'),storageKey)
+   expect(stored.a).toMatchObject(replace?{start:7,end:20}:{start:12,end:25})
+   expect(stored.copy).toBeUndefined()
+  }
+  expect(errors).toEqual([])
+ })
+}
+
+test('replacement in another tab resets a lost interval before submission',async({page,context})=>{
+ const {state,errors}=await setup(page)
+ const dialog=await selectRange(page,'12','25')
+ await dialog.getByRole('button',{name:'应用区间'}).click()
+ const other=await context.newPage()
+ await other.goto('/api/v1/health')
+ const now=new Date().toISOString()
+ const sample={id:'a',person_id:'person',name:'样本 a',state:'ready',duration:30,language:'Chinese',
+  audio_revision:'later',trim_offset_seconds:15,tts_eligible:true,embedding_status:'pending',
+  transcript:'测试',words:[{text:'测试',start:0,end:30}],created_at:now,updated_at:now}
+ await page.route('**/api/v1/voiceprints/people',route=>route.fulfill({json:{items:[{
+  id:'person',name:'区间测试人员',sample_count:1,samples:[sample],created_at:now,updated_at:now,include_in_hotword_library:true,
+ }]}}))
+ await other.evaluate(()=>localStorage.setItem('audio-intel:sample-change','later'))
+ await expect(page.locator('.reference-range-card')).toContainText('最多参考 15 秒')
+ await page.getByRole('button',{name:'生成语音',exact:true}).click()
+ expect(state.submissions[0].body).toContain('voiceprint_audio_revision')
+ expect(state.submissions[0].body).not.toContain('reference_start_seconds')
+ expect(errors).toEqual([])
+})

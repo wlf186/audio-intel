@@ -36,6 +36,7 @@ from .asr_enhancement import capabilities as enhancement_capabilities, request_m
 from .asr_speakers import merge_speakers, persist_speaker_result, speaker_identity, speaker_update_lock
 from .deployment import deployment_metadata
 from .gpu import COMPUTE_DEVICES, cached_gpu_snapshot, gpu_snapshot
+from .sample_trim import TrimRequest, save as save_trim
 from .db import (
     MAX_VOICEPRINT_NOTE_CHARS,
     MAX_VOICEPRINT_SAMPLE_NAME_CHARS,
@@ -403,12 +404,17 @@ def tts_library_identity(operation: str, request: dict[str, Any]) -> dict[str, A
     elif operation == "submit_tts_sequence":
         fields = ("purpose", "sequence_contract_version", "model", "language", "voice_mode",
                   "sequence_items", "response_format", "compute_device", "accelerate_single_task")
-    elif operation == "submit_tts" and request.get("voice_mode") == "voiceprint":
+    elif operation == "openai_speech" and request.get("voice_mode") == "profile":
+        fields = ("text", "model", "language", "voice_mode", "voice_profile_id", "instruct",
+                  "response_format", "compute_device", "accelerate_single_task")
+    elif operation == "submit_tts" and request.get("voice_mode") in {"voiceprint", "profile"}:
         fields = ("text", "model", "language", "voice_mode", "speaker", "voice_profile_id",
                   "instruct", "response_format", "compute_device", "accelerate_single_task", "voiceprint_sample_id")
     else:
         return None
     identity = {field: request.get(field) for field in fields}
+    if request.get("voiceprint_audio_revision") is not None:
+        identity["voiceprint_audio_revision"] = request["voiceprint_audio_revision"]
     identity.update({field: request[field] for field in reference_ranges.RANGE_FIELDS if request.get(field) is not None})
     return identity
 
@@ -710,6 +716,36 @@ def validate_asr_model_device(identifier: str, value: str) -> tuple[dict[str, An
             f"{model['name']} requires at least {minimum} MiB total GPU memory; detected {total} MiB",
         )
     return model, normalized, str(snapshot["name"])
+
+
+@contextmanager
+def sample_reader(identifier: str):
+    from .document_download import reader_lease
+    try:
+        with reader_lease("voiceprint:" + identifier):
+            yield
+    except FileNotFoundError as exc:
+        raise HTTPException(409, "样本正在更新 / Sample is changing") from exc
+
+
+def snapshot_profile(identifier: str, job_id: str) -> tuple[dict[str, Any], Path]:
+    from .library_store import audio_path
+    profile = get_voice(identifier)
+    if profile is None:
+        raise HTTPException(422, "Voice profile not found")
+    with sample_reader(profile["sample_id"]):
+        current = get_voiceprint_sample(profile["sample_id"])
+        if not current or current["audio_path"] != profile["ref_audio_path"]:
+            raise HTTPException(409, "Voice profile changed")
+        source = audio_path(settings, current["audio_path"])
+        target = settings.jobs_dir / job_id / "input" / "voice-reference.wav"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(source, target)
+        except OSError:
+            shutil.rmtree(settings.jobs_dir / job_id, ignore_errors=True)
+            raise
+    return profile, target
 
 
 def validate_sample_range(selection: dict[str, Any], sample: dict[str, Any], source: Path) -> None:
@@ -1696,6 +1732,7 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
         speaker: str | None = Form(None, description="preset 模式的官方音色 / Official speaker for preset mode"),
         voice_profile_id: str | None = Form(None, description="profile 模式的声音档案 ID / Voice profile ID for profile mode"),
         voiceprint_sample_id: str | None = Form(None, description="voiceprint 模式的具体可用样本 ID / Concrete eligible sample ID for voiceprint mode"),
+        voiceprint_audio_revision: str | None = Form(None, description="可选样本版本 / Expected voiceprint audio revision"),
         reference_start_seconds: float | None = Form(None, ge=0, allow_inf_nan=False, description="voiceprint 手动区间起点（秒），与终点同时传入 / Manual voiceprint range start in seconds; supply both endpoints"),
         reference_end_seconds: float | None = Form(None, ge=0, allow_inf_nan=False, description="voiceprint 手动区间终点（秒），区间长 3–30 秒；省略两端时最多使用前 15 秒 / Manual range end; 3–30 seconds long; omit both for automatic first 15 seconds"),
         reference_audio: UploadFile | None = File(None, description="inline_clone 模式参考音频 / Reference audio for inline_clone"),
@@ -1732,7 +1769,7 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
             allowed = {"document_import_id", "preview_revision", "narration_options", "section_ids", "segmentation_mode", "target_section_chars",
                 "model", "language", "voice_mode", "speaker", "voice_profile_id", "voiceprint_sample_id", "reference_audio",
                 "reference_text", "reference_job_id", "reference_language", "instruct", "response_format", "display_name",
-                "compute_device", "accelerate_single_task", "reference_start_seconds", "reference_end_seconds"}
+                "compute_device", "accelerate_single_task", "voiceprint_audio_revision", "reference_start_seconds", "reference_end_seconds"}
             if set(form) - allowed or any(len(form.getlist(k)) > 1 for k in form if k != "section_ids"):
                 raise HTTPException(422, "Undeclared or duplicate document request fields")
             if "response_format" in form and response_format != "mp3":
@@ -1771,6 +1808,10 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
             reference_ranges.validate(reference_start_seconds, reference_end_seconds)
         except ValueError as exc:
             raise ApiProblem(422, "invalid_reference_range", str(exc)) from exc
+        if voiceprint_audio_revision is not None:
+            if voice_mode != "voiceprint":
+                raise HTTPException(422, "Audio revision requires voiceprint mode")
+            request_data["voiceprint_audio_revision"] = voiceprint_audio_revision
         if reference_start_seconds is not None:
             if voice_mode != "voiceprint":
                 raise ApiProblem(422, "invalid_reference_range", "Reference ranges require voiceprint mode")
@@ -1807,8 +1848,9 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
             prepared_document = await run_in_threadpool(prepare, settings, document_import_id or "", preview_revision or "", section_ids, segmentation_mode, target_section_chars, parsed_narration)
             request_data.pop("text")
             request_data.update(purpose="tts_document", document=prepared_document["request"])
-        if voice_mode == "voiceprint":
-            request_data["voiceprint_sample_id"] = voiceprint_sample_id
+        if voice_mode in {"voiceprint", "profile"}:
+            if voice_mode == "voiceprint":
+                request_data["voiceprint_sample_id"] = voiceprint_sample_id
             replay = replay_tts_library_job(operation, idempotency_key, request_data)
             if replay is not None:
                 response.status_code = 200
@@ -1822,43 +1864,40 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
         elif voice_mode == "voice_design":
             pass
         elif voice_mode == "profile":
-            voice = get_voice(voice_profile_id or "")
-            if voice is None:
-                raise HTTPException(status_code=422, detail="Voice profile not found")
+            voice, target = snapshot_profile(voice_profile_id or "", job_id)
             if is_document:
                 request_data["voice_profile_name"] = voice["name"]
-            source = Path(voice["ref_audio_path"]).resolve()
-            target = settings.jobs_dir / job_id / "input" / "voice-reference.wav"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
             request_data.update({
                 "reference_audio_path": str(target), "reference_text": voice["ref_text"],
                 "reference_words": voice.get("words") or [], "reference_duration": voice.get("duration"),
                 "reference_language": voice.get("language") or language,
             })
         elif voice_mode == "voiceprint":
-            sample = get_voiceprint_sample(voiceprint_sample_id or "")
-            person = get_voiceprint_person(sample["person_id"]) if sample else None
-            if (
-                sample is None or person is None or sample.get("state") != "ready"
-                or not sample.get("audio_path") or not sample.get("transcript")
-            ):
-                raise HTTPException(status_code=422, detail="Voiceprint sample is not ready for TTS cloning")
-            source = Path(sample["audio_path"]).resolve()
-            if settings.voiceprints_dir.resolve() not in source.parents and settings.voices_dir.resolve() not in source.parents:
-                raise HTTPException(status_code=422, detail="Voiceprint sample audio is unavailable")
-            await run_in_threadpool(validate_sample_range, request_data, sample, source)
-            target = settings.jobs_dir / job_id / "input" / "voiceprint-reference.wav"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            request_data.update({
-                "voiceprint_person_id": person["id"], "voiceprint_person_name": person["name"],
-                "voiceprint_person_note": person.get("note"), "voiceprint_sample_name": sample["name"],
-                "voiceprint_sample_id": sample["id"], "reference_audio_path": str(target),
-                "reference_text": sample["transcript"], "reference_words": sample.get("words") or [],
-                "reference_language": sample.get("language") or language,
-                "reference_duration": sample.get("duration"),
-            })
+            with sample_reader(voiceprint_sample_id or ""):
+                sample = get_voiceprint_sample(voiceprint_sample_id or "")
+                person = get_voiceprint_person(sample["person_id"]) if sample else None
+                if (
+                    sample is None or person is None or sample.get("state") != "ready"
+                    or not sample.get("audio_path") or not sample.get("transcript")
+                ):
+                    raise HTTPException(status_code=422, detail="Voiceprint sample is not ready for TTS cloning")
+                source = Path(sample["audio_path"]).resolve()
+                if settings.voiceprints_dir.resolve() not in source.parents and settings.voices_dir.resolve() not in source.parents:
+                    raise HTTPException(status_code=422, detail="Voiceprint sample audio is unavailable")
+                if voiceprint_audio_revision is not None and sample["audio_revision"] != voiceprint_audio_revision:
+                    raise ApiProblem(409, "sample_revision_changed", "样本已更新 / Voiceprint sample changed")
+                await run_in_threadpool(validate_sample_range, request_data, sample, source)
+                target = settings.jobs_dir / job_id / "input" / "voiceprint-reference.wav"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                request_data.update({
+                    "voiceprint_person_id": person["id"], "voiceprint_person_name": person["name"],
+                    "voiceprint_person_note": person.get("note"), "voiceprint_sample_name": sample["name"],
+                    "voiceprint_sample_id": sample["id"], "reference_audio_path": str(target),
+                    "reference_text": sample["transcript"], "reference_words": sample.get("words") or [],
+                    "reference_language": sample.get("language") or language,
+                    "reference_duration": sample.get("duration"),
+                })
         else:
             if reference_job_id and reference_audio is not None:
                 raise HTTPException(status_code=422, detail="Use reference_job_id or reference_audio, not both")
@@ -2030,38 +2069,39 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
                     sample_id = str(item["voiceprint_sample_id"])
                     if sample_id in reference_snapshots:
                         continue
-                    sample = get_voiceprint_sample(sample_id)
-                    person = get_voiceprint_person(sample["person_id"]) if sample else None
-                    if (
-                        sample is None or person is None or sample.get("state") != "ready"
-                        or not sample.get("audio_path") or not sample.get("transcript")
-                    ):
-                        raise ApiProblem(422, "voiceprint_sample_unavailable", f"Voiceprint sample {sample_id} is not ready for TTS cloning")
-                    source = Path(str(sample["audio_path"])).resolve()
-                    if (
-                        not source.is_file()
-                        or (
-                            settings.voiceprints_dir.resolve() not in source.parents
-                            and settings.voices_dir.resolve() not in source.parents
-                        )
-                    ):
-                        raise ApiProblem(422, "voiceprint_sample_unavailable", f"Voiceprint sample {sample_id} audio is unavailable")
-                    target = job_root / "input" / f"voiceprint-{len(reference_snapshots):03d}.wav"
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, target)
-                    snapshot = {
-                        "voiceprint_person_id": person["id"],
-                        "voiceprint_person_name": person["name"],
-                        "voiceprint_person_note": person.get("note"),
-                        "voiceprint_sample_name": sample["name"],
-                        "voiceprint_sample_id": sample_id,
-                        "reference_audio_path": str(target),
-                        "reference_text": sample["transcript"],
-                        "reference_words": sample.get("words") or [],
-                        "reference_language": sample.get("language") or language,
-                        "reference_duration": sample.get("duration"),
-                    }
-                    reference_snapshots[sample_id] = snapshot
+                    with sample_reader(sample_id):
+                        sample = get_voiceprint_sample(sample_id)
+                        person = get_voiceprint_person(sample["person_id"]) if sample else None
+                        if (
+                            sample is None or person is None or sample.get("state") != "ready"
+                            or not sample.get("audio_path") or not sample.get("transcript")
+                        ):
+                            raise ApiProblem(422, "voiceprint_sample_unavailable", f"Voiceprint sample {sample_id} is not ready for TTS cloning")
+                        source = Path(str(sample["audio_path"])).resolve()
+                        if (
+                            not source.is_file()
+                            or (
+                                settings.voiceprints_dir.resolve() not in source.parents
+                                and settings.voices_dir.resolve() not in source.parents
+                            )
+                        ):
+                            raise ApiProblem(422, "voiceprint_sample_unavailable", f"Voiceprint sample {sample_id} audio is unavailable")
+                        target = job_root / "input" / f"voiceprint-{len(reference_snapshots):03d}.wav"
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(source, target)
+                        snapshot = {
+                            "voiceprint_person_id": person["id"],
+                            "voiceprint_person_name": person["name"],
+                            "voiceprint_person_note": person.get("note"),
+                            "voiceprint_sample_name": sample["name"],
+                            "voiceprint_sample_id": sample_id,
+                            "reference_audio_path": str(target),
+                            "reference_text": sample["transcript"],
+                            "reference_words": sample.get("words") or [],
+                            "reference_language": sample.get("language") or language,
+                            "reference_duration": sample.get("duration"),
+                        }
+                        reference_snapshots[sample_id] = snapshot
             for item in cleaned:
                 if item.get("reference_start_seconds") is not None:
                     snapshot = reference_snapshots[item["voiceprint_sample_id"]]
@@ -2430,6 +2470,25 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
             shutil.rmtree(settings.jobs_dir / job_id, ignore_errors=True)
             raise
         return {"sample": public_voiceprint_sample(sample), "job": public_job(job)}
+
+    @app.post(
+        "/api/v1/voiceprints/people/{person_id}/samples/{sample_id}/trim",
+        response_model=VoiceprintSampleResponse, response_model_exclude_unset=True,
+        tags=[VOICEPRINT_TAG], summary="裁剪声纹样本 / Trim a voiceprint sample",
+        description=bilingual("按秒精确裁剪。copy 另存，replace 保留 ID。切词或缺少时间戳时需核对并传入文字。",
+                              "Trim by seconds. Copy creates a sample and replace keeps its ID. Supply verified text for partial or unaligned words."),
+        operation_id="trimVoiceprintSample",
+        responses={201: {"model": VoiceprintSampleResponse, "description": "另存成功 / Sample created"},
+                   **AUTH_RESPONSES, **NOT_FOUND_RESPONSE, **CONFLICT_RESPONSE, **VALIDATION_RESPONSE, **TOO_LARGE_RESPONSE},
+    )
+    def trim_voiceprint_sample(
+        person_id: str, sample_id: str, payload: TrimRequest, response: Response,
+        idempotency_key: str = Header(..., alias="Idempotency-Key", description=IDEMPOTENCY_KEY_DESCRIPTION, json_schema_extra=IDEMPOTENCY_KEY_SCHEMA),
+        _: None = Depends(require_api_key),
+    ) -> dict[str, Any]:
+        key = idempotency_key_hash(validate_idempotency_key(idempotency_key))
+        sample, response.status_code = save_trim(sys.modules[__name__], person_id, sample_id, payload, key)
+        return public_voiceprint_sample(sample)
 
     @app.patch(
         "/api/v1/voiceprints/people/{person_id}/samples/{sample_id}",
@@ -3352,29 +3411,32 @@ def add_openai_routes(app: FastAPI) -> None:
             "compute_device_name": compute_device_name,
             "accelerate_single_task": accelerate_single_task,
         }
-        if voice.startswith("voice_"):
-            profile = get_voice(voice)
-            if profile is None:
-                raise HTTPException(status_code=422, detail="Voice profile not found")
-            request_data.update({
-                "voice_mode": "profile", "voice_profile_id": voice,
-                "reference_audio_path": profile["ref_audio_path"], "reference_text": profile["ref_text"],
-                "reference_language": profile.get("language") or language,
-                "reference_words": profile.get("words") or [], "reference_duration": profile.get("duration"),
-            })
+        job_id = uuid.uuid4().hex
+        if voice_mode == "profile":
+            request_data.update(voice_mode="profile", voice_profile_id=voice)
+        elif voice in PRESET_SPEAKERS:
+            request_data.update(voice_mode="preset", speaker=voice)
         else:
-            if voice not in PRESET_SPEAKERS:
-                raise HTTPException(status_code=422, detail="Unknown voice")
-            request_data.update({"voice_mode": "preset", "speaker": voice})
-        replayed = False
+            raise HTTPException(status_code=422, detail="Unknown voice")
+        job = None
         if idempotency_key is not None:
             idempotency_key = validate_idempotency_key(idempotency_key)
-            job, replayed = idempotent_job(
-                "tts", "speech", request_data, uuid.uuid4().hex, "openai_speech",
-                idempotency_key,
-            )
-        else:
-            job = create_job("tts", "speech", request_data)
+            job = replay_tts_library_job("openai_speech", idempotency_key, request_data)
+        replayed = job is not None
+        if job is None:
+            if voice_mode == "profile":
+                profile, target = snapshot_profile(voice, job_id)
+                request_data.update(
+                    reference_audio_path=str(target), reference_text=profile["ref_text"],
+                    reference_language=profile.get("language") or language,
+                    reference_words=profile.get("words") or [], reference_duration=profile.get("duration"),
+                )
+            if idempotency_key is not None:
+                job, replayed = idempotent_job("tts", "speech", request_data, job_id, "openai_speech", idempotency_key)
+                if replayed:
+                    shutil.rmtree(settings.jobs_dir / job_id, ignore_errors=True)
+            else:
+                job = create_job("tts", "speech", request_data, job_id)
         finished = await wait_for_job(job["id"])
         if finished["state"] != "succeeded":
             raise HTTPException(status_code=500, detail=finished.get("error_message") or "Speech synthesis failed")

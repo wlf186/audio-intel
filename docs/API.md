@@ -405,6 +405,10 @@ Model/control validation and the shared `200`/`202`/`409`/`429`/`503` contracts 
 
 The older direct `reference_audio` plus `reference_text` TTS form remains compatible, but the analysis-job flow is preferred because it is inspectable and reusable from task history.
 
+Both Base models automatically [reduce reference audio carryover](ARCHITECTURE.md#tts-pipeline) on CPU and GPU. This applies to single and document jobs (`inline_clone`, `profile`, `voiceprint`), ordered sequences (`voiceprint`) and OpenAI-compatible `/v1/audio/speech` requests with a saved `voice_` profile ID. No extra parameter is needed. Reported reference ranges and durations exclude internal padding. Preset voices and VoiceDesign are unaffected.
+
+两个 Base 模型在 CPU 和 GPU 上都会自动减少参考尾音带入新语音的情况。适用于单条和文档合成的全部克隆模式、有序序列的 `voiceprint` 模式，以及通过 `/v1/audio/speech` 使用已保存音色（ID 以 `voice_` 开头）的请求。无需额外参数，返回的参考区间和参考时长不含内部补入的静音。预设音色和 VoiceDesign 不受影响。
+
 ## Polling, SSE, and results
 
 ASR and TTS submissions return a job ID, `status_url` and polling guidance. Set `JOB_ID` to the returned `id`, run the [Bash setup](#base-url-and-authentication) and read job detail until it enters a terminal state.
@@ -1369,3 +1373,21 @@ curl -fsS -H "Authorization: Bearer ${AUDIO_INTEL_API_KEY}" \
 新建任务采用章节结果契约 v3。每个阅读段通过 `sources` 指向完整时间范围，混合说话人段的 `speaker` 可为 null。局部原话整理在 `review_details.method` 标为 `source_restored`，`generation_method` 为 `mixed` 或 `basic_cleanup`。原稿、整理稿和画面都通过同一组章节定位。
 
 Chapter manuscript estimates include `hard_limit`, the lifetime ceiling for that source length. Failed attempts and resume consume the same allowance. `max_llm_calls` may lower the effective limit. Run `scripts/optimize_transcript.py --url "$BASE_URL" --job "$JOB_ID" --estimate` to retrieve the prediction without contacting the provider. Kimi Coding accepts its unversioned base URL and an empty `extra_body`. Other unversioned compatible endpoints are tried with the same origin and a `/v1` suffix after an endpoint 404 or 405 during connection setup.
+
+## Trim a voiceprint sample / 裁剪声纹样本
+
+`POST /api/v1/voiceprints/people/{person_id}/samples/{sample_id}/trim` synchronously saves a subrange of a ready sample in seconds. Use the latest `audio_revision` from the people list. Supply verified `transcript` for missing alignment or a partial word and specify `language` when a long unaligned sample needs an explicit alignment language. Omit text to reuse complete aligned words. Only `copy` accepts a new `name`. Use the [Bash setup](#base-url-and-authentication) and a sample with complete speech in the chosen interval.
+
+```bash
+REV=$(curl --fail-with-body -sS "${AUTH[@]}" "$BASE_URL/api/v1/voiceprints/people" |
+  jq -er --arg id "$SAMPLE_ID" '.items[].samples[] | select(.id==$id) | .audio_revision')
+TRIM_KEY=$(python3 -c 'import uuid; print(uuid.uuid4())')
+curl --fail-with-body -sS "${AUTH[@]}" -H "Idempotency-Key: $TRIM_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -nc --arg rev "$REV" '{mode:"copy",start_seconds:1,end_seconds:6,audio_revision:$rev}')" \
+  "$BASE_URL/api/v1/voiceprints/people/$PERSON_ID/samples/$SAMPLE_ID/trim"
+```
+
+另存 `copy` 返回 201，永久替换 `replace` 和同键同请求重放返回 200。只对同一次保存重用键。样本不存在返回 404，读取占用、版本或幂等冲突返回 409，区间或文字无效返回 422。返回样本的 `trim_offset_seconds` 是相对该样本初始音频的累计偏移。单条和文档 TTS 在 `voiceprint` 模式下可传 `voiceprint_audio_revision`，收到 `409 sample_revision_changed` 时刷新样本并核对选区后重新提交。
+
+Copy returns 201. Permanent replacement and same-request replay return 200. Use the same key only for retries. Missing samples return 404, busy readers or revision/key conflicts 409, and invalid ranges or text 422. The returned `trim_offset_seconds` tracks cumulative displacement. Single and document voiceprint jobs accept optional `voiceprint_audio_revision`. Refresh the range on a revision conflict.

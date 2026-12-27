@@ -19,7 +19,7 @@ from audio_intel.performance import lower_batch_size, resolve_acceleration
 from audio_intel.progress import ThrottledProgress
 from audio_intel.waveforms import prepare_optional
 from audio_intel.worker import JobContext, mark_executor_for_recycle
-from . import generation_guard
+from . import clone, generation_guard
 
 
 _cpu_models: dict[str, Any] = {}
@@ -332,10 +332,7 @@ def _process_loaded(
     clone_prompt = None
     if model is not None and request["voice_mode"] not in {"preset", "voice_design"}:
         context.progress(0.12, "preparing_voice_clone")
-        clone_prompt = model.create_voice_clone_prompt(
-            ref_audio=request["reference_audio_path"], ref_text=request["reference_text"],
-            x_vector_only_mode=False,
-        )
+        clone_prompt = clone.create_prompt(model, request)
     torch_module = None
     if model is not None:
         import torch
@@ -598,16 +595,7 @@ def _process_sequence_loaded(
     if model is not None and voice_mode == "voiceprint":
         for sample_id, reference in references.items():
             context.progress(0.12, "preparing_voice_clone")
-            prompt_items = model.create_voice_clone_prompt(
-                ref_audio=reference["reference_audio_path"],
-                ref_text=reference["reference_text"],
-                x_vector_only_mode=False,
-            )
-            if len(prompt_items) != 1:
-                raise RuntimeError(
-                    f"Expected one voice-clone prompt for sample {sample_id}, got {len(prompt_items)}"
-                )
-            clone_prompts[sample_id] = prompt_items[0]
+            clone_prompts[sample_id] = clone.create_prompt(model, reference)[0]
 
     chunks: list[dict[str, Any]] = []
     for item_index, item in enumerate(items):

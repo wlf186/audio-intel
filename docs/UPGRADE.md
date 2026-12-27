@@ -4,7 +4,7 @@
 
 ## v0.1.52 之后的改动 / Changes since v0.1.52
 
-以下功能已在 `main` 上提供，v0.1.52 正式版尚未包含。从 v0.1.52 更新无需数据库迁移或额外升级备份。更早版本请先检查[中间版本的备份要求](#upgrade-backup-scope)。按[本地维护流程](#local-development-and-deployment)等任务和导入完成、停服并更新源码，运行 `./service.sh setup api`（Windows 使用 `service.cmd setup api`）重建工作台，按原配置恢复服务并验证。Windows 启动、重启和状态查询会短暂重试读取被占用的监督器状态文件，持续失败时请按 [Windows 指南](WINDOWS.md)检查权限和文件占用。
+从 v0.1.52 升级至包含[声纹样本裁剪](LIBRARY.md#裁剪声纹样本--trim-a-sample)的版本时，SQLite v31 升至 v32。停服后、首次启动前按下文备份 SQLite，现有音频无需复制或改写。更早版本请先检查[中间版本的备份要求](#upgrade-backup-scope)。按[本地维护流程](#local-development-and-deployment)等任务和导入完成、停服并更新源码，运行 `./service.sh setup api`（Windows 使用 `service.cmd setup api`）重建工作台，按原配置恢复服务并验证。Windows 启动、重启和状态查询会短暂重试读取被占用的监督器状态文件，持续失败时请按 [Windows 指南](WINDOWS.md)检查权限和文件占用。
 
 | 想解决的问题 | 升级后如何处理 |
 | --- | --- |
@@ -12,7 +12,17 @@
 | 本地 HTML 跳播后刷新，续听位置偏移 | 从原任务[重新下载 HTML](DOCUMENT_TTS.md#手机离线连播与续听--mobile-offline-playback)。旧文件内嵌的播放器不会自动更新。 |
 | PDF 朗读顺序、断行或跳读内容有误 | 按下文重新分析原件并提交新任务。重新下载或重试旧任务会保留原朗读计划。 |
 
-These changes are available on `main` after v0.1.52. No data migration or extra upgrade backup is needed from that release. After jobs and imports finish, stop services, update the source, run `./service.sh setup api` (Windows `service.cmd setup api`) and restore and verify the previously enabled services. Windows retries brief conflicts when reading supervisor state. To choose tracks, include a verified cover or update the offline player, download again from the completed job. Existing HTML files keep their embedded player.
+Upgrading from v0.1.52 to sample trimming migrates SQLite v31 to v32. Take a database-only backup after stopping and before the first startup. Existing media stays untouched. After jobs and imports finish, stop services, update the source, run `./service.sh setup api` (Windows `service.cmd setup api`) and restore and verify the previously enabled services. Windows retries brief conflicts when reading supervisor state. To choose tracks, include a verified cover or update the offline player, download again from the completed job. Existing HTML files keep their embedded player.
+
+浏览器沿用每样本的 TTS 区间记忆。替换后按累计裁剪偏移换算，完整保留且可验证的区间继续使用，其余恢复自动截取。其他样本及草稿不变。保存期限仍跨刷新、关闭及退出登录。
+
+Browser TTS preferences persist across refresh, close and logout. Replacement shifts intact, verifiable ranges to the new timeline. Otherwise only the edited sample returns to automatic selection. Other samples and drafts stay intact.
+
+### 声音克隆尾音 / Voice cloning
+
+升级后，新合成的克隆语音会自动[减少片段开头的异常尾音](API.md#voice-clone-reference-flow)，语速和时长可能变化。无需迁移数据。已有音频保持原样，重新下载不会改变声音。重试旧任务会复用已通过校验的分段。要更新整本书，请新建合成任务。原生 API 客户端请使用新的 `Idempotency-Key`。
+
+Newly synthesized clones are less likely to repeat the end of the reference at the start of a chunk. Pace and duration may change. No migration is required. Existing audio stays unchanged on download. Submit a new job to regenerate a whole book because retries reuse verified sections. Native API clients should use a fresh `Idempotency-Key`.
 
 ### PDF 解析 v10 / PDF extraction v10
 

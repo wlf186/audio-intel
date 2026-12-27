@@ -1,3 +1,5 @@
+import {TrimActions,type TrimOptions} from './TrimActions'
+import {sampleAudio} from '../lib/referenceRanges'
 import {useEffect,useMemo,useRef,useState,type PointerEvent} from 'react'
 import {Pause,Play,SlidersHorizontal} from 'lucide-react'
 import {useTranslation} from 'react-i18next'
@@ -27,8 +29,13 @@ export function ReferenceRangeControl({sample,capability,value,onChange}:Props){
  </section>
 }
 
-function ReferenceRangeEditor({sample,capability,value,onClose,onApply}:Omit<Props,'onChange'>&{onClose:()=>void;onApply:(value:ReferenceRange)=>void}){
+export function SampleTrimEditor({sample,onClose,...trim}:{sample:VoiceprintSample;onClose:()=>void}&TrimOptions){
+ return <ReferenceRangeEditor sample={sample} capability={{min_seconds:0.001,max_seconds:Infinity,default_max_seconds:sample.duration||0,voice_modes:[]}} onClose={onClose} onApply={()=>{}} trim={trim}/>
+}
+
+function ReferenceRangeEditor({sample,capability,value,onClose,onApply,trim}:Omit<Props,'onChange'>&{onClose:()=>void;onApply:(value:ReferenceRange)=>void;trim?:TrimOptions}){
  const {t}=useTranslation()
+ const [busy,setBusy]=useState(false)
  const [selection,setSelection]=useState<ReferenceRange>(()=>value||{start:0,end:Math.min(sample.duration||capability.default_max_seconds,capability.default_max_seconds)})
  const [metadataDuration,setMetadataDuration]=useState<number>()
  const [playing,setPlaying]=useState(false)
@@ -37,12 +44,15 @@ function ReferenceRangeEditor({sample,capability,value,onClose,onApply}:Omit<Pro
  const audio=useRef<HTMLAudioElement>(null)
  const track=useRef<HTMLDivElement>(null)
  const drag=useRef<'start'|'end'|null>(null)
- const waveform=useAudioWaveform(sample.audio_url!,false,true)
+ const waveform=useAudioWaveform(sampleAudio(sample),false,true)
  const duration=waveform.data?.duration||metadataDuration||sample.duration
+ useEffect(()=>{
+  if(trim&&duration)setSelection(current=>current.end===0||current.end===sample.duration?{...current,end:duration}:current)
+ },[duration,sample.duration,Boolean(trim)])
  const basicError=rangeError(selection,duration,capability)
- const preview=useMemo(()=>!basicError&&duration?previewReferenceRange(sample,selection,duration):{range:selection},[basicError,duration,sample,selection])
+ const preview=useMemo(()=>!trim&&!basicError&&duration?previewReferenceRange(sample,selection,duration):{range:selection},[basicError,duration,sample,selection])
  const error=basicError||preview.error||rangeError(preview.range,duration,capability)
- const effective=preview.range
+ const effective=trim?selection:preview.range
  const pause=()=>{audio.current?.pause();setPlaying(false)}
  useEffect(()=>{
   const player=audio.current
@@ -70,7 +80,7 @@ function ReferenceRangeEditor({sample,capability,value,onClose,onApply}:Omit<Pro
   const seconds=Math.round(Math.max(0,Math.min(duration,(event.clientX-box.left)/box.width*duration))*1000)/1000
   setSelection(current=>drag.current==='start'?{...current,start:Math.max(0,Math.min(current.end-capability.min_seconds,Math.max(current.end-capability.max_seconds,seconds)))}:{...current,end:Math.min(duration,Math.max(current.start+capability.min_seconds,Math.min(current.start+capability.max_seconds,seconds)))})
  }
- const snap=()=>{if(!error&&!preview.pending)setSelection(effective)}
+ const snap=()=>{if(!trim&&!error&&!preview.pending)setSelection(effective)}
  const play=async()=>{
   const player=audio.current
   if(!player||error)return
@@ -80,11 +90,12 @@ function ReferenceRangeEditor({sample,capability,value,onClose,onApply}:Omit<Pro
   setCurrentTime(effective.start)
   try{await player.play()}catch{setPlaybackError(true)}
  }
- return <Modal title={t('referenceRange.title')} closeLabel={t('referenceRange.close')} onClose={onClose} className="reference-range-modal">
+ return <Modal title={t(trim?'trim.title':'referenceRange.title')} closeLabel={trim?t('common.dialog.closeNamed',{title:t('trim.title')}):t('referenceRange.close')} onClose={()=>{if(!busy)onClose()}} className={trim?'reference-range-modal trim-modal':'reference-range-modal'}>
+  <div inert={busy}>
   <p className="reference-range-intro">{sample.name} · {duration?`${duration.toFixed(3)} s`:t('referenceRange.unknownDuration')}</p>
-  <p>{t('referenceRange.help',{min:capability.min_seconds,max:capability.max_seconds})}</p>
+  <p>{t(trim?'trim.help':'referenceRange.help',{min:capability.min_seconds,max:capability.max_seconds})}</p>
   <div ref={waveform.container} className="reference-range-waveform">
-   <audio ref={audio} src={sample.audio_url} preload="metadata" onLoadedMetadata={event=>{const seconds=event.currentTarget.duration;if(Number.isFinite(seconds)&&seconds>0)setMetadataDuration(seconds)}} onTimeUpdate={event=>{if(event.currentTarget.currentTime>=effective.end&&!event.currentTarget.paused){event.currentTarget.pause();event.currentTarget.currentTime=effective.end;setCurrentTime(effective.end)}}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>setPlaybackError(true)}/>
+   <audio ref={audio} src={sampleAudio(sample)} preload="metadata" onLoadedMetadata={event=>{const seconds=event.currentTarget.duration;if(Number.isFinite(seconds)&&seconds>0)setMetadataDuration(seconds)}} onTimeUpdate={event=>{if(event.currentTarget.currentTime>=effective.end&&!event.currentTarget.paused){event.currentTarget.pause();event.currentTarget.currentTime=effective.end;setCurrentTime(effective.end)}}} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>setPlaybackError(true)}/>
    <div className="reference-range-track" ref={track}>
     <Waveform peaks={waveform.data?.waveform} duration={duration} currentTime={currentTime}/>
     {duration?<>
@@ -106,10 +117,15 @@ function ReferenceRangeEditor({sample,capability,value,onClose,onApply}:Omit<Pro
   <div className="reference-range-inputs">
    {(['start','end'] as const).map(edge=><label key={edge}>{t(`referenceRange.${edge}Input`)}<input type="number" min="0" max={duration} step="0.001" value={Number.isFinite(selection[edge])?selection[edge]:''} onChange={event=>change({...selection,[edge]:event.currentTarget.valueAsNumber})}/></label>)}
   </div>
-  {error?<p className="error" role="alert">{t(`referenceRange.${error}`,{min:capability.min_seconds,max:capability.max_seconds})}</p>:<p className="reference-range-effective" aria-live="polite">{t('referenceRange.effective')} {referenceTime(effective.start)} – {referenceTime(effective.end)} · {(effective.end-effective.start).toFixed(3)} s</p>}
+  {error?<p className="error" role="alert">{t(trim?'trim.invalid':`referenceRange.${error}`,{min:capability.min_seconds,max:capability.max_seconds})}</p>:<p className="reference-range-effective" aria-live="polite">{t(trim?'trim.selected':'referenceRange.effective')} {referenceTime(effective.start)} – {referenceTime(effective.end)} · {(effective.end-effective.start).toFixed(3)} s</p>}
   {preview.pending?<p className="reference-range-note">{t('referenceRange.pending')}</p>:preview.text?<div className="reference-range-text"><strong>{t('referenceRange.transcript')}</strong><p>{preview.text}</p></div>:null}
-  <div className="reference-range-preview"><button type="button" className="reference-range-button" disabled={Boolean(error)||!metadataDuration} onClick={()=>void play()}>{playing?<Pause size={16}/>:<Play size={16}/>} {t(playing?'referenceRange.pause':'referenceRange.listen')}</button><span>{referenceTime(currentTime)}</span></div>
+  <div className="reference-range-preview"><button type="button" className="reference-range-button" disabled={Boolean(error)||!metadataDuration} onClick={()=>void play()}>{playing?<Pause size={16}/>:<Play size={16}/>} {t(playing?'referenceRange.pause':'referenceRange.listen')}</button><span>{referenceTime(currentTime)}</span>{trim?<button className="reference-range-button quiet" disabled={!duration||busy} onClick={()=>change({start:0,end:duration!})}>{t('trim.reset')}</button>:null}</div>
   {playbackError?<p className="error" role="alert">{t('audio.playbackError')}</p>:null}
-  <div className="reference-range-footer"><button type="button" className="reference-range-button quiet" onClick={onClose}>{t('referenceRange.cancel')}</button><button type="button" className="primary" disabled={Boolean(error)} onClick={()=>onApply(effective)}>{t('referenceRange.apply')}</button></div>
+  </div>
+  {trim?<>
+   {duration&&selection.end-selection.start<3?<p>{t('referenceRange.tooShort',{seconds:3})}</p>:null}
+   {duration&&selection.start===0&&selection.end===duration?<p>{t('trim.invalid')}</p>:null}
+   <TrimActions {...trim} sample={sample} selection={selection} duration={duration||0} disabled={Boolean(error)||!metadataDuration} pause={pause} onBusy={setBusy} onClose={onClose}/>
+  </>:<div className="reference-range-footer"><button type="button" className="reference-range-button quiet" onClick={onClose}>{t('referenceRange.cancel')}</button><button type="button" className="primary" disabled={Boolean(error)} onClick={()=>onApply(effective)}>{t('referenceRange.apply')}</button></div>}
  </Modal>
 }

@@ -209,3 +209,74 @@ def test_document_saves_good_batch_mate_and_recovers_two_pieces(runtime):
     assert [call[0] for call in r.calls] == [['First. Second.', 'Next'], ['First. Second.'], ['First.'], ['Second.']]
     assert saved == [(45, 'Next', 1), (44, 'First. Second.', 2)]
     assert len(audio[0]) == 2
+
+
+def test_clone_generation_and_decode_share_padded_reference_on_retry(runtime):
+    from tts import clone, pipeline
+
+    r = runtime
+    torch = r.torch
+    tokenizer = r.model.model.speech_tokenizer
+    tokenizer.get_input_sample_rate = lambda: 24000
+    tokenizer.get_encode_downsample_rate = lambda: 1920
+    # The second reference ends halfway through a codec frame.
+    sizes = {'a.wav': 3840, 'b.wav': 4800}
+    texts = {'a.wav': '原来如此。', 'b.wav': '是啊。'}
+    tokenizer.load_audio = lambda path, target_sr: np.ones(sizes[path], dtype=np.float32)
+    encoded = []
+    embeddings = {text: object() for text in texts.values()}
+    expected = {'原来如此。': [1, 1, 12, 13], '是啊。': [2, 2, 2, 13, 14]}
+
+    def encode(audio, sr):
+        assert sr == 24000 and not audio[-3840:].any() and audio[:-3840].all()
+        encoded.append(len(audio))
+        frames = (len(audio) + 1919) // 1920
+        return SimpleNamespace(audio_codes=[torch.arange(10, 10 + frames).reshape(-1, 1)])
+
+    def create(ref_audio, ref_text, x_vector_only_mode):
+        assert ref_text == texts[ref_audio] and not x_vector_only_mode
+        prefix = torch.tensor(expected[ref_text][:-2]).reshape(-1, 1)
+        return [SimpleNamespace(ref_code=prefix, ref_text=ref_text, ref_spk_embedding=embeddings[ref_text])]
+
+    def decode(items):
+        assert len(items) == 1
+        codes = items[0]['audio_codes'].flatten().tolist()
+        r.decoded.append(codes)
+        return [np.repeat(codes, 1920)], 24000
+
+    tokenizer.encode = encode
+    tokenizer.decode = decode
+    r.model.create_voice_clone_prompt = create
+    prompts = [clone.create_prompt(r.model, dict(reference_audio_path=path, reference_text=text))[0]
+               for path, text in texts.items()]
+
+    def generate_voice_clone(*, voice_clone_prompt, text, **kwargs):
+        assert isinstance(voice_clone_prompt, list)
+        rows = voice_clone_prompt * 2 if isinstance(text, list) and len(voice_clone_prompt) == 1 else voice_clone_prompt
+        items = []
+        for index, row in enumerate(rows):
+            assert row.ref_code.flatten().tolist() == expected[row.ref_text]
+            assert row.ref_spk_embedding is embeddings[row.ref_text]
+            codes = torch.cat([row.ref_code, torch.tensor([[7 + index]])])
+            items.append({'audio_codes': codes})
+        r.model.model.talker.generate()
+        waves, rate = tokenizer.decode(items)
+        # The pinned Qwen wrapper already removes the complete reference.
+        return [wave[len(row.ref_code) * 1920:] for wave, row in zip(waves, rows, strict=True)], rate
+
+    r.model.generate_voice_clone = generate_voice_clone
+    r.request.update(voice_mode='voiceprint')
+    with guard.job_guard(r.context, r.model):
+        r.pending.append([[1, 9], [2, 9]])
+        waves, _ = pipeline._generate_tts_batch(r.model, r.request, ['甲', '乙'], prompts[:1])
+        assert r.decoded == [expected['原来如此。'] + [7], expected['原来如此。'] + [8]]
+        np.testing.assert_array_equal(waves, np.repeat([[7], [8]], 1920, axis=1))
+        guard.locate('sequence', 0)
+        r.pending.extend([[[1, 9], [2, 3]], [[4, 9]]])
+        waves, _ = pipeline._generate_tts_batch(
+            r.model, r.request, ['丙', '丁'], None, item_requests=[{'_clone_prompt': p} for p in prompts],
+        )
+        assert r.decoded[2:] == [expected['原来如此。'] + [7], expected['是啊。'] + [7]]
+        np.testing.assert_array_equal(waves, np.full((2, 1920), 7))
+    assert encoded == [7680, 8640]
+    assert tokenizer.decode is decode

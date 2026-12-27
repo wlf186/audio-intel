@@ -232,6 +232,24 @@
       "merge_next": "Combine adjacent sections, keeping the current image and merging discussion in time order."
     }
   },
+  "trim": {
+    "selected": "Selected interval",
+    "title": "Trim sample",
+    "named": "Trim {{name}}",
+    "help": "Drag either handle or enter seconds. Listen before saving. Changing the range resets text edits.",
+    "reset": "Reset selection",
+    "suffix": " · Clip",
+    "verify": "This selection may cut a word or lack timestamps. I listened and verified the text matches the clip.",
+    "language": "Reference language",
+    "mode": "Save as",
+    "copy": "Save as new sample",
+    "replace": "Replace sample",
+    "warning": "Replace the audio and transcript of “{{name}}” permanently? TTS will use automatic selection if the saved interval is no longer intact. This cannot be undone.",
+    "saved": "Trimmed sample saved",
+    "auto": "The saved range no longer fits. TTS will select the reference automatically.",
+    "changed": "Sample updated. Check the reference range and submit again.",
+    "invalid": "Select part of the audio to trim."
+  },
   "referenceRange": {
     "label": "Advanced · Reference range",
     "auto": "Automatic",

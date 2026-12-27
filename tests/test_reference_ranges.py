@@ -281,3 +281,87 @@ def test_default_crop_refuses_crossing_overlapping_word(document_client):
     with pytest.raises(ValueError,match='overlapping'):
         pipeline._prepare_clone_reference(SimpleNamespace(work_dir=work),request,'cpu')
     assert not (work/'clone-reference.wav').exists()
+
+
+def test_trim_copy_replace_replay_and_snapshot(document_client):
+    client, local = document_client
+    sample, path = sample_fixture(local)
+    url = f"/api/v1/voiceprints/people/{sample['person_id']}/samples/{sample['id']}/trim"
+    payload = dict(start_seconds=5, end_seconds=40, mode='copy', audio_revision='0')
+    headers = {'Idempotency-Key': uuid.uuid4().hex}
+    def trim(**changes):
+        return client.post(url, json={**payload, **changes}, headers=headers)
+    assert trim(start_seconds=5.5).status_code == 422
+    with reader_lease('voiceprint:' + sample['id']):
+        assert trim(mode='replace').status_code == 409
+    created = trim()
+    assert created.status_code == 201, created.text
+    assert created.json()['duration'] == 35 and created.json()['id'] != sample['id']
+    assert trim().json()['id'] == created.json()['id']
+    assert trim(mode='replace').status_code == 409
+    before = path.read_bytes()
+    job = submit(client, 'single', sample, dict(voiceprint_audio_revision='0')).json()
+    headers['Idempotency-Key'] = uuid.uuid4().hex
+    result = trim(mode='replace')
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert saved['trim_offset_seconds'] == 5 and saved['words'][0]['start'] == 0
+    assert saved['transcript'].split() == [str(i) for i in range(5,40)]
+    assert saved['audio_revision'] != '0' and not path.exists()
+    assert Path(db.get_job(job['id'])['request']['reference_audio_path']).read_bytes() == before
+    assert submit(client, 'single', sample, dict(voiceprint_audio_revision='0')).status_code == 409
+    with wave.open(str(db.get_voiceprint_sample(sample['id'])['audio_path'])) as wav:
+        assert wav.readframes(1) == b'\x06\x00'
+    headers['Idempotency-Key'] = uuid.uuid4().hex
+    assert trim().status_code == 409
+    short = trim(mode='replace', start_seconds=1.5, end_seconds=3, transcript='two', audio_revision=saved['audio_revision'])
+    assert short.json()['trim_offset_seconds'] == 6.5 and short.json()['words'] == []
+
+
+def test_trim_preserves_compatible_speech_and_embedding_generation(document_client, monkeypatch):
+    import audio_intel.api as api
+    client, local = document_client
+    sample, path = sample_fixture(local)
+    original = path.read_bytes()
+
+    async def finished(job_id):
+        ref = db.get_job(job_id)['request']['reference_audio_path']
+        return {'state':'succeeded','result':{'artifacts':[{'path':ref,'mime_type':'audio/wav'}]}}
+
+    monkeypatch.setattr(api, 'wait_for_job', finished)
+    key = uuid.uuid4().hex
+    def speech():
+        return client.post('/v1/audio/speech', headers={'Idempotency-Key':key},
+                           json=dict(input='Test', voice=sample['person_id'], compute_device='cpu'))
+    assert speech().content == original
+    db.update_voiceprint_sample(sample['id'], embedding=b'old')
+    url = f"/api/v1/voiceprints/people/{sample['person_id']}/samples/{sample['id']}/trim"
+    result = client.post(url, headers={'Idempotency-Key':uuid.uuid4().hex},
+                         json=dict(mode='replace', audio_revision='0', start_seconds=3, end_seconds=14))
+    assert result.status_code == 200 and not path.exists()
+    assert speech().content == original
+    db.update_voiceprint_sample(sample['id'], expected_audio_path=str(path), embedding=b'late')
+    assert db.get_voiceprint_sample(sample['id'])['embedding'] is None
+
+
+def test_trim_v31_and_failure_rollback(document_client, monkeypatch):
+    from audio_intel import sample_trim
+    client, local = document_client
+    sample, path = sample_fixture(local)
+    with db.connect() as conn:
+        conn.execute('DROP TABLE sample_trim_receipts')
+        conn.execute('ALTER TABLE voiceprint_samples DROP COLUMN audio_revision')
+        conn.execute('ALTER TABLE voiceprint_samples DROP COLUMN trim_offset_seconds')
+        conn.execute('UPDATE schema_meta SET version=31')
+    db.init_db()
+    assert db.get_voiceprint_sample(sample['id']) == sample
+    def fail(source, target, *args):
+        target.write_bytes(b'partial')
+        raise OSError()
+    monkeypatch.setattr(sample_trim, 'write_clip', fail)
+    url = f"/api/v1/voiceprints/people/{sample['person_id']}/samples/{sample['id']}/trim"
+    result = client.post(url, headers={'Idempotency-Key':uuid.uuid4().hex},
+                         json=dict(mode='replace', audio_revision='0', start_seconds=3, end_seconds=14))
+    assert result.status_code == 422
+    assert db.get_voiceprint_sample(sample['id']) == sample
+    assert list(path.parent.iterdir()) == [path]

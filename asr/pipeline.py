@@ -306,14 +306,14 @@ def _match_voiceprints(
                 try:
                     vector = _extract_embedding(model, sample["audio_path"])
                     update_voiceprint_sample(
-                        sample["id"], embedding=vector.astype(np.float32).tobytes(),
+                        sample["id"], expected_audio_path=sample["audio_path"], embedding=vector.astype(np.float32).tobytes(),
                         embedding_model=VOICEPRINT_EMBEDDING_MODEL, embedding_error=None,
                     )
                 except Exception as exc:
                     if isinstance(exc, AsrResourceLimitError):
                         raise
                     skipped_samples += 1
-                    update_voiceprint_sample(sample["id"], embedding_error=str(exc)[:500])
+                    update_voiceprint_sample(sample["id"], expected_audio_path=sample["audio_path"], embedding_error=str(exc)[:500])
                     continue
             indexed_samples += 1
             sample_vectors.append(vector)
