@@ -102,3 +102,12 @@ function corepack.cmd {
     assert arguments[arguments.index("--grep") + 1] == "@timing"
     assert "--repeat-each=5" in arguments
     assert "--output=../logs/playwright-stability" in arguments
+
+
+def test_native_stability_repeats_isolated_restart_once_per_round():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/windows.yml').read_text(encoding='utf-8'))
+    steps = workflow['jobs']['backend']['steps']
+    step, = [s for s in steps if 'test_windows_start_restart_and_stop_complete_process_trees' in s.get('run', '')]
+    assert "matrix.group != 'b'" in step['if'] and 'inputs.stability_check' in step['if']
+    assert 'ci/stability/' in step['if'] and '$round -le 5' in step['run']
+    assert 'lifecycle-$round.xml' in step['run'] and 'exit $LASTEXITCODE' in step['run']

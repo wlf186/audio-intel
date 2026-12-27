@@ -51,11 +51,20 @@ def launch_python(args: list[str], *, env: dict[str, str] | None = None, **strea
 
 
 def read(path: Path = STATE) -> dict:
-    try:
-        obj = json.loads(path.read_text(encoding='utf-8'))
-        return obj if isinstance(obj, dict) else {}
-    except (FileNotFoundError, ValueError):
-        return {}
+    # The Windows CRT can surface a sharing violation during replace() as
+    # EACCES without winerror. An unreadable state must never mean "no owner".
+    retries = 10 if WINDOWS and path.name == STATE.name else 0
+    while True:
+        try:
+            obj = json.loads(path.read_text(encoding='utf-8'))
+            return obj if isinstance(obj, dict) else {}
+        except (FileNotFoundError, ValueError):
+            return {}
+        except PermissionError as exc:
+            if not retries or getattr(exc, 'winerror', None) not in (None, 5, 32, 33):
+                raise
+            retries -= 1
+            time.sleep(.02)
 
 
 def tracked_pid() -> int | None:
@@ -409,7 +418,20 @@ def control(action: str) -> int:
     generation = uuid.uuid4().hex
     process = launch_python([str(Path(__file__).resolve()), 'serve', generation],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return wait_for_start(process, generation)
+    except Exception:
+        # The child may be healthy even though the controller couldn't
+        # observe it. Stop only this launch while still holding the lock.
+        if process.poll() is None:
+            write(STOP, dict(generation=generation))
+            process.wait(timeout=22)
+        raise
+
+
+def wait_for_start(process: subprocess.Popen, generation: str) -> int:
     deadline = time.monotonic() + 24
+    state = {}
     while process.poll() is None and time.monotonic() < deadline:
         state = read()
         if (state.get('generation') == generation and state.get('status') == 'healthy'
@@ -427,8 +449,6 @@ def control(action: str) -> int:
                        command_matches=candidate.cmdline()[1:4] == ['-m', 'uvicorn', 'audio_intel.api:app'])
             except (psutil.Error, OSError, KeyError, ValueError, TypeError):
                 pass
-        write(STOP, dict(generation=generation))
-        process.wait(timeout=22)
     raise RuntimeError('See api-supervisor.log and api-native.log')
 
 

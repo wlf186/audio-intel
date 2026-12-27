@@ -298,3 +298,88 @@ def test_probe_cadence_and_snapshot_writes(monkeypatch, tmp_path):
     ]
     assert events.count('evidence') == 1
     assert events.count('health_metadata_unavailable') == 1
+
+
+@pytest.mark.parametrize('action', ['start', 'stop', 'status', 'diagnostics', 'check-foreground'])
+def test_windows_busy_supervisor_file_never_looks_stopped(monkeypatch, action):
+    from unittest.mock import Mock
+
+    # An inaccessible state must never authorize launching a second API or
+    # terminating a process using a stale PID.
+    busy = PermissionError(13, 'sharing violation')
+    reads = Mock(side_effect=busy)
+    sleeps = []
+    monkeypatch.setattr(guard, 'WINDOWS', True)
+    monkeypatch.setattr(Path, 'read_text', reads)
+    monkeypatch.setattr(guard.time, 'sleep', sleeps.append)
+    monkeypatch.setattr(guard, 'launch_python', lambda *a, **k: pytest.fail('duplicate supervisor'))
+    monkeypatch.setattr(guard, 'terminate', lambda *a: pytest.fail('unexpected termination'))
+    with pytest.raises(PermissionError) as error:
+        guard.control(action)
+    assert error.value is busy
+    assert 1 < reads.call_count <= 11
+    assert sleeps == [.02] * (reads.call_count - 1)
+
+
+def test_read_retries_only_windows_state_sharing_errors(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    path = tmp_path / 'api-supervisor.json'
+    sleeps = []
+    monkeypatch.setattr(guard.time, 'sleep', sleeps.append)
+    monkeypatch.setattr(guard, 'WINDOWS', False)
+    monkeypatch.setattr(Path, 'read_text', Mock(side_effect=PermissionError()))
+    with pytest.raises(PermissionError):
+        guard.read(path)
+    monkeypatch.setattr(guard, 'WINDOWS', True)
+    with pytest.raises(PermissionError):
+        guard.read(tmp_path / 'diagnostic.json')
+    monkeypatch.setattr(Path, 'read_text', Mock(side_effect=OSError('disk error')))
+    with pytest.raises(OSError, match='disk error'):
+        guard.read(path)
+    assert not sleeps
+    busy = PermissionError()
+    busy.winerror = 32
+    monkeypatch.setattr(Path, 'read_text', Mock(side_effect=[busy, busy, '{"status":"healthy"}']))
+    assert guard.read(path) == {'status': 'healthy'}
+    assert sleeps == [.02, .02]
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_windows_sharing_violation_during_launch(monkeypatch, persistent):
+    from unittest.mock import Mock
+
+    process = Mock()
+    process.poll.return_value = None
+    writes = []
+    generation = 'new-generation'
+    monkeypatch.setattr(guard.uuid, 'uuid4', lambda: Mock(hex=generation))
+    monkeypatch.setattr(guard, 'WINDOWS', True)
+    monkeypatch.setattr(guard, 'launch_python', lambda *a, **k: process)
+    monkeypatch.setattr(guard, 'write', lambda path, data: writes.append((path, data)))
+    monkeypatch.setattr(guard, 'identity', lambda state, key: state.get(key))
+    monkeypatch.setattr(guard.time, 'sleep', lambda _: None)
+    ready = dict(generation=generation, status='healthy', api=123)
+    observations = iter(['{}', PermissionError(13, 'sharing violation'),
+                         json.dumps(dict(ready, generation='old')), json.dumps(ready)])
+
+    def read_state(path, encoding):
+        assert path == guard.STATE and encoding == 'utf-8'
+        value = next(observations)
+        if isinstance(value, Exception):
+            if persistent:
+                monkeypatch.setattr(Path, 'read_text', Mock(side_effect=value))
+            raise value
+        return value
+
+    monkeypatch.setattr(Path, 'read_text', read_state)
+    if persistent:
+        with pytest.raises(PermissionError):
+            guard.control('start')
+        assert writes == [(guard.STOP, {'generation': generation})]
+        process.wait.assert_called_once_with(timeout=22)
+    else:
+        assert guard.control('start') == 0
+        assert next(observations, None) is None
+        assert not writes
+        process.wait.assert_not_called()

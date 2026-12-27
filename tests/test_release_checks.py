@@ -324,3 +324,71 @@ def test_scheduled_audit_advisory_never_substitutes_for_candidate(monkeypatch):
     monkeypatch.setattr(pre, 'changes', lambda base: ['requirements-lock/linux/api.txt'])
     plan = pre.risk('origin/main')
     assert plan['full'] and plan['changed_inputs'] == ['requirements-lock/linux/api.txt']
+
+
+def test_windows_weights_from_github_reports(monkeypatch, tmp_path, capsys):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from scripts import update_windows_test_weights as weights
+
+    monkeypatch.setattr(weights, 'ROOT', tmp_path)
+    for directory in ['tests', 'frontend/e2e', 'scripts']:
+        (tmp_path/directory).mkdir(parents=True)
+    for name in ['tests/test_a.py', 'tests/test_b.py', 'tests/test_new.py', 'frontend/e2e/book.spec.ts']:
+        (tmp_path/name).touch()
+    backend = tmp_path/'scripts/windows_test_seconds.json'
+    browser = tmp_path/'scripts/browser_test_seconds.json'
+    backend.write_text('{"tests/test_deleted.py":1,"tests/test_a.py":20}', encoding='utf-8')
+    browser.write_text('{"linux":{"book.spec.ts":7},"windows":{}}', encoding='utf-8')
+    repo = dict(full_name='fixture')
+    run = dict(path='.github/workflows/windows.yml', conclusion='success', run_attempt=1,
+               head_branch='main', repository=repo, head_repository=repo)
+    monkeypatch.setattr(ci, 'api', lambda path: run)
+    data = {}
+    suite = ['tests/test_a.py::test_a', 'tests/test_b.py::test_b']
+
+    def reports(path, key):
+        number = int(path.split('/')[2])
+        items = []
+        for pos, name in enumerate(['backend-a', 'backend-b', 'browser-all']):
+            buffer = BytesIO()
+            with ZipFile(buffer, 'w') as archive:
+                if pos < 2:
+                    group = name[-1]
+                    case = [suite[pos]]
+                    inventory = dict(group=group, selected=case, finished=case, skipped=[], collected=suite)
+                    archive.writestr(f'inventory-{group}.json', json.dumps(inventory))
+                    archive.writestr('backend.xml', f'<testsuite><testcase classname="tests.test_{group}.TestSuite" '
+                                     f'time="{number}"/></testsuite>')
+                else:
+                    archive.writestr('browser.xml', '<testsuite><testcase classname="book.spec.ts"><skipped/>'
+                                     '</testcase><testcase classname="book.spec.ts" time="2.5"/></testsuite>')
+            data[pos] = buffer.getvalue()
+            items.append(dict(id=pos, size_in_bytes=len(data[pos]), expired=False, name=f'windows-{name}-reports'))
+        return items
+
+    monkeypatch.setattr(ci, 'pages', reports)
+    monkeypatch.setattr(ci, 'api_bytes', lambda path: data[int(path.split('/')[2])])
+    args = ['2', '100', '3']
+    weights.main(args)
+    info = json.loads(capsys.readouterr().out)['backend']
+    assert info['insufficient_samples'] == ['tests/test_new.py']
+    assert info['removed'] == ['tests/test_deleted.py']
+    assert info['outliers'] == {'tests/test_a.py': [20, 3]}
+    assert 'deleted' in backend.read_text(encoding='utf-8')
+    weights.main([*args, '--write'])
+    assert json.loads(backend.read_text(encoding='utf-8')) == {'tests/test_a.py': 3, 'tests/test_b.py': 3}
+    assert json.loads(browser.read_text(encoding='utf-8')) == {
+        'linux': {'book.spec.ts': 7}, 'windows': {'book.spec.ts': 2.5}}
+    for field, value in [('conclusion', 'failure'), ('run_attempt', 2), ('head_branch', 'ci/quick/test')]:
+        with monkeypatch.context() as patch:
+            patch.setitem(run, field, value)
+            with pytest.raises(ValueError, match='full Windows'):
+                weights.main([*args, '--write'])
+
+
+@pytest.mark.parametrize('seconds', ['NaN', '-3', 'inf'])
+def test_bad_junit_weight_is_rejected(seconds):
+    from scripts.update_windows_test_weights import junit
+    with pytest.raises(ValueError, match='Invalid JUnit'):
+        junit(f'<testsuite><testcase classname="a.spec.ts" time="{seconds}"/></testsuite>'.encode(), 'browser')

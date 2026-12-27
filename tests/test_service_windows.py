@@ -95,10 +95,16 @@ def _write_tls_profile(tmp_path: Path, cert: Path, key: Path, *, enabled: bool =
 
 
 def _read_pids(run_dir: Path) -> dict[str, int]:
-    return {
+    from scripts.api_supervisor import read
+
+    pids = {
         component: int((run_dir / f"{component}.pid").read_text().strip())
         for component in ("api", "asr", "tts")
     }
+    state = read(run_dir / "api-supervisor.json")
+    assert state["status"] == "healthy" and state["api"] == pids["api"]
+    assert psutil.Process(pids["api"]).ppid() == state["supervisor"]
+    return dict(pids, supervisor=state["supervisor"])
 
 
 def _read_executor_pids(run_dir: Path) -> list[int]:

@@ -13,7 +13,7 @@ from typing import Any
 Record = dict[str, Any]
 
 
-def api(path: str, *, rerun: bool = False) -> Any:
+def api_bytes(path: str, *, rerun: bool = False) -> bytes:
     env = os.environ.copy()
     if not env.get('GITHUB_ACTIONS') and env.get('GHTK_AUIN'):
         env['GH_TOKEN'] = env['GHTK_AUIN']
@@ -23,11 +23,15 @@ def api(path: str, *, rerun: bool = False) -> Any:
     for attempt in range(3):
         result = subprocess.run(command, env=env, capture_output=True, timeout=30)
         if result.returncode == 0:
-            return json.loads(result.stdout or b'{}')
+            return result.stdout
         if rerun or attempt == 2 or not re.search(rb'EOF|timed out|HTTP 5\d\d|connection reset', result.stderr):
             status = re.search(rb'HTTP \d+', result.stderr)
             raise RuntimeError(f'GitHub API {path.split("?")[0]} failed ({status[0].decode() if status else "transport or authorization"})')
         time.sleep(2 ** attempt)
+
+
+def api(path: str, *, rerun: bool = False) -> Any:
+    return json.loads(api_bytes(path, rerun=rerun) or b'{}')
 
 
 def epoch(iso: str) -> float:

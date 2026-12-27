@@ -82,6 +82,14 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         '
+    - name: Exercise five isolated Windows service lifecycles
+      if: matrix.group != 'b' && (inputs.stability_check || startsWith(github.ref, 'refs/heads/ci/stability/'))
+      shell: powershell
+      run: |
+        for ($round = 1; $round -le 5; $round++) {
+          & .\.runtime\api\Scripts\python.exe -m pytest -q tests/test_service_windows.py::test_windows_start_restart_and_stop_complete_process_trees "--junitxml=logs/ci/lifecycle-$round.xml"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
     - name: Upload test reports
       if: always()
       uses: actions/upload-artifact@v4

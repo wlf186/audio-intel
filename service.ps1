@@ -491,6 +491,7 @@ switch ($Action) {
         }
         if (Test-Path (Join-Path $RunDir "api-supervisor.json")) {
             & (Get-RuntimePython "api") $ApiControl status
+            if ($LASTEXITCODE -ne 0) { throw "failed to read API supervisor status" }
         }
         $configured = Get-ConfiguredMode
         Write-Host "next start: $configured"

@@ -82,6 +82,8 @@ IP 变化时重新运行 `.\service.cmd tls enable`；根 CA 保持不变，已�
 
 后台 API 的限次恢复和退出状态码见[后台 API 退出与恢复](TROUBLESHOOTING.md#后台-api-退出与恢复)。
 
+启动、重启或查看状态时，如果 Windows 正在替换 `run\api-supervisor.json`，控制命令遇到短暂的访问冲突会每隔 20 毫秒重新读取，最多等待 200 毫秒。持续拒绝访问时命令返回失败。请检查运行目录的访问权限和文件占用，解除后再执行 `.\service.cmd status` 核对实际进程。保留原有状态文件和 PID 文件。
+
 ## 3. 代理与配置
 
 代理变量必须在执行 setup 的同一个 PowerShell 中设置：
