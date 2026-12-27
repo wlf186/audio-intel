@@ -685,9 +685,9 @@ For GET downloads, a missing or misplaced `section_id` returns 422. An unknown s
 
 ### 选段下载 / Download selected sections
 
-选段估算与下载的两个 POST 接口在 [v0.1.52 之后](UPGRADE.md#audiobook-upgrade)加入。接入旧部署前，请在该服务的 `/openapi.json` 中核对两条路径支持的方法。v0.1.52 可使用上文的 GET 下载整本。
+选段估算与下载的两个 POST 接口从 [v0.1.53](UPGRADE.md#audiobook-upgrade) 起提供。接入旧部署前，请在该服务的 `/openapi.json` 中核对两条路径支持的方法。v0.1.52 可使用上文的 GET 下载整本。
 
-Both POST operations were added after v0.1.52. Check the deployed service's `/openapi.json` for both methods. On v0.1.52 use the whole-book GET download above.
+Both POST operations are available from v0.1.53. Check the deployed service's `/openapi.json` for both methods. On v0.1.52 use the whole-book GET download above.
 
 从成功任务的 `result.document.sections[].id` 选择要合并的分段。用同一份表单先估算、再下载。每个 `section_ids` 字段提交一个分段 ID，可选不连续的分段，服务端按原书顺序合并。保留至少一个已合成分段。默认保留任务快照中的「仅阅读」资料，下载 HTML 时可传 `include_read_only=false` 排除。整本 MP3 不接受该字段。分段选择仅影响本次导出，原任务、在线阅读和分段 ZIP 范围不变。
 

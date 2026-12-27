@@ -44,7 +44,7 @@
 | [电子书或办公文档](docs/DOCUMENT_TTS.md) | 导入 EPUB、文本型 PDF、DOCX、XLSX、PPTX、Markdown 或 TXT，预览并选择章节，中断后可复用已合成章节。下载带专辑标签的 MP3 或 [HTML 有声书](docs/DOCUMENT_TTS.md#有声书-html)，支持离线播放、全文搜索、断点续听和保留 EPUB/PDF 插图。 |
 | [一段文字和一个声音](docs/QUICKSTART.md#再试一个场景) | 选择预置音色，经本人同意后用录音或声纹样本克隆声音，或用 1.7B VoiceDesign 描述想要的音色。可保存为 WAV、FLAC 或 MP3。 |
 
-**[离线有声书](docs/DOCUMENT_TTS.md#有声书-html)** · 跟随高亮文字阅读，下次打开可断点续听。[v0.1.52 之后的 `main` 版本](docs/UPGRADE.md#audiobook-upgrade)还支持[下载时选段](docs/DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads)，去掉目录无需重新合成。能可靠识别原封面时，整本 HTML 和 MP3 都会保留封面。
+**[离线有声书](docs/DOCUMENT_TTS.md#有声书-html)** · 跟随高亮文字阅读，下次打开可断点续听。[v0.1.53 起](docs/UPGRADE.md#audiobook-upgrade)还支持[下载时选段](docs/DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads)，去掉目录无需重新合成。能可靠识别原封面时，整本 HTML 和 MP3 都会保留封面。
 
 [![《湖对岸的灯火》离线有声书，包含章节目录、插图、段落高亮和续听控件](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/audiobook.webp)](docs/assets/readme/zh-CN/audiobook.webp)
 

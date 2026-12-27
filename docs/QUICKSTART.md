@@ -29,7 +29,7 @@ Start with a short recording or a few lines of text. A first run loads the model
 - **Use your own voice.** Choose **Voice clone → One-time reference** in the synthesis settings. Upload a clear recording of yourself or a consenting speaker. Wait for automatic recognition, correct the reference transcript to match the audio, then generate speech from the new text. For reuse, select a person and sample under **Voiceprint library**. [Reference ranges](API.md#manual-voiceprint-reference-ranges)
 - **Make an audiobook.** In **Synthesize → Document**, select **Upload new document**. Start with a short EPUB or text-based PDF. Check **Preview text**, select one section to try, choose a preset and generate speech. On success, click **Open audiobook**. For a portable copy, use **Download book → Read-along page (HTML)**. The file includes the audio. [Document guide](DOCUMENT_TTS.md)
 
-  For a longer book on [`main` after v0.1.52](UPGRADE.md#audiobook-upgrade), click **Choose sections** next to **Download book**. All synthesized sections start selected. Uncheck the table of contents, keep at least one track and click **Apply selection**. [Download MP3 or offline HTML](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads) without synthesizing again.
+  For a longer book on [v0.1.53 and later](UPGRADE.md#audiobook-upgrade), click **Choose sections** next to **Download book**. All synthesized sections start selected. Uncheck the table of contents, keep at least one track and click **Apply selection**. [Download MP3 or offline HTML](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads) without synthesizing again.
 
 **Privacy.** Inputs and results persist on the service machine until removed. Removing a document import leaves submitted tasks intact. Optional [transcript guides](API.md#转写导读--transcript-guide) send original transcript text and position markers to your configured model service. Leave automatic guides off and skip **Generate titles and summaries** to avoid sending that text.
 
@@ -62,7 +62,7 @@ Start with a short recording or a few lines of text. A first run loads the model
 - **使用自己的声音**。在合成设置中选择「声音克隆 → 一次性参考」，上传本人或已取得说话人许可的清晰录音。等待自动识别，修正参考文本使其与录音吻合，再用新文本生成语音。已有样本可从「声纹库」选择人员和样本。[参考区间](API.md#manual-voiceprint-reference-ranges)
 - **制作有声书**。进入「语音合成 → 文档合成」，点击「上传新文档」，先试一本短篇 EPUB 或文字版 PDF。「预览正文」后选一段，选择预置音色并生成语音。任务成功后点击「打开有声书」，也可从「整本下载 → 听读网页（HTML）」下载内含音频的离线文件。[文档合成指南](DOCUMENT_TTS.md)
 
-  合成多段后，使用 [v0.1.52 之后的 `main` 版本](UPGRADE.md#audiobook-upgrade)可在「整本下载」旁点击「选择分段」。默认全选已合成的分段。取消目录等不需要的部分，至少保留一段音频，点「应用选择」后[下载 MP3 或离线 HTML](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads)，无需重新合成。
+  合成多段后，使用 [v0.1.53 起](UPGRADE.md#audiobook-upgrade)可在「整本下载」旁点击「选择分段」。默认全选已合成的分段。取消目录等不需要的部分，至少保留一段音频，点「应用选择」后[下载 MP3 或离线 HTML](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads)，无需重新合成。
 
 **隐私提示**。任务输入和结果持续保存在服务所在电脑，直至主动删除。移除已导入文档不会删除已提交的任务。可选的[转写导读](API.md#转写导读--transcript-guide)会向自行配置的模型服务发送原稿文字和定位标记。如需避免发送，保持自动导读关闭，也不要手动点击「提炼标题与小结」。
 

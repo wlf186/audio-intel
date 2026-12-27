@@ -343,7 +343,7 @@ Replace the source with your saved WAV. `samples_equal` verifies identical decod
 
 ## PDF 朗读跳过正文或顺序不对
 
-先确认使用的版本。[PDF 解析 v10 和选段下载](UPGRADE.md#audiobook-upgrade)在 v0.1.52 之后加入。
+先确认使用的版本。[PDF 解析 v10 和选段下载](UPGRADE.md#audiobook-upgrade)从 v0.1.53 起提供。
 
 1. 打开「预览正文」，从「解析提醒」定位到原 PDF 对应页。对照原文和连续阅读视图，检查断行、分栏顺序、插图和页码。原文保留的换行不一定会读出停顿。
 2. 若正文带有表示跳读的点状下划线，打开「朗读处理」，取消勾选误判的类别，或关闭「跳过辅助文本」后再核对预览。若文字根本没有提取出来，先检查原页能否选中文字。纯扫描件需要先做 OCR。

@@ -2,9 +2,9 @@
 
 [工作台入门 / Quick start](QUICKSTART.md) · [网页操作 / Web UI](#网页合成工作台--browser-workspace) · [命令行 / CLI](#命令行--command-line) · [选段下载 / Downloads](#整本下载与选段--whole-book-downloads) · [有声书 / Audiobooks](#有声书-html) · [API](API.md#document-tts)
 
-PDF 解析 v10、选段下载和原封面支持在 v0.1.52 之后加入。已有任务请先看[旧书更新指南](UPGRADE.md#audiobook-upgrade)。
+PDF 解析 v10、选段下载和原封面支持从 v0.1.53 起提供。已有任务请先看[旧书更新指南](UPGRADE.md#audiobook-upgrade)。
 
-PDF v10, download selection and original cover support arrived after v0.1.52. See [updating existing books](UPGRADE.md#audiobook-upgrade) to decide when to download again or submit a new job.
+PDF v10, download selection and original cover support are available from v0.1.53. See [updating existing books](UPGRADE.md#audiobook-upgrade) to decide when to download again or submit a new job.
 
 短文本接口仍默认限制 50,000 字符。文档入口支持 EPUB、TXT、Markdown、可提取文本的 PDF，以及 DOCX、XLSX、PPTX，可生成超过此限制的完整文档音频。扫描 PDF 需先 OCR；不会调用云服务。
 

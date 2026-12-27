@@ -44,7 +44,7 @@ Images missing? [View originals](docs/assets/readme/en-US) or [download the sour
 | [A book or document](docs/DOCUMENT_TTS.md) | Preview chapters from EPUB, text PDF, DOCX, XLSX, PPTX, Markdown or TXT. Select chapters, resume synthesis after interruptions and download album-tagged MP3 or searchable [HTML audiobooks](docs/DOCUMENT_TTS.md#有声书-html) with offline playback, position saving and EPUB/PDF illustrations. |
 | [Text and a voice](docs/QUICKSTART.md#try-another-workflow) | Use preset voices, clone a consenting speaker from a recording or a saved sample, or describe a new voice with 1.7B VoiceDesign. Save WAV, FLAC or MP3. |
 
-**[Offline audiobook](docs/DOCUMENT_TTS.md#有声书-html)** · Follow the highlighted passage and resume where you stopped. On [`main` after v0.1.52](docs/UPGRADE.md#audiobook-upgrade), [choose sections at download](docs/DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads) to leave out the table of contents without generating audio again. Whole-book HTML and MP3 keep the original cover when reliably identified.
+**[Offline audiobook](docs/DOCUMENT_TTS.md#有声书-html)** · Follow the highlighted passage and resume where you stopped. On [v0.1.53 and later](docs/UPGRADE.md#audiobook-upgrade), [choose sections at download](docs/DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads) to leave out the table of contents without generating audio again. Whole-book HTML and MP3 keep the original cover when reliably identified.
 
 [![The Light Across the Lake in the offline reader with chapter navigation, illustration and playback controls](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/audiobook.webp)](docs/assets/readme/en-US/audiobook.webp)
 

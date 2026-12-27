@@ -1,7 +1,7 @@
 {
   "name": "audio-intel-ui",
   "private": true,
-  "version": "0.1.52",
+  "version": "0.1.53",
   "packageManager": "pnpm@10.34.5",
   "type": "module",
   "scripts": {
