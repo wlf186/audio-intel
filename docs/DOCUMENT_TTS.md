@@ -1,6 +1,10 @@
 # 文档 TTS / Document TTS
 
-[工作台入门 / Quick start](QUICKSTART.md) · [网页操作 / Web UI](#网页合成工作台--browser-workspace) · [命令行 / CLI](#命令行--command-line) · [有声书 / Audiobooks](#有声书-html) · [API](API.md#document-tts)
+[工作台入门 / Quick start](QUICKSTART.md) · [网页操作 / Web UI](#网页合成工作台--browser-workspace) · [命令行 / CLI](#命令行--command-line) · [选段下载 / Downloads](#整本下载与选段--whole-book-downloads) · [有声书 / Audiobooks](#有声书-html) · [API](API.md#document-tts)
+
+PDF 解析 v10、选段下载和原封面支持在 v0.1.52 之后加入。已有任务请先看[旧书更新指南](UPGRADE.md#audiobook-upgrade)。
+
+PDF v10, download selection and original cover support arrived after v0.1.52. See [updating existing books](UPGRADE.md#audiobook-upgrade) to decide when to download again or submit a new job.
 
 短文本接口仍默认限制 50,000 字符。文档入口支持 EPUB、TXT、Markdown、可提取文本的 PDF，以及 DOCX、XLSX、PPTX，可生成超过此限制的完整文档音频。扫描 PDF 需先 OCR；不会调用云服务。
 
@@ -14,14 +18,14 @@
 
 ## PDF 解析 v10 / PDF extraction v10
 
-对保留的 PDF，在「朗读处理」中选择「重新分析文档」。核对章节选择、解析提醒和跳读范围，再提交新任务。重新上传同一文件可能复用旧记录。已完成任务、原有音频和重试使用的朗读计划保持不变。
+对保留的 PDF，打开「朗读处理」或「启用朗读处理」，选择「重新分析文档」。核对章节选择、解析提醒和跳读范围，再提交新任务。重新上传同一文件可能复用旧记录。已完成任务、原有音频和重试使用的朗读计划保持不变。
 
 - 解析器结合文字行、字号、位置和 PDF 内部链接，将分离的日期、列表编号和定位页码放回对应条目。正文编号和日期保留。导读中的主题与推荐理由正常朗读，已确认的跳转页码遵循目录定位选项。
 - 正文引注与书末出处分别遵循引用标记和参考书目选项。带括号的标记需要匹配目标条目。没有链接时需要连续的编号定义和明确的引用语境。选中全部可朗读分段时，整书 HTML 默认保留仅阅读的参考资料。若不需要，可在下载选择窗口取消。
 - 连续阅读和整书 HTML 根据版面连接换行，把已识别的页码放到段落旁。原文预览保留换行。分辑页上独立的矢量插画可保留在标题和题词之间。阅读器不会为无图文档生成封面。
 - 当分栏顺序、引注、插画或汉字间距缺乏可靠依据时，检查预览的「解析提醒」。可以跳到对应 PDF 页核对，疑似编号仍可朗读。提示不会阻止提交。仅有扫描图像的正文仍需用户先做 OCR。
 
-For retained PDFs, choose **Reanalyze** and review the chapter selection and any page warnings before submitting a new job. PDF v10 pairs detached dates and list labels, checks linked citations against source entries and retains guide text while skipping verified page locators. Existing audio and retry plans stay unchanged. Continuous reading uses verified line joins. The raw view keeps its original breaks.
+For retained PDFs, open **Narration processing** or **Enable narration settings**, choose **Reanalyze document** and review the chapter selection and any page warnings before submitting a new job. PDF v10 pairs detached dates and list labels, checks linked citations against source entries and retains guide text while skipping verified page locators. Existing audio and retry plans stay unchanged. Continuous reading uses verified line joins. The raw view keeps its original breaks.
 
 用以下命令预览一个 PDF，检查章节、解析提醒以及第一个正文窗口中的软换行数。命令只导入和预览，不提交合成任务。
 

@@ -19,12 +19,14 @@ For a new installation, start with [Ubuntu](QUICKSTART.md#ubuntu) or [Windows 11
 | Recorded lessons / 课程视频 | [Video uploads, slides and illustrated exports / 续传、画面与图文导出](VIDEO_TRANSCRIPTION.md) · [Timeline and reading / 时间轴与阅读](WORKSPACES.md) |
 | Chapters and summaries / 标题和小结 | [Transcript guide / 转写导读](WORKSPACES.md#转写导读--transcript-guide) · [External model settings and data sent / 外接模型与发送内容](API.md#转写导读--transcript-guide) |
 | Voices and privacy / 声音与隐私 | [Voice cloning / 声音克隆](QUICKSTART.md#try-another-workflow) · [Reference ranges / 参考区间](API.md#manual-voiceprint-reference-ranges) · [Voiceprints, hotwords and redaction / 声纹、热词和脱敏](LIBRARY.md) |
-| Reading aloud / 文档朗读 | [Import and select chapters / 导入与选章](DOCUMENT_TTS.md) · [Illustrated audiobooks / 图文有声书](DOCUMENT_TTS.md#有声书-html) · [Offline playback / 离线续听](DOCUMENT_TTS.md#手机离线连播与续听--mobile-offline-playback) |
+| Reading aloud / 文档朗读 | [Import and select chapters / 导入与选章](DOCUMENT_TTS.md) · [Review PDF narration / 核对 PDF 朗读](DOCUMENT_TTS.md#pdf-解析-v10--pdf-extraction-v10) · [Skipped text / 正文跳读排查](TROUBLESHOOTING.md#pdf-朗读跳过正文或顺序不对) |
+| Audiobooks / 图文有声书 | [Choose sections / 选段下载](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads) · [Covers / 原书封面](DOCUMENT_TTS.md#有声书-html) · [Offline playback / 离线续听](DOCUMENT_TTS.md#手机离线连播与续听--mobile-offline-playback) · [Update older books / 更新旧书](UPGRADE.md#audiobook-upgrade) |
 
 ## Developers · 开发者指南
 
 - [OpenAI-compatible audio / 兼容音频接口](API.md#openai-compatible-audio) · [Native submissions and idempotency / 原生任务与幂等](API.md#native-asynchronous-lifecycle)
 - [Polling, SSE and results / 进度与结果](API.md#polling-sse-and-results) · [Errors / 错误处理](API.md#error-handling) · [Redacted exports / 脱敏导出](API.md#on-demand-redacted-transcript-export--按需脱敏导出)
+- [Document TTS / 文档合成](API.md#document-tts) · [Estimate and download selected sections / 选段估算与下载](API.md#选段下载--download-selected-sections)
 - [API reference / 完整参考](API.md) · [Interactive examples / 本机交互示例](http://127.0.0.1:20810/docs) · [OpenAPI schema / 本机接口定义](http://127.0.0.1:20810/openapi.json)
 
 The last two links require a running default installation. For a custom host, port or HTTPS, use the address printed by `status`. 本机链接需先启动服务，自定义地址请按实际配置替换。

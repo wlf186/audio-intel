@@ -1,10 +1,24 @@
 # 升级指南
 
-## PDF 解析 v10 / PDF extraction v10
+<a name="audiobook-upgrade"></a>
 
-无需数据库迁移或额外升级备份。重建工作台并按原配置重启服务。历史任务、音频和已保存的解析继续可用。旧版 PDF 预览提示重新分析，用户主动更新后复核分段和跳读项，再提交新任务。重新分析失败会保留上次成功结果。详见[文档朗读](DOCUMENT_TTS.md)。
+## v0.1.52 之后的改动 / Changes since v0.1.52
 
-Rebuild the workbench and restart the previously enabled services. No migration is needed. Use **Reanalyze** on selected PDFs, review the preview and submit a new job. Old jobs keep their original plans.
+以下功能已在 `main` 上提供，v0.1.52 正式版尚未包含。从 v0.1.52 更新无需数据库迁移或额外升级备份。更早版本请先检查[中间版本的备份要求](#upgrade-backup-scope)。按[本地维护流程](#local-development-and-deployment)等任务和导入完成、停服并更新源码，运行 `./service.sh setup api`（Windows 使用 `service.cmd setup api`）重建工作台，按原配置恢复服务并验证。Windows 启动、重启和状态查询会短暂重试读取被占用的监督器状态文件，持续失败时请按 [Windows 指南](WINDOWS.md)检查权限和文件占用。
+
+| 想解决的问题 | 升级后如何处理 |
+| --- | --- |
+| 去掉目录等已合成分段，或保留可识别的原封面 | 打开已成功的任务，按需[选择分段](DOCUMENT_TTS.md#整本下载与选段--whole-book-downloads)，重新下载整本 MP3 或 HTML。无需重新合成。 |
+| 本地 HTML 跳播后刷新，续听位置偏移 | 从原任务[重新下载 HTML](DOCUMENT_TTS.md#手机离线连播与续听--mobile-offline-playback)。旧文件内嵌的播放器不会自动更新。 |
+| PDF 朗读顺序、断行或跳读内容有误 | 按下文重新分析原件并提交新任务。重新下载或重试旧任务会保留原朗读计划。 |
+
+These changes are available on `main` after v0.1.52. No data migration or extra upgrade backup is needed from that release. After jobs and imports finish, stop services, update the source, run `./service.sh setup api` (Windows `service.cmd setup api`) and restore and verify the previously enabled services. Windows retries brief conflicts when reading supervisor state. To choose tracks, include a verified cover or update the offline player, download again from the completed job. Existing HTML files keep their embedded player.
+
+### PDF 解析 v10 / PDF extraction v10
+
+对保留的旧 PDF，点击「朗读处理」（旧解析可能显示「启用朗读处理」），选择「重新分析文档」，复核分段、解析提醒和跳读范围，再提交新任务。重新分析失败会保留上次成功结果。历史任务和音频不变。详见 [PDF 解析 v10](DOCUMENT_TTS.md#pdf-解析-v10--pdf-extraction-v10)。
+
+To change what is spoken, open **Narration processing** (or **Enable narration settings** on older imports) and choose **Reanalyze document** for a retained PDF. Review sections, warnings and skips before submitting a new job. Retrying or downloading an old job preserves its original narration plan.
 
 ## 从 v0.1.51 升级至 v0.1.52 / Upgrading from v0.1.51 to v0.1.52
 
