@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 VERSION = 3
-BOOK_VERSION = 7
+BOOK_VERSION = 8
 PDF_BOOK_VERSION = 10
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
@@ -67,6 +67,7 @@ class HtmlText(HTMLParser):
         self.cover_page = False
         self.annotations: list[dict[str, Any]] = []
         self.note_stack: list[tuple[str, int, str | None, str]] = []
+        self.fnrefs: set[int] = set()
         self.note_styles: dict[int, tuple[int, str]] = {}
         self.superscripts: list[tuple[int, int]] = []
         self.inline_styles: list[dict[str, Any]] = []
@@ -98,9 +99,14 @@ class HtmlText(HTMLParser):
         kind = 'note_body' if any(v in semantic for v in ('footnote','endnote','rearnote','doc-footnote','doc-endnote')) else 'note_reference' if any(v in semantic for v in ('noteref','doc-noteref')) else None
         if any(v in semantic for v in ('pagebreak', 'doc-pagebreak')):
             kind = 'page_number'
-        note_class = next((v.lower() for v in (attributes.get('class') or '').split() if NOTE_CLASS.fullmatch(v)), '')
+        classes = (attributes.get('class') or '').lower().split()
+        note_class = next((v for v in classes if NOTE_CLASS.fullmatch(v)), '')
+        if not note_class and 'note-item' in classes:
+            note_class = 'note-item'
         if tag not in {'br','img','hr','input','meta','link'}:
             self.note_stack.append((tag, self.length, kind, note_class))
+        if 'fnref' in classes:
+            self.fnrefs.add(self.length)
         if tag == "a" and attributes.get("href"):
             self.open_link = (self.length, attributes["href"])
         if tag == "br":
@@ -212,6 +218,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         links = {}
         blocks = {}
         note_styles = {}
+        fnrefs = set()
         superscripts = []
         inline_styles = []
         embedded = set()
@@ -248,6 +255,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
                         continue
                     if target[1]:
                         links[length+start] = (target, label, length+end)
+            fnrefs.update(length+p for p in parser.fnrefs)
             blocks.update({length+start:length+end for start,end in parser.note_blocks.items()})
             note_styles.update({length+start:(length+end, style) for start,(end,style) in parser.note_styles.items()})
             superscripts.extend((length+start, length+end) for start,end in parser.superscripts)
@@ -322,8 +330,18 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             walk_ncx(_xml(archive.read(name)))
         text = "".join(parts)
         structure = toc or headings or files
+        from .document_epub_notes import recover
+        items = {p: end for p, (end, style) in note_styles.items() if style == 'note-item'}
+        for p in items:
+            del note_styles[p]
+        for p in fnrefs & links.keys():
+            dest = anchors.get(links[p][0])
+            if dest in blocks and dest not in note_styles:
+                items.setdefault(dest, blocks[dest])
         _epub_notes(text, structure, links, anchors, blocks, note_styles, superscripts, annotations)
-        return {"title": title, "text": text, "headings": structure, "warnings": warnings,
+        risks = recover(text, structure, items, links, anchors, annotations)
+        return {**({"note_risks": sorted(set(risks))} if risks else {}),
+                "title": title, "text": text, "headings": structure, "warnings": warnings,
                 "annotations": annotations, "inline_styles": inline_styles,
                 "source_language": language if re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", language) else None}
 

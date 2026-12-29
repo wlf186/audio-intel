@@ -292,6 +292,45 @@ def preview(document: dict[str, Any], mode: str, target: int, max_sections: int,
         section['spoken_chars'] = len(value)
         section['speakable'] = bool(value)
     result['spoken_chars'] = sum(s['spoken_chars'] for s in result['sections'])
-    result['annotation_counts'] = {kind: sum(a['kind'] == kind for a in document['annotations']) for kind in KINDS}
+    # A skipped chapter label is not an additional note.
+    result['annotation_counts'] = {kind: sum(a['kind'] == kind and a.get('reason') != 'epub_note_heading'
+                                             for a in document['annotations']) for kind in KINDS}
     result['preview_revision'] = digest([result['preview_revision'], document['analysis_revision'], options.model_dump()])
     return result
+
+
+def preview_note_risks(document: dict, result: dict) -> list[dict]:
+    """Aggregate remaining evidence without exporting text or persisting it in jobs."""
+    from bisect import bisect_right
+
+    risks = document.get('note_risks')
+    settings = result.get('narration_options')
+    if not risks or not settings or not settings['skip_enabled']:
+        return []
+    options = NarrationOptions.model_validate(settings)
+    # Both explicit directions express user intent. Neither needs a hint.
+    excluded = sorted(skipped_ranges(document, options) +
+                      [(o.start, o.end) for o in options.overrides if o.action == 'speak'])
+    ends = [end for _, end in excluded]
+    sections = result['sections']
+    stops = [s['end'] for s in sections]
+    groups = {}
+    for start, end, kind in risks:
+        if kind not in options.skip_kinds:
+            continue
+        cursor = start
+        i = bisect_right(ends, cursor)
+        while cursor < end:
+            if i < len(excluded) and excluded[i][0] <= cursor:
+                cursor = excluded[i][1]
+                i += 1
+                continue
+            section = sections[bisect_right(stops, cursor)]
+            stop = min(end, section['end'], excluded[i][0] if i < len(excluded) else end)
+            key = (section['id'], kind)
+            group = groups.setdefault(key, dict(section_id=section['id'], kind=kind,
+                                                count=0, chars=0, offset=cursor))
+            group['count'] += 1
+            group['chars'] += stop - cursor
+            cursor = stop
+    return list(groups.values())

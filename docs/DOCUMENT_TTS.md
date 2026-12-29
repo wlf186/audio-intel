@@ -16,6 +16,22 @@ PDF v10, download selection and original cover support are available from v0.1.5
 
 分段 ZIP 使用 ZIP_STORED 和 ZIP64，原版完整 MP3 仅重封装现有音频包；两者即时流式传输，背压限制缓冲，不额外写入服务器 SSD。默认同时最多两项批量下载。断开连接释放文件和下载名额，下载中不能删除任务。批量下载不支持 Range，失败后从头下载；单段 MP3 支持 Range。MP3 编码帧可能在章节边界留下少量填充，不承诺无缝播放。反向代理应遵循 `X-Accel-Buffering: no` 并允许长连接。
 
+## EPUB 注释识别与提示 / EPUB notes and hints
+
+EPUB 解析 v8 可以识别带链接的星号脚注和分章排列的书末注释。部分电子书把引用上标转成了普通数字。解析器会核对章节、句末位置和整组编号，匹配有歧义时保留朗读。默认跳过确认的引用、注释及对应的辅助标题。「朗读处理」可分别恢复引用标记和脚注正文。全选可朗读分段时，整段跳过的注释随整本阅读和 HTML 作为只读内容保留。单章 HTML 会附带该章引用的注释。
+
+「提取提示」默认收起。所选分段中仍可能朗读的疑似引用达到 5 处，或疑似注释正文达到 500 字符时，每类显示一条提示。点「查看示例」可定位原文，也可以直接合成。主动保留、手动跳过或未选中的部分不计入。已有导入可在「朗读处理」中重新分析，原有任务、重试和音频保持不变。
+
+EPUB v8 checks linked footnotes and chapter numbering before skipping plain citation digits. Ambiguous numbers remain audible. A full selection retains skipped note sections for reading. Reanalysis affects future submissions only. The optional hints never block submission.
+
+`POST /api/v1/tts/document-imports/{identifier}/preview` 的 `note_risks` 数组按分段和类别提供计数。客户端仅汇总已选 `section_id`，对 `note_reference` 累加 `count`，对 `note_body` 累加 `chars`。每组的 `offset` 是首个示例在全文中的 Unicode 码点偏移，从 0 开始。旧服务未提供时按空数组处理。命令行预览默认汇总全部可朗读分段。
+
+The preview response groups unresolved evidence by section and kind. Sum marker counts (threshold 5) or note characters (threshold 500) across selected sections. Use the first affected zero-based Unicode offset for navigation. Older responses can omit the array.
+
+```bash
+.runtime/api/bin/python scripts/tts_document.py --base-url "$AUDIO_INTEL_BASE_URL" --import-id "$IMPORT_ID" --preview-only
+```
+
 ## PDF 解析 v10 / PDF extraction v10
 
 对保留的 PDF，打开「朗读处理」或「启用朗读处理」，选择「重新分析文档」。核对章节选择、解析提醒和跳读范围，再提交新任务。重新上传同一文件可能复用旧记录。已完成任务、原有音频和重试使用的朗读计划保持不变。

@@ -265,3 +265,41 @@ test('whole book survives a reload during reanalysis and a failed repeat',async(
  await expect(page.locator('.document-sections input:checked')).toHaveCount(10)
  await expect(page.locator('.primary.synth')).toBeEnabled()
 })
+
+for(const width of [1280,390])test(`EPUB hints follow selected sections at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:width===390?844:720})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ const sections=['a','b'].map((id,i)=>({id,index:i+1,title:id,start:i*600,end:i*600+600,char_count:600,speakable:true,basis:'toc'}))
+ const note_risks=sections.flatMap(s=>[
+  {section_id:s.id,kind:'note_reference',count:s.id==='a'?4:1,chars:4,offset:s.start+12},
+  {section_id:s.id,kind:'note_body',count:1,chars:250,offset:s.start+50}
+ ])
+ await page.route('**/api/v1/tts/document-imports/hints**',route=>{
+  const url=new URL(route.request().url())
+  if(url.pathname.endsWith('/preview'))return route.fulfill({json:{sections,note_risks,warnings:[],preview_revision:'v',title:'示例',total_chars:1200,segmentation_mode:'auto',target_section_chars:10000}})
+  if(url.pathname.endsWith('/text'))return route.fulfill({json:{text:'引用示例',start:Number(url.searchParams.get('start')),total_chars:1200}})
+  return route.fulfill({json:{id:'hints',name:'示例.epub',state:'ready',metadata:{}}})
+ })
+ await page.addInitScript(()=>sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({version:3,importId:'hints'})))
+ await page.goto('/#tts')
+ await page.getByRole('tab',{name:'文档合成',exact:true}).click()
+ const details=page.locator('.document-warnings')
+ await expect(details).toHaveJSProperty('open',false)
+ await expect(page.getByRole('button',{name:/生成语音|开始合成/})).toBeEnabled()
+ const last=page.locator('.document-sections input').last()
+ await last.uncheck()
+ await expect(details).toHaveCount(0)
+ await last.check()
+ await details.locator('summary').click()
+ const examples=details.getByRole('button',{name:'查看示例'})
+ await expect(examples).toHaveCount(2)
+ expect((await examples.first().boundingBox())!.height).toBeGreaterThanOrEqual(44)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+ const request=page.waitForRequest(r=>r.url().includes('/hints/text?'))
+ await examples.first().click()
+ expect(new URL((await request).url()).searchParams.get('start')).toBe('12')
+ await expect(page.locator('.document-reader-body')).toContainText('引用示例')
+ expect(errors).toEqual([])
+})

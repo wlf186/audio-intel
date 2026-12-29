@@ -169,6 +169,11 @@ def main() -> None:
         response = client.post(f"/api/v1/tts/document-imports/{imported['id']}/preview", json={"segmentation_mode": args.mode, "target_section_chars": args.target, **({"narration_options":narration} if narration else {})})
         response.raise_for_status()
         preview = response.json()
+        risks = preview.get("note_risks", [])
+        for kind, key, threshold in (("note_reference", "count", 5), ("note_body", "chars", 500)):
+            affected = [r for r in risks if r["kind"] == kind]
+            if sum(r[key] for r in affected) >= threshold:
+                print(f"Possible spoken {kind}, example at offset {affected[0]['offset']}")
         for warning in preview["warnings"]:
             print("Warning:", warning)
         for section in preview["sections"]:

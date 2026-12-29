@@ -273,6 +273,14 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
   setReadStart(previous??Math.max(reading!.start,readStart-4000))
   setWindows(stack=>stack.slice(0,-1))
  }
+ const warnings=preview?.diagnostics?.length?preview.diagnostics:preview?.warnings.map(message=>({message,pages:[] as number[]}))||[]
+ const noteHints=(['note_reference','note_body'] as const).flatMap(kind=>{
+  const affected=preview?.note_risks?.filter(r=>r.kind===kind&&chosen.has(r.section_id))||[]
+  const markers=kind==='note_reference'
+  const amount=affected.reduce((sum,r)=>sum+(markers?r.count:r.chars),0)
+  if(amount<(markers?5:500))return []
+  return [{kind,offset:affected[0].offset,message:t(markers?'document.unresolvedMarkers':'document.unresolvedNotes')}]
+ })
  const summary=useMemo(()=>preview?segmentationSummary(preview):undefined,[preview])
  return <section className="document-input" aria-label={t('document.workspace')}>
   <header className="document-source">
@@ -311,7 +319,13 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
   {record?.metadata.reanalysis_error&&record.state==='ready'&&!narrationDialog?<p role="alert">{record.metadata.reanalysis_error}</p>:null}
   {preview?<>
    {preview.extraction_version!=null?<p className="document-analysis-version">{t(preview.analysis_stale?'document.oldExtraction':'document.extractionVersion',{version:preview.extraction_version})}</p>:null}
-   {preview.warnings.length?<details className="document-warnings"><summary>{t('document.warnings',{count:preview.diagnostics?.length||preview.warnings.length})}</summary><ul>{(preview.diagnostics?.length?preview.diagnostics:preview.warnings.map(message=>({message,count:1,pages:[]}))).map(group=><li key={group.message}>{group.message}{group.pages.length?<details><summary>{t('document.pagesAffected',{count:group.pages.length})}</summary><div className="document-warning-pages">{group.pages.map(number=><button key={number} type="button" onClick={()=>void locate('page',String(number))}>{t('document.sourcePage',{number})}</button>)}</div></details>:null}</li>)}</ul></details>:null}
+   {warnings.length+noteHints.length>0?<details className="document-warnings">
+    <summary>{t('document.warnings',{count:warnings.length+noteHints.length})}</summary>
+    <ul>
+     {noteHints.map(hint=><li key={hint.kind}>{hint.message} <button type="button" onClick={()=>openLocation(hint.offset)}>{t('document.showExample')}</button></li>)}
+     {warnings.map(group=><li key={group.message}>{group.message}{group.pages.length?<details><summary>{t('document.pagesAffected',{count:group.pages.length})}</summary><div className="document-warning-pages">{group.pages.map(number=><button key={number} type="button" onClick={()=>void locate('page',String(number))}>{t('document.sourcePage',{number})}</button>)}</div></details>:null}</li>)}
+    </ul>
+   </details>:null}
    {review?<div className="document-selection-review" role="status">{t('document.selectionReview')} <button type="button" id="document-confirm-selection" disabled={!selected.length} onClick={()=>setReview(false)}>{t('document.confirmSelection')}</button></div>:null}
    <div className="document-selection-bar"><label className="document-select-all"><input ref={allInput} type="checkbox" checked={selected.length>0&&selected.length===preview.sections.filter(s=>s.speakable!==false).length} disabled={busy||!preview.sections.some(s=>s.speakable!==false)} onChange={e=>{
     setSelected(e.target.checked?preview.sections.filter(s=>s.speakable!==false).map(s=>s.id):[])

@@ -317,6 +317,9 @@ class Book:
         self.paths = dict(files)
         self.source = {s['id']:s for s in self.manifest['sections']}
         references = self.manifest.get('read_only_sections', [])
+        self.omit_note_sections = (not include_read_only and not self.is_pdf
+                                   and self.manifest.get('source_format') == 'epub'
+                                   and self.manifest.get('extraction_version', 0) >= 8)
         self.read_only_count = len(references)
         self.read_only_sections = references if include_read_only and not section_id else []
         self.reading_id = self.id
@@ -489,7 +492,8 @@ class Book:
         joins = self.manifest.get('pdf_joins', [])
         published = [(source['start'], source['end']) for source, _, _ in entries]
         # Omitted reference chapters must not reappear as appended source excerpts.
-        note_links = [link for link in self.note_links if link[0] not in self.source_links
+        note_links = [link for link in self.note_links if (link[0] not in self.source_links
+                          and (single or not self.omit_note_sections))
                       or any(a <= link[2] < b for a, b in published)]
         external_notes = set()
         for source, i, s in entries:

@@ -1156,3 +1156,101 @@ def test_document_chunk_cache_detects_damage_and_resumes(tmp_path):
         cache.db.execute("UPDATE audio SET pcm=x'0102' WHERE idx=3")
     assert cache.read(3, 'original') is None
     cache.db.close()
+
+
+def _flattened_epub(prose, notes, appendix=""):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('META-INF/container.xml', '<container xmlns="urn:test"><rootfile full-path="book.opf"/></container>')
+        archive.writestr('book.opf', '<package xmlns="urn:test"><manifest><item id="c" href="book.xhtml"/></manifest>'
+                         '<spine><itemref idref="c"/></spine></package>')
+        archive.writestr('book.xhtml', '<h1>第一章 出发</h1><p>' + prose + '</p><h1>注释</h1>' +
+                         ''.join(f'<p class="note-item">{line}</p>' for line in notes) + appendix)
+    return data.getvalue()
+
+
+def test_flattened_epub_export_and_preview(document_client):
+    from audio_intel import db
+    from audio_intel.worker import JobContext
+    import tts.pipeline as pipeline
+
+    client, config = document_client
+    data = _flattened_epub(
+        '前言。1这里有数据。2 人类研究。3 个性化服务。1年。2人。3 元。1.5%。2+3。3月。'
+        '公式 mc<sup>2</sup><sup class="fnref"><a href="#f">*</a></sup>',
+        ['1 启程', '1 来源甲', '2 来源乙', '3 来源丙'],
+        '<h1>脚注</h1><p id="f">* 星号内容</p>'
+    )
+    response = client.post('/api/v1/tts/document-imports', headers={'Idempotency-Key':uuid.uuid4().hex},
+                           files={'file':('test.epub', data, 'application/epub+zip')})
+    assert response.status_code == 202, response.text
+    identifier = response.json()['id']
+    url = f'/api/v1/tts/document-imports/{identifier}'
+    for _ in range(200):
+        state = client.get(url).json()
+        if state['state'] == 'ready':
+            break
+        assert state['state'] != 'failed', state
+        time.sleep(.05)
+    preview = client.post(url+'/preview', json={}).json()
+    assert preview['extraction_version'] == 8 and not preview['note_risks']
+    assert preview['annotation_counts']['note_reference'] == preview['annotation_counts']['note_body'] == 4
+    assert [s['speakable'] for s in preview['sections']] == [True, False, False]
+    restored = client.post(url+'/preview', json={'narration_options':{'skip_enabled':False}}).json()
+    assert all(s['speakable'] for s in restored['sections'])
+    assert 'note_risks' in client.get('/openapi.json').json()['components']['schemas']['DocumentPreview']['properties']
+    section = preview['sections'][0]['id']
+    job, _ = submit_document(client, identifier, preview, section_ids=[section])
+    manifest = json.loads((config.jobs_dir/job['id']/'input/document.json').read_bytes())
+    spoken = ''.join(c['text'] for c in manifest['plans'][section])
+    assert '前言。这里有数据。' in spoken and '*' not in spoken
+    assert '1年。2人。3 元。1.5%。2+3。3月。' in spoken and 'mc2' in spoken
+    result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
+    db.finish_job(job['id'], 'succeeded', result_json=result)
+    download = f"/api/v1/jobs/{job['id']}/document/download"
+    for params in ({'mode':'reader'}, {'mode':'html_complete'}, {'mode':'html_complete', 'quality':'compact'},
+                   {'mode':'html_section', 'section_id':section}):
+        html = client.get(download, params=params)
+        assert html.status_code == 200
+        assert html.text.count('来源甲') == html.text.count('星号内容') == 1
+        for item in manifest['annotations']:
+            if item['kind'] == 'note_reference':
+                dest = item['target_start']
+                assert f'href="#note-{dest}"' in html.text and f'id="note-{dest}"' in html.text
+    stripped = client.post(download+'?mode=html_complete', data={'section_ids':[section], 'include_read_only':'false'})
+    assert stripped.status_code == 200 and '来源甲' not in stripped.text
+
+
+@pytest.mark.parametrize('prose,labels', [
+    ('甲。1乙。1丙。2', [1, 2]),
+    ('甲。1乙。3', [1, 3]),
+    ('甲。1', [1]),
+    ('甲。1年乙。2次', [1, 2]),
+    ('甲。1号乙。2页', [1, 2]),
+])
+def test_flattened_epub_ambiguous_numbers(tmp_path, prose, labels):
+    path = tmp_path/'sample.epub'
+    path.write_bytes(_flattened_epub(prose, ['1 起点', *(f'{i} 资料' for i in labels)]))
+    doc = extract(path, 500000, 1000000)
+    assert not any(a['kind'] == 'note_reference' for a in doc['annotations'])
+
+
+def test_epub_hints_respect_splits_and_overrides(tmp_path):
+    from audio_intel.document_narration import NarrationOptions, preview, preview_note_risks
+
+    path = tmp_path/'notes.epub'
+    path.write_bytes(_flattened_epub('甲。1乙。2丙。3丁。4戊。5己。5',
+                                     ['1 开篇', *(f'{i} 资料' for i in range(1,6))]))
+    doc = extract(path, 500000, 1000000)
+    result = preview(doc, 'auto', 1000, 100)
+    risk, = preview_note_risks(doc, result)
+    assert risk['count'] == 6 and doc['text'][risk['offset']] == '1'
+    options = NarrationOptions(analysis_revision=doc['analysis_revision'], overrides=[
+        {'start':0, 'end':risk['offset']+1, 'action':'speak'},
+        {'start':risk['offset']+1, 'end':result['sections'][0]['end'], 'action':'skip'}])
+    assert not preview_note_risks(doc, preview(doc, 'auto', 1000, 100, options))
+    path.write_bytes(_flattened_epub('正文', ['1 '+'书'*800, '2 '+'报'*800]))
+    doc = extract(path, 500000, 1000000)
+    hints = preview_note_risks(doc, preview(doc, 'length', 1000, 100))
+    assert len(hints) >= 2 and sum(r['chars'] for r in hints) == 1604
+    assert not preview_note_risks(doc, preview(doc, 'auto', 1000, 100, NarrationOptions(skip_enabled=False)))
