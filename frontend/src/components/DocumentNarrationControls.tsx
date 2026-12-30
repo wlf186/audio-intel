@@ -4,6 +4,7 @@ import type {NarrationKind,NarrationOptions} from '../lib/types'
 import {SettingToggleRow} from './SettingToggleRow'
 
 type Props={
+ technical?:boolean
  options:NarrationOptions
  counts?:Record<string,number>
  disabled:boolean
@@ -11,7 +12,7 @@ type Props={
 }
 const kinds:NarrationKind[]=['page_number','note_reference','note_body','running_header_footer','toc_locator','bibliography','book_index','url']
 
-export function DocumentNarrationControls({options,counts,disabled,onChange}:Props){
+export function DocumentNarrationControls({options,counts,disabled,onChange,technical}:Props){
  const {t}=useTranslation()
  const id=useId()
  function toggleKind(kind:NarrationKind,checked:boolean){
@@ -19,7 +20,7 @@ export function DocumentNarrationControls({options,counts,disabled,onChange}:Pro
   onChange({...options,skip_kinds})
  }
  return <div className="document-narration-controls">
-  <SettingToggleRow id={id+'-skip'} label={t('document.narration.skip')} description={t('document.narration.help')}
+  <SettingToggleRow id={id+'-skip'} label={t('document.narration.skip')} description={t(technical?'document.narration.technicalHelp':'document.narration.help')}
    checked={options.skip_enabled} disabled={disabled} onChange={skip_enabled=>onChange({...options,skip_enabled})}/>
   <fieldset className="document-narration-kinds" disabled={disabled||!options.skip_enabled}>
    <legend>{t('document.narration.categories')}</legend>

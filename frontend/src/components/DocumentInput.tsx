@@ -65,6 +65,8 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const [locations,setLocations]=useState<DocumentLocation[]>()
  const [locateError,setLocateError]=useState('')
  const locateController=useRef<AbortController|undefined>(undefined)
+ const [noteOrigin,setNoteOrigin]=useState<{section:DocumentSection;start:number;windows:number[];offset:number}>()
+ const focusCitation=useRef<number|undefined>(undefined)
  const scrollAnchor=useRef<number|undefined>(undefined)
  const [text,setText]=useState<DocumentText>()
  const [narration,setNarration]=useState<NarrationOptions|undefined>(saved.current.narration_options)
@@ -127,6 +129,15 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  useLayoutEffect(()=>{
   const body=readerText.current
   if(!body||!text)return
+  if(focusCitation.current!=null){
+   const link=body.querySelector<HTMLButtonElement>(`button[data-offset="${focusCitation.current}"]`)
+   focusCitation.current=undefined
+   if(link){
+    link.focus({preventScroll:true})
+    link.scrollIntoView({block:'center'})
+    return
+   }
+  }
   const offset=scrollAnchor.current
   scrollAnchor.current=undefined
   if(offset===undefined){body.scrollTop=0;return}
@@ -231,8 +242,23 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
  const pages=Math.max(1,Math.ceil((preview?.sections.length||0)/pageSize))
  const readingIndex=preview?.sections.findIndex(section=>section.id===reading?.id)??-1
  const readSection=(section:DocumentSection,offset=section.start)=>{
+  setNoteOrigin(undefined)
+  focusCitation.current=undefined
   if(!reading)setReaderMode('original')
   setReading(section);setReadStart(offset);setWindows([]);setLocating(false)
+ }
+ const openNote=(offset:number,target:number)=>{
+  const section=preview?.sections.find(s=>s.start<=target&&target<s.end)
+  if(!section||!reading)return
+  readSection(section,target)
+  setNoteOrigin({section:reading,start:readStart,windows,offset})
+ }
+ const returnToCitation=()=>{
+  if(!noteOrigin)return
+  readSection(noteOrigin.section,noteOrigin.start)
+  setWindows(noteOrigin.windows)
+  setReaderMode('flow')
+  focusCitation.current=noteOrigin.offset
  }
  const openLocation=(offset:number)=>{
   const section=preview?.sections.find(s=>s.start<=offset&&offset<s.end)
@@ -305,7 +331,7 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
   {record?.state==='queued'||record?.state==='running'?<p role="status">{t('document.parsing')}</p>:null}
   {record?.state==='ready'?<section className="document-segmentation">
    <button type="button" className="document-split-toggle" aria-haspopup="dialog" onClick={()=>{setMode(preview?.segmentation_mode||mode);setTarget(preview?.target_section_chars||target);setSplitOpen(true)}}>{t('document.adjust')} · {t(preview?.segmentation_mode==='length'?'document.length':'document.auto')}</button>
-   {preview&&(preview.analysis_required||preview.narration_options)?<button type="button" aria-haspopup="dialog" onClick={()=>setNarrationDialog(true)}>{t(preview.analysis_required?'document.narration.enable':'document.narration.settings')}{preview.narration_options?' · '+(preview.narration_options.skip_enabled&&preview.narration_options.skip_kinds.length?t('document.narration.rules',{count:preview.narration_options.skip_kinds.length}):t('document.narration.keep')):''}</button>:null}
+   {preview&&(preview.analysis_required||preview.narration_options)?<button type="button" aria-haspopup="dialog" onClick={()=>setNarrationDialog(true)}>{t(preview.analysis_required?'document.narration.enable':'document.narration.settings')}{preview.narration_options?' · '+(preview.narration_options.skip_enabled&&preview.narration_options.skip_kinds.length?t('document.narration.rules',{count:preview.narration_options.skip_kinds.length}):preview.has_technical_ranges&&preview.narration_options.skip_enabled?t('document.narration.technicalOnly'):t('document.narration.keep')):''}</button>:null}
    <Modal title={t('document.adjust')} open={splitOpen} closeLabel={t('common.dialog.closeNamed',{title:t('document.adjust')})} onClose={()=>setSplitOpen(false)}>
    {summary?<p className="document-split-summary" role="status">{t(`document.segmentationSummary.${summary}`,{count:preview!.target_section_chars})}</p>:null}
    <div id="document-split-controls">
@@ -334,7 +360,7 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
    <ol ref={listRef} className="document-sections" start={page*pageSize+1}>{preview.sections.slice(page*pageSize,page*pageSize+pageSize).map(section=><li key={section.id}><label><input type="checkbox" checked={chosen.has(section.id)} disabled={busy||section.speakable===false} onChange={e=>setSelected(ids=>e.target.checked?[...ids,section.id]:ids.filter(id=>id!==section.id))}/><span><b>{section.index}. {section.title}</b>{section.speakable===false?<small>{t('document.narration.empty')}</small>:null}<small className={section.basis==='forced'?'document-forced':undefined}>{section.page_start!=null?<>{t('document.pageRange',{start:section.page_start,end:section.page_end??section.page_start})} · </>:null}{t('document.chars',{count:section.char_count})} · {t(`document.sectionKind.${sectionKind(section.basis)}`)} · {sectionKind(section.basis)==='unknown'?section.basis:t(`document.basis.${section.basis}` as 'document.basis.heading')}</small></span></label><button type="button" onClick={()=>readSection(section)}>{t('document.preview')}</button></li>)}</ol>
    <div className="document-pagination"><button type="button" disabled={!page} onClick={()=>setPage(p=>p-1)}>{t('document.previous')}</button><span>{t('document.page',{current:page+1,total:pages})}</span><button type="button" disabled={page+1>=pages} onClick={()=>setPage(p=>p+1)}>{t('document.next')}</button></div>
    {reading?<Modal title={reading.title} closeLabel={t('document.closeReader')} onClose={()=>setReading(undefined)}><section className="document-text-preview">
-    {preview.sections.length>1?<div className="document-reader-navigation"><button type="button" disabled={readingIndex<=0} onClick={()=>readSection(preview.sections[readingIndex-1])}>{t('document.previousSection')}</button><span>{t('document.readerSection',{current:readingIndex+1,total:preview.sections.length})}</span><button type="button" disabled={readingIndex+1>=preview.sections.length} onClick={()=>readSection(preview.sections[readingIndex+1])}>{t('document.nextSection')}</button></div>:null}
+    {noteOrigin||preview.sections.length>1?<div className="document-reader-navigation">{noteOrigin?<button type="button" onClick={returnToCitation}>{t('document.backToCitation')}</button>:<button type="button" disabled={readingIndex<=0} onClick={()=>readSection(preview.sections[readingIndex-1])}>{t('document.previousSection')}</button>}<span>{t('document.readerSection',{current:readingIndex+1,total:preview.sections.length})}</span><button type="button" disabled={readingIndex+1>=preview.sections.length} onClick={()=>readSection(preview.sections[readingIndex+1])}>{t('document.nextSection')}</button></div>:null}
     <div className="document-reader-mode" role="tablist" aria-label={t('document.readerMode')} onKeyDown={handleTabKeys}>
      {(['original','flow'] as const).map(mode=><button key={mode} type="button" role="tab" id={`${readerId}-${mode}`} aria-selected={readerMode===mode} aria-controls={`${readerId}-panel`} tabIndex={readerMode===mode?0:-1} onClick={()=>switchReader(mode)}>{t(mode==='original'?'document.originalLines':'document.continuousReading')}</button>)}
      <button className="document-locate-toggle" type="button" aria-expanded={locating} onClick={()=>setLocating(v=>!v)}>{t('document.locate')}</button>
@@ -352,13 +378,13 @@ export function DocumentInput({capability,onChange}:{capability:DocumentCapabili
      {locations?.length?<ol>{locations.map((location,index)=><li key={index}><button type="button" onClick={()=>openLocation(location.offset)}>{location.page?t('document.sourcePage',{number:location.page})+' · ':''}{location.label}</button></li>)}</ol>:locations?<p role="status">{t('document.noLocations')}</p>:null}
     </div>:null}
     <div className="document-reader-body" ref={readerText} tabIndex={0} role="tabpanel" id={`${readerId}-panel`} aria-labelledby={`${readerId}-${readerMode}`}>
-    {textError?<p role="alert">{textError}<button type="button" onClick={()=>setTextRetry(v=>v+1)}>{t('document.retry')}</button></p>:text===undefined?<p role="status">{t('document.loading')}</p>:<DocumentReaderText data={text} flow={readerMode==='flow'} options={preview.narration_options}/>}
+    {textError?<p role="alert">{textError}<button type="button" onClick={()=>setTextRetry(v=>v+1)}>{t('document.retry')}</button></p>:text===undefined?<p role="status">{t('document.loading')}</p>:<DocumentReaderText onNote={openNote} data={text} flow={readerMode==='flow'} options={preview.narration_options}/>}
     </div>
     {reading.end-reading.start>4000||readStart>reading.start?<div className="document-reader-navigation"><button type="button" disabled={!text||readStart<=reading.start} onClick={previousWindow}>{t('document.previous')}</button><span>{text?.pages?.length?t('document.pageRange',{start:text.pages[0].number,end:text.pages.at(-1)!.number}):t('document.windowOffset',{start:readStart+1,end:windowEnd})}</span><button type="button" disabled={!text||windowEnd>=reading.end||windowEnd<=readStart} onClick={()=>{setWindows(stack=>[...stack,readStart]);setReadStart(windowEnd)}}>{t('document.next')}</button></div>:null}
    </section></Modal>:null}
    {narrationDialog?<Modal className="document-narration-dialog" title={t('document.narration.settings')} closeLabel={t('common.dialog.closeNamed',{title:t('document.narration.settings')})} onClose={()=>setNarrationDialog(false)}>
     <p>{t('document.narration.scope')}</p>
-    {narration?<DocumentNarrationControls options={narration} counts={preview.annotation_counts} disabled={busy} onChange={next=>void changeNarration(next)}/>:<p>{t('document.narration.analysisRequired')}</p>}
+    {narration?<DocumentNarrationControls technical={preview.has_technical_ranges} options={narration} counts={preview.annotation_counts} disabled={busy} onChange={next=>void changeNarration(next)}/>:<p>{t('document.narration.analysisRequired')}</p>}
     {busy?<p role="status">{t('common.states.processing')}</p>:null}
     {error?<p role="alert">{error} <button type="button" disabled={busy} onClick={()=>void retryFailed()}>{t('document.retry')}</button></p>:null}
     <footer className="document-reanalysis"><button type="button" disabled={busy} onClick={()=>void reanalyze()}>{t('document.narration.reanalyze')}</button>

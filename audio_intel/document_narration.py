@@ -8,6 +8,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from bisect import bisect_right
+from collections.abc import Sequence
+from operator import itemgetter
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -153,6 +156,13 @@ def finish_analysis(document: dict[str, Any]) -> None:
                        for start, end, _ in addresses(text, pdf=document.get('source_format') == 'pdf')
                        if not any(a <= start < end <= b for a,b in verified_urls))
     _book_annotations(document, annotations)
+    code = document.pop('_epub_code', [])
+    if document.get('source_format') == 'epub' and document.get('version', 0) >= 9:
+        from .document_epub_links import index_paths
+        technical = sorted({tuple(r) for r in document.get('technical_ranges', [])} |
+                           set(index_paths(text, annotations, code)))
+        if technical:
+            document['technical_ranges'] = [list(pair) for pair in technical]
     unique = {(a['start'], a['end'], a['kind']): a for a in sorted(annotations, key=lambda a: 'target_start' in a)
               if 0 <= a['start'] < a['end'] <= len(text)}
     document['annotations'] = sorted(unique.values(), key=lambda a: (a['start'], a['end'], a['kind']))
@@ -175,6 +185,8 @@ def finish_analysis(document: dict[str, Any]) -> None:
     evidence = [VERSION, document['text_hash'], document['annotations'], document['boundaries']]
     if document.get('version', 0) >= 7:
         evidence.extend((document['version'], document.get('inline_styles', [])))
+    if document.get('technical_ranges'):
+        evidence.append(document['technical_ranges'])
     if 'pdf_joins' in document:
         evidence.extend((document['pdf_joins'], document['display_moves']))
     document['analysis_revision'] = digest(evidence)
@@ -198,6 +210,10 @@ def options_for(document: dict[str, Any], options: NarrationOptions | None) -> N
 
 def skipped_ranges(document: dict[str, Any], options: NarrationOptions) -> list[tuple[int, int]]:
     events: dict[int, list[int]] = {}
+    if options.skip_enabled:
+        for low, high in document.get('technical_ranges', []):
+            events.setdefault(low, [0, 0, 0])[0] += 1
+            events.setdefault(high, [0, 0, 0])[0] -= 1
     for a in document.get('annotations', []) if options.skip_enabled else []:
         if a['kind'] in options.skip_kinds:
             events.setdefault(a['start'], [0, 0, 0])[0] += 1
@@ -217,9 +233,12 @@ def skipped_ranges(document: dict[str, Any], options: NarrationOptions) -> list[
     return ranges
 
 
-def spoken_slice(text: str, start: int, end: int, skipped: list[tuple[int, int]], *, reflow: bool) -> str:
+def spoken_slice(text: str, start: int, end: int, skipped: Sequence[Sequence[int]], *, reflow: bool) -> str:
     parts = []; cursor = start
-    for low, high in skipped:
+    # The same sorted ranges serve thousands of small paragraphs.
+    first = bisect_right(skipped, start, key=itemgetter(1))
+    for i in range(first, len(skipped)):
+        low, high = skipped[i]
         if high <= cursor: continue
         if low >= end: break
         parts.append(text[cursor:max(cursor, low)])
@@ -233,10 +252,19 @@ def spoken_slice(text: str, start: int, end: int, skipped: list[tuple[int, int]]
     return value.strip()
 
 
-def chunks_for(document: dict[str, Any], section: dict[str, Any], options: NarrationOptions, split: Any) -> list[dict[str, Any]]:
-    skipped = skipped_ranges(document, options)
+def chunks_for(document: dict[str, Any], section: dict[str, Any], options: NarrationOptions, split: Any,
+               *, skipped: list[tuple[int, int]] | None = None) -> list[dict[str, Any]]:
+    if skipped is None:
+        skipped = skipped_ranges(document, options)
     start, end = section['start'], section['end']
-    boundaries = {b['offset']: b['kind'] for b in document.get('boundaries', []) if start < b['offset'] < end and not any(low <= b['offset'] < high for low,high in skipped)} if options.natural_pauses else {}
+    boundaries = {}
+    if options.natural_pauses:
+        for b in document.get('boundaries', []):
+            at = b['offset']
+            if start < at < end:
+                index = bisect_right(skipped, at, key=itemgetter(0)) - 1
+                if index < 0 or skipped[index][1] <= at:
+                    boundaries[at] = b['kind']
     entry_points = set()
     if document.get('narration_version', 0) >= 3:
         entries = list(re.finditer(r'(?m)^[ \t]*(\d{1,4})[.)、][ \t]+(?=\S)', document['text'][start:end]))
@@ -301,8 +329,6 @@ def preview(document: dict[str, Any], mode: str, target: int, max_sections: int,
 
 def preview_note_risks(document: dict, result: dict) -> list[dict]:
     """Aggregate remaining evidence without exporting text or persisting it in jobs."""
-    from bisect import bisect_right
-
     risks = document.get('note_risks')
     settings = result.get('narration_options')
     if not risks or not settings or not settings['skip_enabled']:

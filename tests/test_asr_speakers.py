@@ -390,3 +390,156 @@ def test_speaker_openapi_note_contract_and_historical_results(local):
     from audio_intel.api_models import JobResultResponse
     old = {"speakers": [{"id": "Speaker_0", "label": "旧姓名", "label_source": "manual"}]}
     assert JobResultResponse.model_validate(old).model_dump(exclude_unset=True) == old
+
+
+def test_verification_open_set_and_track_agreement():
+    from asr.verification import decide, unit
+
+    a, b, unseen = np.eye(3)
+    people = [({"id": str(i), "name": str(i)}, v, np.stack([v]), True)
+              for i, v in enumerate([a, b])]
+    assert decide([a], None, people) == (None, "short")
+    assert decide([a, a], None, people)[0]["person_id"] == "0"
+    assert decide([unseen] * 3, None, people) == (None, "low")
+    assert decide([unit(a + b)] * 4, None, people) == (None, "close")
+    assert decide([a] * 4, [b] * 4, people) == (None, "conflict")
+    assert decide([a, b, a, b], None, people)[0] is None
+    assert decide([unit(.55*a + .835*unseen)] * 3, None, people)[0] is None
+
+
+def test_quality_cache_revision_and_privacy(local):
+    from audio_intel.verification import policy
+
+    sample = dict(verification_json=json.dumps(dict(policy=policy(), revision="0", quality="noise",
+                                                    vector="private")), state="ready", audio_revision="0")
+    public = api_module.public_voiceprint_sample(sample)
+    assert public["verification_quality"] == "noise"
+    assert "private" not in json.dumps(public)
+    sample["audio_revision"] = "new"
+    assert api_module.public_voiceprint_sample(sample)["verification_quality"] == "unknown"
+
+
+def test_noise_is_not_a_speaker_and_transition_requires_overlap():
+    from asr.verification import review_clusters
+
+    a, b = np.eye(2)
+    vectors = np.stack([a, a, a, b, b, b])
+    labels = np.array([0, 0, 1, 2, 3, 3])
+    windows = [(i, i+1.5) for i in range(6)]
+    assert review_clusters(vectors, labels, windows)[0].tolist() == [0, 0, 0, 3, 3, 3]
+    assert np.array_equal(review_clusters(vectors, labels, [(i, i+1) for i in range(6)])[0], labels)
+    result, mask = review_clusters(vectors, np.array([0, -1, 0, 1, -1, 1]), windows)
+    assert result.tolist() == [0, 0, 0, 1, 1, 1]
+    assert mask.sum() == 2
+
+
+def test_verification_cache_reuse_and_clip_conflict(local, monkeypatch):
+    import base64
+    from asr import verification
+    from audio_intel.verification import policy
+
+    person = db.create_voiceprint_person("测试")
+    a, b, c = np.eye(192, dtype=np.float32)[:3]
+    sample = db.create_voiceprint_sample(person["id"], state="ready", audio_path="cached.wav")
+    cache = dict(policy=policy(), revision="0", vector=base64.b64encode(a.tobytes()).decode(),
+                 signal="clear", quality="clear")
+    db.update_voiceprint_sample(sample["id"], verification_json=json.dumps(cache, separators=(",", ":")))
+    people = db.list_voiceprint_people()
+    monkeypatch.setattr(verification, "update_voiceprint_sample", lambda *_a, **_kw: pytest.fail("unexpected rewrite"))
+    # Two individually plausible, mutually inconsistent clusters cannot be merged.
+    x, y = verification.unit(a+b), verification.unit(a+c)
+    monkeypatch.setattr(verification, "encode", lambda _, audio: x if audio[0] > 0 else y)
+    samples = np.concatenate([np.full(96000, .1), np.full(96000, -.1)])
+    matches, status = verification.verify(None, people, samples, [[0, 6, 0], [6, 12, 1]], None, [])
+    assert matches == {}
+    assert [item["reason"] for item in status["decisions"].values()] == ["conflict", "conflict"]
+    matches, status = verification.verify(None, people, samples, [[0, 6, 0]], None, [])
+    assert matches["Speaker_0"]["person_id"] == person["id"]
+    assert status["matched_speakers"] == 1
+
+
+def test_large_margin_requires_repeated_support_and_competing_people():
+    from asr.verification import decide, unit
+
+    axes = np.eye(6)
+    gallery = [({"id": str(i), "name": str(i)}, v, np.stack([v]), True)
+               for i, v in enumerate(axes[:5])]
+    probe = unit(.52 * axes[0] + .854 * axes[5])
+    assert decide([probe] * 3, None, gallery)[0] is None
+    assert decide([probe] * 4, None, gallery[:1])[0] is None
+    assert decide([probe] * 4, None, gallery)[0]["person_id"] == "0"
+
+
+def test_voiceprint_cache_migration_is_additive(local):
+    person = db.create_voiceprint_person("保留")
+    sample = db.create_voiceprint_sample(person["id"], state="ready", transcript="保留原始样本")
+    with db.connect() as connection:
+        connection.execute("ALTER TABLE voiceprint_samples DROP COLUMN verification_json")
+        connection.execute("UPDATE schema_meta SET version=32")
+    db.init_db()
+    db.init_db()
+    assert db.get_voiceprint_sample(sample["id"]) == sample
+
+
+def test_scope_diagnostics_are_bounded_and_private(local, monkeypatch):
+    from audio_intel.verification import Coverage, preview, policy
+    from audio_intel.transcript_export import format_transcript
+    from asr import verification
+
+    sample = dict(id="s", state="ready", audio_path="private.wav", duration=1.96, name="excluded clip")
+    assert preview(sample, True) == "duration"
+    assert preview(sample, False) == "unknown"
+    longer = dict(sample, duration=3)
+    assert preview(longer, True) == "unknown"
+    cached = dict(longer, verification_json=json.dumps(dict(policy=policy(), revision="0", signal="short")))
+    assert preview(cached, True) == "speech"
+    people = [dict(name="private name", samples=[sample, cached, dict(sample, state="pending"), longer]),
+              dict(name="empty", samples=[])]
+
+    def analyze(model, row):
+        if row is longer:
+            raise ValueError("private failure")
+        return None, {"signal": "short"}
+
+    monkeypatch.setattr(verification, "analyze", analyze)
+    monkeypatch.setattr(verification, "save_analysis", lambda *_: None)
+    _, status = verification.verify(None, people, None, [], None, [])
+    report = status["coverage"]
+    assert report["total_samples"] == 4 and report["indexed_people"] == 0
+    assert report["reason_counts"] == dict(duration=1, speech=1, embedding=1, unavailable=1, empty=1)
+    assert "private.wav" not in json.dumps(report)
+    assert "private name" not in format_transcript({"voiceprint_library": status}, "json")
+    assert "coverage" in status
+    coverage = Coverage([])
+    for _ in range(101):
+        coverage.exclude(people[0], sample, "duration")
+    assert len(coverage.excluded) == 100 and coverage.reasons == {"duration": 101}
+
+
+def test_voiceprint_scope_contract(local):
+    with TestClient(api_module.create_app()) as client:
+        assert client.get("/api/v1/capabilities").json()["asr"]["voiceprint_version"] in (1, 2)
+        schemas = client.get("/openapi.json").json()["components"]["schemas"]
+        assert "voiceprint_library" in schemas["JobResultResponse"]["properties"]
+        assert "coverage" in schemas["VoiceprintDiagnostics"]["properties"]
+        assert any("matching_status" in schema.get("properties", {}) for schema in schemas.values())
+
+
+def test_short_sample_policies_and_split_guard(tmp_path):
+    from scripts.benchmark_short_voiceprints import corpus, predict, metrics
+    a, b = np.eye(2)
+    entries = [(dict(id=str(i), name=str(i)), v, np.stack([v]), True) for i, v in enumerate([a, b])]
+    assert predict([a, a], entries, "baseline", True) is None
+    assert predict([a, a], entries, "quality", True) == "0"
+    assert predict([a, a], entries, "auxiliary", True) is None
+    assert predict([a, a, a], entries, "auxiliary", True) == "0"
+    assert predict([a, a, a, b], entries, "auxiliary", True) is None
+    assert predict([a, a], entries, "baseline", False) == "0"
+    from collections import Counter
+    assert metrics(Counter())["precision"] is None
+    for name in ["enroll/a/one.wav", "probe/a/two.wav", "probe/b/one.wav"]:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True)
+        path.write_bytes(name.encode())
+    with pytest.raises(ValueError, match="overlapping"):
+        corpus(tmp_path)

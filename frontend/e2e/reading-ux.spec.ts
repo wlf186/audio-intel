@@ -37,10 +37,14 @@ test('playback failure is visible without opening media details and retry recove
 })
 
 for(const [width,height] of [[1960,1040],[1792,976],[1470,732],[1280,720],[390,844]])test(`reader visible budget, frames and timeline ${width}x${height}`,async({page})=>{
- await page.setViewportSize({width,height});const {errors}=await readingFixture(page)
+ await page.setViewportSize({width,height});const {errors,state}=await readingFixture(page)
+ state.job.result!.voiceprint_library={enabled:true,indexed_samples:2}
  await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
  await page.locator('.video-transcript img').first().waitFor()
  await expect(page.locator('.media-loading')).toHaveCount(0)
+ await page.getByRole('button',{name:'声纹识别详情'}).click()
+ await expect(page.getByRole('dialog')).toContainText('未记录')
+ await page.keyboard.press('Escape')
  const area=await page.locator('.video-transcript').evaluate(n=>{const r=n.getBoundingClientRect();let top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);for(let p=n.parentElement;p;p=p.parentElement)if(/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowY)){const b=p.getBoundingClientRect();top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom)}return {visible:bottom-top,panel:n.closest('.result-panel')!.getBoundingClientRect().height}})
  if(width>=1024){expect(area.visible).toBeGreaterThanOrEqual(359);expect(area.visible/area.panel).toBeGreaterThanOrEqual(.6)}
  const frame=page.locator('.video-transcript .video-frame').first()

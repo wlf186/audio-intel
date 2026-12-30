@@ -486,6 +486,12 @@ def init_db() -> None:
         from .transcript_guide import migrate as migrate_guides
         migrate_guides(db)
         _migrate_trim(db)
+        if db.execute("SELECT version FROM schema_meta").fetchone()[0] < 33:
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row["name"] == "verification_json" for row in db.execute("PRAGMA table_info(voiceprint_samples)")):
+                db.execute("ALTER TABLE voiceprint_samples ADD COLUMN verification_json TEXT")
+            db.execute("UPDATE schema_meta SET version=33 WHERE version<33")
+            db.execute("COMMIT")
 
 
 def _migrate_trim(conn: sqlite3.Connection) -> None:
@@ -1457,7 +1463,7 @@ def list_voiceprint_people() -> list[dict[str, Any]]:
 def update_voiceprint_sample(sample_id: str, *, expected_audio_path: str | None = None, **values: Any) -> dict[str, Any] | None:
     allowed = {
         "state", "language", "audio_path", "transcript", "words_json", "duration",
-        "embedding", "embedding_model", "embedding_error", "source_job_id",
+        "verification_json", "embedding", "embedding_model", "embedding_error", "source_job_id",
         "source_segment_id", "source_speaker_id", "error_message",
     }
     changes = {key: value for key, value in values.items() if key in allowed}

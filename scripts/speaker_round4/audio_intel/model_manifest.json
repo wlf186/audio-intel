@@ -1,0 +1,1 @@
+{"schema_version":1,"models":[{"name":"CAM++ Advanced","provider":"modelscope","repository":"iic/speech_campplus_sv_zh_en_16k-common_advanced","revision":"v1.0.0","required_files":["campplus_cn_en_common.pt"],"sha256":{"campplus_cn_en_common.pt":"92f29b94e6948786a26778c9e302525d185bb08c8b9f5252ed98776902840199"},"targets":["speaker_lab"],"license":"Apache-2.0"}]}

@@ -411,3 +411,7 @@
  .tts-workspace .tts-task-list {padding:12px;border:1px solid var(--line);background:var(--surface-panel)}
  .tts-workspace .tts-result-detail .tts-task-status {min-height:100%}
 }
+.document-reader-flow .document-note-link{display:inline-block;min-width:1.6em;min-height:1.6em;padding:0 2px;border:0;background:transparent;font:inherit;font-size:.78em;line-height:1;vertical-align:super;text-decoration:underline;color:var(--cyan);cursor:pointer}
+@media(max-width:600px),(pointer:coarse){
+ .document-reader-flow .document-note-link{min-width:44px;min-height:44px;vertical-align:middle;padding-bottom:.8em}
+}

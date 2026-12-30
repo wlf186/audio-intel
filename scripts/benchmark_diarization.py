@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from audio_intel.model_registry import default_asr_model
+from audio_intel.model_registry import default_asr_model, default_tts_model
 
 
 DIALOGUE = [
@@ -56,7 +56,7 @@ def synthesize(output: Path, compute_device: str) -> None:
     torch.manual_seed(20810)
     np.random.seed(20810)
     print(f"Loading TTS model on {compute_device}...", flush=True)
-    model = load_model("preset", compute_device)
+    model = load_model(default_tts_model(), "preset", compute_device)
     utterances = DIALOGUE + ONE_OFF_SPEAKERS
     waveforms = []
     rate = 24000
@@ -282,18 +282,137 @@ def evaluate(output: Path, compute_device: str) -> None:
             if not passed:
                 failures.append(f"{name}-{mode}")
             print(f"{name}-{mode}: {json.dumps(metrics, ensure_ascii=False)}", flush=True)
+        audio.close()
     write_json(output / "metrics.json", report)
     if failures:
         raise SystemExit(f"Diarization benchmark failed: {', '.join(failures)}")
 
 
+def verify_recordings(model: Any, directory: Path) -> None:
+    """Use different recording sessions for enrollment and verification."""
+    import numpy as np
+    import soundfile as sf
+    from asr.verification import decide, encode, signal_quality, unit
+
+    def read(path: Path) -> list:
+        with sf.SoundFile(path) as source:
+            if source.samplerate != 16000 or source.channels != 1 or len(source) < 48000:
+                raise ValueError("Use single-speaker mono 16 kHz WAVs of at least 3 seconds")
+            length = min(len(source), 96000)
+            count = min(12, len(source) // 48000)
+            length = min(length, len(source) // count)
+            result = []
+            for start in np.linspace(0, len(source) - length, count, dtype=int):
+                source.seek(int(start))
+                samples = source.read(length, dtype="float32")
+                if signal_quality(samples) not in {"clipped", "short"}:
+                    result.append(encode(model, samples))
+            return result
+
+    entries = []
+    enrollment = set()
+    for person in sorted((directory / "enroll").glob("*")):
+        if not person.is_dir():
+            continue
+        vectors = []
+        for path in sorted(person.glob("*.wav")):
+            enrollment.add(path.stem)
+            clips = read(path)
+            if clips:
+                vectors.append(unit(np.mean(clips, axis=0)))
+        if not vectors:
+            raise ValueError("No usable enrollment clips")
+        entries.append(({"id": person.name, "name": person.name}, unit(np.mean(vectors, axis=0)),
+                        np.stack(vectors), len(vectors) == 1))
+    names = {person["id"] for person, *_ in entries}
+    if not names:
+        raise ValueError("Missing enrollment recordings")
+    correct = accepted = known = unknown = false_accepts = 0
+    for path in sorted((directory / "probe").glob("*/*.wav")):
+        if path.stem in enrollment:
+            raise ValueError("Enrollment and probe session IDs overlap")
+        name = path.parent.name
+        match, _ = decide(read(path), None, entries)
+        accepted += int(bool(match))
+        if name in names:
+            known += 1
+            correct += int(bool(match) and match["person_id"] == name)
+        else:
+            unknown += 1
+            false_accepts += int(bool(match))
+    if not known or not unknown:
+        raise ValueError("Include both enrolled and unknown speakers in the probe set")
+    print(json.dumps(dict(known=known, unknown=unknown, accepted=accepted, correct=correct,
+                          precision=correct / accepted if accepted else None, recall=correct / known,
+                          false_accepts=false_accepts, false_accept_rate=false_accepts / unknown)))
+
+
+def verify_identities(output: Path, recordings: Path | None = None) -> None:
+    """Disjoint utterances for enrollment and test, with leave-one-person-out trials."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from funasr import AutoModel
+    from audio_intel.config import settings
+    from asr.verification import decide, encode, unit
+
+    model = AutoModel(model=str(settings.models_dir / "CAM++"), device="cpu",
+                      disable_pbar=True, disable_update=True)
+    if recordings is not None:
+        verify_recordings(model, recordings)
+        return
+    reference = json.loads((output / "rapid-clean.reference.json").read_text(encoding="utf-8"))
+    voices = sorted({row["speaker"] for row in reference})
+    clips = {name: [] for name in voices}
+    with sf.SoundFile(output / "rapid-clean.wav") as stream:
+        for row in reference:
+            start, end = [round(row[key] * stream.samplerate) for key in ("start", "end")]
+            stream.seek(start)
+            samples = stream.read(end-start, dtype="float32")
+            clips[row["speaker"]].append(resample_poly(samples, 16000, stream.samplerate))
+    entries = []
+    for name in voices:
+        vector = encode(model, clips[name][0])
+        entries.append(({"id": name, "name": name}, vector, np.stack([vector]), True))
+    rng = np.random.default_rng(20810)
+    for condition in ("clean", "noise10dB", "noise_only"):
+        correct = accepted = false_accepts = legacy_correct = 0
+        for name in voices:
+            probes = []
+            for clip in clips[name][1:]:
+                noise = rng.normal(0, .03, len(clip)).astype("float32")
+                if condition == "noise10dB":
+                    clip = clip + noise * (np.std(clip) / (np.std(noise) * np.sqrt(10)))
+                elif condition == "noise_only":
+                    clip = noise
+                probes.append(encode(model, clip))
+            center = unit(np.mean(probes, axis=0))
+            score, best = max((float(center @ v), person["id"]) for person, v, _, _ in entries)
+            legacy_correct += int(score >= .31 and best == name)
+            match, _ = decide(probes, None, entries)
+            if match:
+                accepted += 1
+                correct += int(match["person_id"] == name)
+            unknown, _ = decide(probes, None, [e for e in entries if e[0]["id"] != name])
+            false_accepts += int(unknown is not None)
+        metrics = dict(condition=condition, trials=len(voices), accepted=accepted,
+                       unknown_false_accepts=false_accepts)
+        if condition != "noise_only":
+            metrics.update(correct=correct, precision=correct/accepted if accepted else None,
+                           recall=correct/len(voices), baseline_center_correct=legacy_correct)
+        print(json.dumps(metrics))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate and evaluate a local multi-speaker diarization corpus.")
-    parser.add_argument("action", choices=("synthesize", "evaluate"))
+    parser.add_argument("action", choices=("synthesize", "evaluate", "verify"))
     parser.add_argument("--output", type=Path, default=ROOT / "tmp" / "diarization-eval")
+    parser.add_argument("--recordings", type=Path, help="Private verify corpus with enroll and probe subdirectories")
     parser.add_argument("--compute-device", choices=("cpu", "gpu"), default="gpu")
     args = parser.parse_args()
-    if args.action == "synthesize":
+    if args.action == "verify":
+        verify_identities(args.output.resolve(), args.recordings)
+    elif args.action == "synthesize":
         synthesize(args.output.resolve(), args.compute_device)
     else:
         evaluate(args.output.resolve(), args.compute_device)

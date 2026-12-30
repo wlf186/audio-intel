@@ -471,3 +471,11 @@
 .asr-advanced-toggle svg{vertical-align:middle;margin-inline-start:6px}
 .asr-advanced-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
 .setting-toggle-detail .voiceprint-scope-button{min-height:var(--control-target);min-width:var(--control-target)}
+
+.voiceprint-audit{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;margin-block:12px}
+.voiceprint-audit p,.voiceprint-audit ul{margin:0}
+.voiceprint-audit ul{padding-inline-start:20px;max-height:32vh;overflow:auto}
+.voiceprint-audit li{margin-block:6px}
+.voiceprint-audit summary{cursor:pointer;line-height:44px}
+.voiceprint-audit input{display:block;width:100%;min-height:44px}
+.transcript-tools .audit-trigger{min-width:44px;min-height:44px}

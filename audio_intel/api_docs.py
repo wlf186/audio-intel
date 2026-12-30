@@ -600,13 +600,27 @@ New video results/applied previews use contract_version=2 with paired nullable i
 
 `PATCH /api/v1/jobs/{job_id}/speakers/{speaker_id}` 接受必填 `name` 和可选 `note`。姓名去首尾空白后必须非空，完整保留，不按 80 字截断。备注规范化后最多 20 字；省略保留已有备注，null、空字符串或纯空白清除备注。结果的 `speakers[]` 新增当前 `name`、`note`，`label` 显示为“姓名（备注）”；旧结果可能没有新字段。
 
+提交前可查 `asr.voiceprint_version` 和人员样本的 `matching_status`，unknown 表示待评估。任务详情中的 `request.voiceprint_groups` 固定提交范围。`result.voiceprint_library` 记录版本、选中人数和实际索引样本数。`coverage` 包括实际比对人数、样本总数、排除原因计数及前 100 项明细。空人员按人计，其余按样本计。历史字段缺失表示未记录。
+Preview the policy with `asr.voiceprint_version` and sample `matching_status` (unknown means pending). Task details retain submitted groups and report selected people and indexed samples. Optional coverage includes indexed people, sample totals, exclusion counts and up to 100 details. Empty counts people without samples. Other reasons count samples. Missing historical fields are unknown.
+
+服务端试用 `AUDIO_INTEL_SPEAKER_VERIFICATION_V2=1` 时，证据不足的 Speaker 保留编号。详情中可选的 `speakers[].verification` 记录自动判断原因、复核片段数和是否使用增强音。样本的 `verification_quality` 为上次参评时的提示，unknown 表示尚未评估。相似度不是概率。
+
+With the server's opt-in speaker verification v2, uncertain speakers retain their IDs. Optional `speakers[].verification` records the original decision reason, clip count and enhanced-track use. Sample `verification_quality` reflects the last evaluation and may be unknown. Scores are cosine similarities.
+
+```bash
+BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
+JOB_ID=${JOB_ID:?export an ASR job ID}
+AUTH=(); if [[ -n "${AUDIO_INTEL_API_KEY:-}" ]]; then AUTH=(-H "Authorization: Bearer $AUDIO_INTEL_API_KEY"); fi
+curl -fsS "${AUTH[@]}" "$BASE_URL/api/v1/jobs/$JOB_ID" | jq '{groups: .request.voiceprint_groups, match: .result.voiceprint_library, speakers: [.result.speakers[] | {id, verification}]}'
+```
+
 网页重命名弹窗支持从声纹库选择已有人员，自动填入姓名和备注，并允许继续手动修改。选择没有备注的人员会清空原备注。保存使用当前输入的姓名、备注快照；人员列表加载或失败时仍可手动填写，加载失败支持重试。API 客户端同样可从 `GET /api/v1/voiceprints/people` 取得人员资料，将其 `name` 和 `note` 作为 PATCH 请求提交。
 
-自动声纹识别让每个 Speaker 独立选择达到现有相似度阈值的最佳人员，允许多个 Speaker 匹配同一人员。自动识别和手动保存均按规范化姓名＋备注合并任务内已命名说话人；同名不同备注保持独立，默认未命名 Speaker 不合并。每组保留结果列表中第一个 ID，段落和字词的说话人引用统一到该 ID，文字、段落 ID、顺序和时间戳保留。手动提交的姓名与备注用于整组显示；再次编辑作用于其全部段落。匹配分数保留代表记录的原始快照，`voiceprint_library.matched_speakers` 仍统计合并前命中的 Speaker 数。
+默认自动声纹识别让每个 Speaker 独立选择达到现有相似度阈值的最佳人员，允许多个 Speaker 匹配同一人员。自动识别和手动保存均按规范化姓名＋备注合并任务内已命名说话人；同名不同备注保持独立，默认未命名 Speaker 不合并。每组保留结果列表中第一个 ID，段落和字词的说话人引用统一到该 ID，文字、段落 ID、顺序和时间戳保留。手动提交的姓名与备注用于整组显示；再次编辑作用于其全部段落。匹配分数保留代表记录的原始快照，`voiceprint_library.matched_speakers` 仍统计合并前命中的 Speaker 数。
 
 保存返回完整更新结果，并同步 JSON、TXT、SRT、VTT 导出。客户端应使用返回的说话人 ID；已合并移除的 ID 返回 404。保存失败返回 503，可重试。声纹库和既有入库样本不随任务编辑改变。其他历史任务只在显式保存时合并，不在读取或启动时批量改写。
 
-PATCH accepts required `name` and optional `note` (at most 20 normalized characters). Names must be nonempty after trimming and are retained in full without 80-character truncation. Omission preserves the note; null or blank clears it. Speaker results add active `name` and `note` while retaining `label`; historical results may lack these fields. The browser rename dialog can copy a library person's name and note into editable fields; a person without a note clears the previous note. Manual entry remains available while the library loads or fails, with retry on failure. API clients can copy `name` and `note` from `GET /api/v1/voiceprints/people` into the PATCH body. Saves snapshot the current inputs. Each detected Speaker independently selects its best voiceprint match above the existing threshold. Automatic results and manual saves merge named speakers with the same normalized name and note, preserving the first ID in the result list. Different notes and unnamed defaults stay separate. Segment IDs, order, text and timestamps remain intact; later edits update the whole merged person. Match scores remain representative snapshots and `matched_speakers` counts matches before merging. Use the returned IDs; removed IDs return 404. Exports are refreshed, while voiceprint-library data and other historical jobs retain their snapshots. A save failure returns 503 and can be retried.
+PATCH accepts required `name` and optional `note` (at most 20 normalized characters). Names must be nonempty after trimming and are retained in full without 80-character truncation. Omission preserves the note; null or blank clears it. Speaker results add active `name` and `note` while retaining `label`; historical results may lack these fields. The browser rename dialog can copy a library person's name and note into editable fields; a person without a note clears the previous note. Manual entry remains available while the library loads or fails, with retry on failure. API clients can copy `name` and `note` from `GET /api/v1/voiceprints/people` into the PATCH body. Saves snapshot the current inputs. By default each detected Speaker independently selects its best voiceprint match above the existing threshold. Automatic results and manual saves merge named speakers with the same normalized name and note, preserving the first ID in the result list. Different notes and unnamed defaults stay separate. Segment IDs, order, text and timestamps remain intact; later edits update the whole merged person. Match scores remain representative snapshots and `matched_speakers` counts matches before merging. Use the returned IDs; removed IDs return 404. Exports are refreshed, while voiceprint-library data and other historical jobs retain their snapshots. A save failure returns 503 and can be retried.
 
 ```bash
 set -euo pipefail
@@ -1197,7 +1211,7 @@ JOB_EXAMPLES = {
 }
 
 RESULT_EXAMPLES = {
-    "asr": {"summary": "ASR 结果 / ASR result", "value": {"text": "欢迎使用本地转写。", "language": "Chinese", "duration": 3.2, "timestamp_precision": "word_or_character", "model": "qwen3-asr-1.7b", "model_name": "Qwen3-ASR-1.7B", "model_revision": "7278e1e70fe206f11671096ffdd38061171dd6e5", "hotword_context": {"enabled": True, "list_ids": ["hotwords_voiceprint_people", "hotwords_voiceprint_people_short"], "list_names": ["声纹库人名（全名）", "声纹库人名（去姓）"], "term_count": 2}, "segments": [{"id": 0, "start": 0, "end": 3.2, "speaker": "Speaker_0", "speaker_label": "张三（研发一部）", "text": "欢迎使用本地转写。", "words": []}], "speakers": [{"id": "Speaker_0", "label": "张三（研发一部）", "name": "张三", "note": "研发一部", "label_source": "voiceprint", "voiceprint_match": {"person_id": "voice_0123456789abcdef", "name": "张三", "note": "研发一部", "score": 0.82}}], "artifacts": []}},
+    "asr": {"summary": "ASR 结果 / ASR result", "value": {"voiceprint_library": {"enabled": True, "version": 2, "selected_people": 2, "indexed_samples": 1, "coverage": {"indexed_people": 1, "total_samples": 2, "reason_counts": {"duration": 1}, "excluded": [{"person": "李四", "sample": "片段", "reason": "duration"}]}}, "text": "欢迎使用本地转写。", "language": "Chinese", "duration": 3.2, "timestamp_precision": "word_or_character", "model": "qwen3-asr-1.7b", "model_name": "Qwen3-ASR-1.7B", "model_revision": "7278e1e70fe206f11671096ffdd38061171dd6e5", "hotword_context": {"enabled": True, "list_ids": ["hotwords_voiceprint_people", "hotwords_voiceprint_people_short"], "list_names": ["声纹库人名（全名）", "声纹库人名（去姓）"], "term_count": 2}, "segments": [{"id": 0, "start": 0, "end": 3.2, "speaker": "Speaker_0", "speaker_label": "张三（研发一部）", "text": "欢迎使用本地转写。", "words": []}], "speakers": [{"id": "Speaker_0", "label": "张三（研发一部）", "name": "张三", "note": "研发一部", "label_source": "voiceprint", "verification": {"reason": "accepted", "clips": 4, "enhanced": True}, "voiceprint_match": {"person_id": "voice_0123456789abcdef", "name": "张三", "note": "研发一部", "score": 0.82}}], "artifacts": []}},
     "tts": {"summary": "TTS 结果 / TTS result", "value": {"duration": 1.8, "format": "wav", "sample_rate": 24000, "voice_mode": "preset", "speaker": "Vivian", "model": "qwen3-tts-1.7b", "model_name": "Qwen3-TTS-12Hz-1.7B-CustomVoice", "model_revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe", "instruct": "温柔、安心地说，语速稍慢。", "compute_device": "gpu", "precision": "BF16", "quantized": False, "artifacts": []}},
 }
 
@@ -1403,7 +1417,7 @@ def _capabilities_example() -> dict[str, Any]:
                       "upload_lifetime_seconds": 604800, "max_scenes": 2000, "scene_editing": True, "scene_detection": scene_detection_capability()},
             "model": default_asr["name"], "default_model": default_asr["id"], "models": asr_entries,
             "diarization": "CAM++ single-active-speaker", "speaker_count": {"min": 1, "max": 15, "default": "auto"},
-            "voiceprint_library": True, "languages": ["Auto", "Chinese", "English"], "default_language": "Auto",
+            "voiceprint_library": True, "voiceprint_version": 1, "languages": ["Auto", "Chinese", "English"], "default_language": "Auto",
             "timestamp_precisions": ["segment", "word_or_character"], "aligner_languages": ["Chinese", "English"],
             "exports": ["json", "srt", "vtt", "txt"], "compute_devices": default_asr["compute_devices"],
             "single_task_acceleration": {"supported": True, "default": True},

@@ -296,6 +296,24 @@ def test_figure_text_keeps_historical_cue_and_only_hides_present_picture():
     assert 'class="book-image-cue"' not in combined and 'data-at="0.000000"' in combined
 
 
+def test_epub_technical_text_stays_hidden_when_explicitly_narrated():
+    from audio_intel.audiobook import OmittedRanges, marked_text
+
+    chunks = ['说明', 'SHA-256: ' + 'a'*64, '后文']
+    text = '\n'.join(chunks)
+    offset = 100
+    lo = offset + text.index('SHA')
+    hi = lo + len(chunks[1])
+    technical = [[0, 50], [lo, hi], [500, 510]]
+    spans = marked_text(text, offset, chunks, [(0, 10), (10, 20), (20, 30)], 10,
+                        OmittedRanges([]), technical_ranges=technical)
+    assert 'SHA-256' not in spans and '说明' in spans and '后文' in spans
+    assert 'class="book-technical-cue" tabindex="-1" data-at="1.000000" data-end="2.000000"' in spans
+    combined = marked_text(text, offset, [text], [(0, 30)], 10, OmittedRanges([]), technical_ranges=technical)
+    assert 'book-technical-cue' not in combined and 'SHA-256' not in combined
+    assert combined.count('data-at="0.000000"') == 2
+
+
 def test_pdf_page_counter_joins_glyph_fragments():
     from audio_intel.document_pdf import analyze
 

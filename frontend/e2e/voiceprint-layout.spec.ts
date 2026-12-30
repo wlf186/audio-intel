@@ -89,6 +89,7 @@ test('sample pane adapts to its width while preserving drafts and player nodes',
  state.people[0].name='这是很长的人员姓名，用于验证左右两栏都可以完整显示人物身份'
  state.people[0].note='这是二十个字以内的备注内容'
  state.people[0].samples[0].name='这是一条很长的参考录音样本名称，用于验证操作按钮与状态不会被挤出右侧详情区'
+ state.people[0].samples[0].verification_quality='confusable'
  state.people[0].samples[0].audio_url='/api/v1/voiceprints/samples/layout-reference/audio'
  const recording=referenceWave()
  await page.route('**/api/v1/voiceprints/samples/layout-reference/audio',route=>{
@@ -101,6 +102,7 @@ test('sample pane adapts to its width while preserving drafts and player nodes',
  await page.goto('/#library/voiceprints')
  await expect(page.locator('.person-row')).toHaveCount(45)
  await page.locator('.person-row').first().click()
+ await expect(page.getByText(/容易与他人混淆/)).toBeVisible()
  await page.getByRole('button',{name:'添加样本',exact:true}).click()
  const file=page.locator('.sample-add-form input[type=file]')
  await file.setInputFiles({name:'voiceprint-layout-draft.wav',mimeType:'audio/wav',buffer:referenceWave()})

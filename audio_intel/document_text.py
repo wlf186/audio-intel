@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 VERSION = 3
-BOOK_VERSION = 8
+BOOK_VERSION = 9
 PDF_BOOK_VERSION = 10
 FORMATS = {".epub", ".txt", ".pdf", ".md", ".markdown", ".docx", ".xlsx", ".pptx"}
 CHAPTER = re.compile(r"^(?:第[〇零一二三四五六七八九十百千万两\d]+[章节回卷部篇]|(?:chapter|part|section)\s+(?:\d+|[ivxlcdm]+)\b|\d+(?:\.\d+){0,3}[、.．\s]+\S)", re.I)
@@ -50,6 +50,7 @@ NOTE_CLASS = re.compile(r"(?:footnote|endnote)s?[0-9]*", re.I)
 class HtmlText(HTMLParser):
     """Preserve block boundaries without splitting inline spans into paragraphs."""
     blocks = {"p", "div", "aside", "section", "article", "li", "blockquote", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
+    literals = {"code", "samp", "kbd"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -71,6 +72,8 @@ class HtmlText(HTMLParser):
         self.note_styles: dict[int, tuple[int, str]] = {}
         self.superscripts: list[tuple[int, int]] = []
         self.inline_styles: list[dict[str, Any]] = []
+        self.code: list[tuple[int, int]] = []
+        self.code_depth = 0
         self.images: list[tuple[int, str, str]] = []
 
     def append(self, text: str) -> None:
@@ -93,6 +96,8 @@ class HtmlText(HTMLParser):
             return
         if tag in self.blocks:
             self.boundary()
+        if tag in self.literals:
+            self.code_depth += 1
         semantic = (attributes.get('epub:type', '') + ' ' + attributes.get('role', '')).split()
         if "cover" in semantic or "doc-cover" in semantic:
             self.cover_page = True
@@ -140,6 +145,10 @@ class HtmlText(HTMLParser):
             self.open_link = None
         if self.note_stack and self.note_stack[-1][0] == tag:
             _, start, kind, note_class = self.note_stack.pop()
+            if tag in self.literals:
+                self.code_depth -= 1
+                if not self.code_depth and self.length > start:
+                    self.code.append((start, self.length))
             if tag in {"p", "div", "li", "aside"} and self.length > start:
                 self.note_blocks.setdefault(start, self.length)
                 if note_class:
@@ -221,6 +230,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         fnrefs = set()
         superscripts = []
         inline_styles = []
+        code = []
         embedded = set()
         seen: set[str] = set()
         for ref in (n for n in package.iter() if n.tag.endswith("}itemref")):
@@ -259,6 +269,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             blocks.update({length+start:length+end for start,end in parser.note_blocks.items()})
             note_styles.update({length+start:(length+end, style) for start,(end,style) in parser.note_styles.items()})
             superscripts.extend((length+start, length+end) for start,end in parser.superscripts)
+            code.extend((length+start, length+end) for start,end in parser.code)
             inline_styles.extend({**a, "start": length+a["start"], "end": length+a["end"]}
                                  for a in parser.inline_styles)
             anchors[name, ""] = length
@@ -331,6 +342,7 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
         text = "".join(parts)
         structure = toc or headings or files
         from .document_epub_notes import recover
+        from .document_epub_links import recover_printed_links
         items = {p: end for p, (end, style) in note_styles.items() if style == 'note-item'}
         for p in items:
             del note_styles[p]
@@ -339,8 +351,14 @@ def _epub(path: Path, max_chars: int, archive_limit: int, media=None) -> dict[st
             if dest in blocks and dest not in note_styles:
                 items.setdefault(dest, blocks[dest])
         _epub_notes(text, structure, links, anchors, blocks, note_styles, superscripts, annotations)
-        risks = recover(text, structure, items, links, anchors, annotations)
-        return {**({"note_risks": sorted(set(risks))} if risks else {}),
+        risks = []
+        technical = recover_printed_links(text, structure, headings, blocks, annotations, code, risks)
+        # The weaker plain-number heuristic must not reinterpret ambiguous printed links.
+        printed = {p for p, _, _ in risks}
+        printed.update(a["start"] for a in annotations if a["reason"].startswith("epub_printed_"))
+        risks.extend(recover(text, structure, items, links, anchors, annotations, printed))
+        return {"_epub_code": code, **({"technical_ranges": technical} if technical else {}),
+                **({"note_risks": sorted(set(risks))} if risks else {}),
                 "title": title, "text": text, "headings": structure, "warnings": warnings,
                 "annotations": annotations, "inline_styles": inline_styles,
                 "source_language": language if re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", language) else None}

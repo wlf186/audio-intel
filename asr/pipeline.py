@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from audio_intel.config import settings
+from audio_intel.verification import Coverage
 from audio_intel.asr_speakers import merge_speakers
 from audio_intel.db import (
     get_voiceprint_sample,
@@ -193,6 +194,7 @@ def diarize(
     batch_size: int = 1,
     voiceprint_people: list[dict[str, Any]] | None = None,
     return_metadata: bool = False,
+    enhanced_path: Path | None = None,
 ) -> Any:
     import torch
     from funasr import AutoModel
@@ -229,7 +231,12 @@ def diarize(
         vectors = torch.cat([item["spk_embedding"] for item in embeddings], dim=0).detach().cpu().numpy()
     cluster = ClusterBackend(merge_thr=0.78).cpu()
     labels = _cluster_speakers(vectors, speakers, cluster)
+    excluded = []
     if speakers is None:
+        if settings.speaker_verification:
+            from .verification import review_clusters
+            labels, noise = review_clusters(vectors, labels, chunks)
+            excluded = sorted(round(chunks[i][0]*16000) for i in noise.nonzero()[0])
         try:
             labels = _refine_auto_speaker_labels(
                 audio, chunks, vad_with_audio, labels, vectors, model, batch_size,
@@ -255,7 +262,13 @@ def diarize(
             voiceprint_status = {"status": "degraded", "indexed_samples": 0}
         else:
             try:
-                matches, voiceprint_status = _match_voiceprints(model, speaker_centers, voiceprint_people)
+                if settings.speaker_verification:
+                    from .verification import verify
+                    matches, voiceprint_status = verify(
+                        model, voiceprint_people, audio, diarized, enhanced_path, excluded,
+                    )
+                else:
+                    matches, voiceprint_status = _match_voiceprints(model, speaker_centers, voiceprint_people)
             except Exception as exc:
                 if isinstance(exc, AsrResourceLimitError):
                     raise
@@ -283,6 +296,7 @@ def _match_voiceprints(
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     import numpy as np
 
+    coverage = Coverage(people)
     person_ids: list[str] = []
     person_names: list[str] = []
     person_notes: list[str | None] = []
@@ -291,16 +305,19 @@ def _match_voiceprints(
     skipped_samples = 0
     for person in people:
         sample_vectors = []
+        if not person.get("samples"):
+            coverage.exclude(person, None, "empty")
         for sample in person.get("samples", []):
             if sample.get("state") != "ready" or not sample.get("audio_path"):
+                coverage.exclude(person, sample, "unavailable")
                 continue
             vector = None
             raw = sample.get("embedding")
-            if raw:
+            if raw and len(raw) % 4 == 0:
                 decoded = np.frombuffer(raw, dtype=np.float32)
                 if decoded.size == int(speaker_centers.shape[1]):
                     norm = float(np.linalg.norm(decoded))
-                    if norm > 0:
+                    if math.isfinite(norm) and norm > 0:
                         vector = decoded / norm
             if vector is None:
                 try:
@@ -312,6 +329,7 @@ def _match_voiceprints(
                 except Exception as exc:
                     if isinstance(exc, AsrResourceLimitError):
                         raise
+                    coverage.exclude(person, sample, "unavailable" if isinstance(exc, OSError) else "embedding")
                     skipped_samples += 1
                     update_voiceprint_sample(sample["id"], expected_audio_path=sample["audio_path"], embedding_error=str(exc)[:500])
                     continue
@@ -326,7 +344,7 @@ def _match_voiceprints(
             person_vectors.append(center)
     if not person_vectors:
         status = "empty" if not skipped_samples else "degraded"
-        return {}, {"status": status, "indexed_samples": indexed_samples, "skipped_samples": skipped_samples}
+        return {}, {"status": status, "coverage": coverage.report(0), "indexed_samples": indexed_samples, "skipped_samples": skipped_samples}
 
     current = np.asarray(speaker_centers, dtype=np.float32)
     current /= np.maximum(np.linalg.norm(current, axis=1, keepdims=True), np.finfo(np.float32).eps)
@@ -343,6 +361,7 @@ def _match_voiceprints(
                 match["note"] = person_notes[column]
             matches[f"Speaker_{int(row)}"] = match
     return matches, {
+        "coverage": coverage.report(len(person_vectors)),
         "status": "matched" if matches else "no_match", "indexed_samples": indexed_samples,
         "skipped_samples": skipped_samples, "matched_speakers": len(matches),
     }
@@ -877,7 +896,8 @@ def assemble(
         speakers.append(payload)
     for segment in segments:
         segment["speaker_label"] = labels.get(segment["speaker"], segment["speaker_label"])
-    language = Counter(chunk.get("language", "Unknown") for chunk in chunks).most_common(1)[0][0] if chunks else "Unknown"
+    languages = Counter(item["language"] for item in chunks if item.get("text", "").strip() and item.get("language"))
+    language = languages.most_common(1)[0][0] if languages else "Unknown"
     result = {
         "text": "".join(chunk.get("text", "") for chunk in chunks), "language": language,
         "duration": round(duration, 3), "timestamp_precision": "word_or_character" if expose_words else "segment",
@@ -1072,18 +1092,25 @@ def _process_job(context: JobContext) -> dict[str, Any]:
     }
     voiceprint_people: list[dict[str, Any]] = []
     if use_voiceprints:
+        voiceprint_status["version"] = 2 if settings.speaker_verification else 1
+        if "voiceprint_person_ids" in request:
+            voiceprint_status["selected_people"] = len(request["voiceprint_person_ids"])
         try:
             voiceprint_people = list_voiceprint_people()
             if "voiceprint_person_ids" in request:
                 eligible = set(request["voiceprint_person_ids"])
                 voiceprint_people = [person for person in voiceprint_people if person["id"] in eligible]
                 voiceprint_status["missing_person_ids"] = sorted(eligible - {person["id"] for person in voiceprint_people})
+            if not voiceprint_people:
+                voiceprint_status["coverage"] = Coverage([]).report(0)
         except Exception as exc:
             if isinstance(exc, AsrResourceLimitError):
                 raise
             voiceprint_status["status"] = "degraded"
     def owned_diarize(*args: Any, **kwargs: Any) -> Any:
         try:
+            if settings.speaker_verification and chunk_source == enhanced:
+                kwargs["enhanced_path"] = enhanced
             return diarize(*args, **kwargs)
         finally:
             if isinstance(audio, AudioStore):
@@ -1146,9 +1173,10 @@ def _process_job(context: JobContext) -> dict[str, Any]:
             "effective_batch_size": 1, "fallbacks": [],
         })
         items = transcribed["chunks"]
-        language = next((item.get("language") for item in items if item.get("language")), request.get("language", "Unknown"))
+        eligible = [i for i, item in enumerate(items)
+                    if item.get("text", "").strip() and item.get("language") in ALIGNER_LANGUAGES]
         requested_alignment = bool(request.get("align"))
-        can_align = language in ALIGNER_LANGUAGES
+        can_align = bool(eligible)
         internal_speaker_alignment = False
         if can_align and request.get("diarize") and not requested_alignment:
             requested_speakers = request.get("speaker_count")
@@ -1168,7 +1196,8 @@ def _process_job(context: JobContext) -> dict[str, Any]:
         alignment_acceleration = None
         context.progress(0.68, f"qwen3_forced_alignment_{compute_device}" if should_align else "building_segment_timestamps")
         if should_align and settings.mock_mode:
-            for item in items:
+            for i in eligible:
+                item = items[i]
                 text = item["text"]
                 units = text.split() if item.get("language") == "English" else list(text)
                 step = (item["end"] - item["start"]) / max(len(units), 1)
@@ -1176,11 +1205,12 @@ def _process_job(context: JobContext) -> dict[str, Any]:
         elif should_align:
             aligned = run_model_stage(context, "align", {
                 "model_path": str(settings.models_dir / asr_aligner_model()["name"]),
-                "chunks": items,
+                "chunks": [items[i] for i in eligible],
                 "audio_source": audio_source,
                 "batch_size": alignment_batch_size,
             }, context.work_dir, compute_device, 0.68)
-            items = aligned["chunks"]
+            for i, chunk in zip(eligible, aligned["chunks"], strict=True):
+                items[i] = chunk
             alignment_acceleration = aligned.get("acceleration", {
                 "stage": "alignment", "target_batch_size": alignment_batch_size,
                 "effective_batch_size": 1, "fallbacks": [],
@@ -1198,14 +1228,25 @@ def _process_job(context: JobContext) -> dict[str, Any]:
         if diarization_executor is not None:
             diarization_executor.shutdown(wait=True)
     context.progress(0.88, "merging_speakers_and_timestamps")
+    full_alignment = should_align and all(
+        not item["text"].strip() or item.get("words") for item in items
+    )
     result = assemble(
         items,
         diarization,
         duration,
         should_align,
-        expose_words=requested_alignment and should_align,
+        expose_words=requested_alignment and full_alignment,
         voiceprint_matches=voiceprint_matches,
     )
+    decisions = voiceprint_status.pop("decisions", {})
+    if voiceprint_status.get("version") == 1 and voiceprint_status.get("indexed_samples"):
+        for speaker in result["speakers"]:
+            if not speaker.get("voiceprint_match"):
+                decisions[speaker["id"]] = dict(reason="low", clips=0, enhanced=False)
+    for speaker in result["speakers"]:
+        if speaker["id"] in decisions:
+            speaker["verification"] = decisions[speaker["id"]]
     result.update({
         "model": asr_model["public_id"],
         "model_name": asr_model["name"],

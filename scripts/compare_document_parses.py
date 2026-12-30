@@ -80,6 +80,8 @@ def _items(doc: dict, images: list[dict]) -> Counter:
     for a in doc.get('annotations', []):
         content = compact(doc['text'][a['start']:a['end']])
         items[bisect_right(offsets, a['start']), a['kind'], content] += 1
+    for start, end in doc.get('technical_ranges', []):
+        items[bisect_right(offsets, start), 'technical', compact(doc['text'][start:end])] += 1
     for image in images:
         items[bisect_right(offsets, image['offset']), 'image', image['name']] += 1
     return items
@@ -94,7 +96,7 @@ def _delta(items: Counter) -> dict:
 
 def changes(old: dict, new: dict, previous: list[dict], current: list[dict]) -> dict:
     fields = ['text', 'headings', 'annotations', 'boundaries', 'inline_styles',
-              'page_offsets', 'pdf_joins', 'display_moves', 'warnings']
+              'page_offsets', 'pdf_joins', 'display_moves', 'warnings', 'technical_ranges']
     changed = [k for k in fields if old.get(k) != new.get(k)]
     changed_pages, reordered_pages, inventory_errors = [], [], []
     same_size = len(old.get('page_offsets', [])) == len(new.get('page_offsets', []))

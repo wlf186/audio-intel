@@ -39,7 +39,7 @@ def _candidates(text: str, start: int, end: int, numbers: set[int]) -> list[tupl
 
 
 def recover(text: str, headings: list[dict], items: dict, links: dict, anchors: dict,
-            annotations: list[dict]) -> list[tuple[int, int, str]]:
+            annotations: list[dict], printed: set[int]) -> list[tuple[int, int, str]]:
     """Use explicit links first. Infer plain markers only for complete, unique runs."""
     heads = sorted(headings, key=lambda h: h['offset'])
     starts = sorted(items)
@@ -83,10 +83,11 @@ def recover(text: str, headings: list[dict], items: dict, links: dict, anchors: 
             # An unstyled run is evidence for a hint, never enough to remove prose.
             numbered = list(re.finditer(r'(?m)^[ \t]*([1-9][0-9]{0,3})[.)、．]?[ \t]+\S[^\n]*', text[low:limit]))
             if any(int(a[1])+1 == int(b[1]) for a, b in zip(numbered, numbered[1:])):
-                risks.extend((low+m.start(), low+m.end(), 'note_body') for m in numbered)
+                risks.extend((low+m.start(), low+m.end(), 'note_body') for m in numbered
+                             if low+m.start(1) not in printed)
             continue
         values = [text[p:items[p]].strip() for p in rows]
-        matches = [_ROW.fullmatch(value) for value in values]
+        matches = [None if p in printed else _ROW.fullmatch(value) for p, value in zip(rows, values)]
         current = None
         accepted = set()
         local_groups = []
@@ -125,7 +126,7 @@ def recover(text: str, headings: list[dict], items: dict, links: dict, anchors: 
         if len(accepted) == len(rows) and prefix == title:
             body(low, rows[0], heading=True)
         elif any(a and b and int(a[1])+1 == int(b[1]) for a, b in zip(matches, matches[1:])) or accepted:
-            risks.extend((p, items[p], 'note_body') for p in rows if (p, items[p]) not in accepted)
+            risks.extend((p, items[p], 'note_body') for p in rows if p not in printed and (p, items[p]) not in accepted)
 
     corroborated = any(len(runs) == 1 and len(runs[0]) >= 3
                        and all(n == k for k, (n, _) in enumerate(runs[0]))
@@ -137,7 +138,8 @@ def recover(text: str, headings: list[dict], items: dict, links: dict, anchors: 
         labels = [n for n, _ in entries]
         if not labels:
             continue
-        candidates = _candidates(text, *chapters[chapter][0], set(labels))
+        candidates = [entry for entry in _candidates(text, *chapters[chapter][0], set(labels))
+                      if entry[1] not in printed]
         # A lone number needs corroboration from another chapter with a full run.
         if (labels != list(range(1, len(entries)+1)) or [m[0] for m in candidates] != labels
                 or (len(labels) == 1 and not corroborated)):

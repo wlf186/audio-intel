@@ -1,5 +1,11 @@
 # 升级指南
 
+## 开发版声纹复核 / Speaker verification preview
+
+SQLite v32 → v33 只新增可重建的声纹分析缓存列。停服后先按[升级备份范围](#upgrade-backup-scope)备份 SQLite，重建前端并恢复原服务。旧任务和样本音频保持不变。试用时在项目根目录 .env 设置 `AUDIO_INTEL_SPEAKER_VERIFICATION_V2=1` 并重启，移除此项并重启即可恢复原匹配策略。样本质量在下次参与复核后更新。
+
+Back up SQLite while stopped before first startup, rebuild the UI and restore the service. This migration adds a nullable derived cache only. The new matcher defaults off pending calibration. Set the flag above and restart to evaluate new runs. Removing it and restarting restores legacy matching.
+
 <a name="audiobook-upgrade"></a>
 
 ## 从 v0.1.52 升级至 v0.1.53 / Upgrading from v0.1.52 to v0.1.53

@@ -581,15 +581,20 @@ def event_delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, 
 
 
 def public_voiceprint_sample(sample: dict[str, Any]) -> dict[str, Any]:
+    from .verification import cached_analysis, preview
     item = {
         key: value for key, value in sample.items()
-        if key not in {"audio_path", "embedding", "embedding_model", "embedding_error", "name_key"}
+        if key not in {"verification_json", "audio_path", "embedding", "embedding_model", "embedding_error", "name_key"}
     }
+    analysis = cached_analysis(sample)
+    item["matching_status"] = preview(sample, settings.speaker_verification)
+    item["verification_quality"] = analysis.get("quality", "unknown")
     item["tts_eligible"] = bool(
         sample.get("state") == "ready" and sample.get("audio_path") and sample.get("transcript")
     )
     item["embedding_status"] = (
-        "ready" if sample.get("embedding") else "failed" if sample.get("embedding_error") else "pending"
+        "ready" if sample.get("embedding") or analysis.get("vector") else
+        "failed" if sample.get("embedding_error") or analysis.get("signal") == "short" else "pending"
     )
     if sample.get("audio_path"):
         item["audio_url"] = f"/api/v1/voiceprints/samples/{sample['id']}/audio"
@@ -1362,7 +1367,7 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
                 "transcript_guide": {"supported": True, "after_transcription": True},
                 "transcript_optimization": {"topics": {"supported": True, "version": 3, "outline_supported": True, "default": False, "granularity": "main", "input": "transcript", "fusion_enabled": False}, "supported": True, "provider": "openai_chat_completions", "minimum_context": 16384, "output_tokens": 4096, "batching": optimization_batching, "call_budget": optimization_budget.CALL_BUDGET_CAPABILITY, "text_versions": ["original", "optimized", "comparison"], "rewrite_modes": ["polish", "rewrite", "editorial"], "after_transcription": True, "default_rewrite_mode": "rewrite", "summaries": {"version": 2, "automatic_fallback": True, "max_model_calls_per_node": 3, "node_timeout_seconds": 60, "group_sentences": 2, "continuous_script_chars": 50, "word_script_words": 30, "scene_title_chars": 20, "scene_title_words": 10, "retry_missing": True}},
                 "speaker_count": {"min": 1, "max": 15, "default": "auto"},
-                "voiceprint_library": True,
+                "voiceprint_library": True, "voiceprint_version": 2 if settings.speaker_verification else 1,
                 "languages": ASR_LANGUAGES,
                 "default_language": "Auto",
                 "timestamp_precisions": ["segment", "word_or_character"],

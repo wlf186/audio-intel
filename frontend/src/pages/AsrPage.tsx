@@ -1,3 +1,4 @@
+import {VoiceprintAudit,VoiceprintPreview} from '../components/VoiceprintAudit'
 import {GuideActions} from '../components/GuideActions'
 import {useTranscriptGuide,type GuideSection} from '../hooks/useTranscriptGuide'
 import {useCompactWorkspace} from '../hooks/useCompactWorkspace'
@@ -163,6 +164,7 @@ type Props = {
   voiceprintGroupsState: ResourceState
   refreshVoiceprintGroups: () => Promise<void>
   voiceprints: VoiceprintPerson[]
+  voiceprintVersion?: number
   voiceprintsState: ResourceState
   refreshVoiceprints: () => Promise<void>
   refreshPeopleAndHotwords: () => Promise<void>
@@ -170,7 +172,7 @@ type Props = {
   onRevealHandled: (token: number) => void
 }
 
-export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, onManageJobs, jobs, jobDetails, loadJobDetail, onJobSubmitted, onJobResultUpdated, selectedJobId, restoreState, restoreError, restoreSelected, onSelect, gpuAvailable, defaultComputeDevice, maxSpeakers, maxUploadBytes, gainAvailable, denoiseAvailable, gainStrengthCapability, noiseStrengthCapability, videoCapability, followupSupported, guideSupported = false, transcriptExportFormats, audioFormats, asrLanguages = publicAsrLanguages, alignerLanguages = publicAlignerLanguages, asrModels, hotwordLists, hotwordsState, hotwordLimits, voiceprints, voiceprintsState, voiceprintGroups, voiceprintGroupsState, refreshVoiceprintGroups, refreshVoiceprints, refreshPeopleAndHotwords, revealRequest, onRevealHandled }: Props) {
+export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, onManageJobs, jobs, jobDetails, loadJobDetail, onJobSubmitted, onJobResultUpdated, selectedJobId, restoreState, restoreError, restoreSelected, onSelect, gpuAvailable, defaultComputeDevice, maxSpeakers, maxUploadBytes, gainAvailable, denoiseAvailable, gainStrengthCapability, noiseStrengthCapability, videoCapability, followupSupported, guideSupported = false, transcriptExportFormats, audioFormats, asrLanguages = publicAsrLanguages, alignerLanguages = publicAlignerLanguages, asrModels, hotwordLists, hotwordsState, hotwordLimits, voiceprints, voiceprintsState, voiceprintVersion, voiceprintGroups, voiceprintGroupsState, refreshVoiceprintGroups, refreshVoiceprints, refreshPeopleAndHotwords, revealRequest, onRevealHandled }: Props) {
   const { t, i18n } = useTranslation()
   const [view, setView] = useState<'create'|'video'|'results'>(()=>readAsrSession().view)
   const compact=useCompactWorkspace()
@@ -239,6 +241,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const setFile=(next:File|undefined)=>{if(isVideoTab){setVideoFile(next);if(!resume)setVideoRoi(undefined)}else setAudioFile(next)}
   const formats=isVideoTab?videoCapability?.formats:audioFormats
   const uploadLimit=isVideoTab?videoCapability?.max_upload_bytes:maxUploadBytes
+  const [auditId,setAuditId]=useState<string>()
   const [groupsOpen,setGroupsOpen]=useState(false)
   const [groupSelectionWarning,setGroupSelectionWarning]=useState(false)
   const strengthDefaults={speech:gainStrengthCapability?.default??1,noise:noiseStrengthCapability?.default??.5}
@@ -348,6 +351,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const playbackUrl=enhancedPlayback&&enhancedAudio?enhancedAudio:result?.playback_url||selected?.source_url||(selected?sourceUrl(selected.id):undefined)
   useReaderBookmark(selectedSummary?`${selectedSummary.id}:segments`:'',segmentList,{active:!overview&&(view==='results'&&!videoReading||view==='results'&&!result?.video),ready:Boolean(result)&&query===deferredQuery,visibleCount:visibleSegmentCount,query:deferredQuery.trim().toLocaleLowerCase(),speakerFilter})
   const speakerById = useMemo(() => new Map((result?.speakers || []).map((speaker) => [speaker.id, speaker])), [result?.speakers])
+  const verification = renameSpeaker && speakerById.get(renameSpeaker.id)?.verification
   const alignmentDowngraded = Boolean(selected?.request.language === 'Auto' && selected.request.align === true && result?.timestamp_precision === 'segment' && result.language && !alignerLanguages.includes(result.language))
   const duration = result?.duration || 0
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase()
@@ -749,6 +753,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   }
 
   const segmentTools=(<div className="transcript-tools">
+              {selected&&result?.voiceprint_library?.enabled&&<button className="icon-button audit-trigger" title={t('audit.title')} aria-label={t('audit.title')} onClick={()=>setAuditId(selected.id)}><Layers size={18}/></button>}
               <Search size={18} />
               <input value={query} onChange={(event) => {resetSegmentFilter(event.target.value,speakerFilter);setQuery(event.target.value)}} placeholder={t('optimization.searchOriginal')} />
               <select aria-label={t('asr.results.filterSpeaker')} value={speakerFilter} onChange={(event) => changeSpeakerFilter(event.target.value)}>
@@ -858,7 +863,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           <h2>{t('asr.processingOptions')}</h2>
           <SettingToggleRow id="asr-voiceprints" label={t('asr.voiceprints.label')} description={t('asr.voiceprints.description')} checked={useVoiceprints} onChange={checked=>updatePreference('useVoiceprints',checked)} help={t('asr.voiceprints.help')} helpLabel={t('asr.voiceprints.label')}>
             {useVoiceprints?<><span className="voiceprint-scope-summary">{scopeLabel}</span>
-              <button type="button" className="button voiceprint-scope-button" aria-label={t('voiceprintGroups.scopeButton')} onClick={()=>setGroupsOpen(true)}><Layers size={16}/>{t('workspaceUx.changeScope')}</button>
+              <button type="button" className="button voiceprint-scope-button" aria-label={t('voiceprintGroups.scopeButton')} onClick={()=>{setGroupsOpen(true);void refreshVoiceprints().catch(()=>{})}}><Layers size={16}/>{t('workspaceUx.changeScope')}</button>
             </>:null}
           </SettingToggleRow>
           <SettingToggleRow id="asr-acceleration" label={t('asr.acceleration')} description={t('asr.accelerationDescription')} checked={accelerateSingleTask} onChange={checked=>updatePreference('accelerateSingleTask',checked)} help={t('asr.accelerationHelp')}/>
@@ -1124,6 +1129,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
         <Modal title={t('asr.rename.title')} closeLabel={t('asr.rename.close')} onClose={() => {if(!renameBusy)setRenameSpeaker(undefined)}}>
           {renameError?<p className="error" role="alert">{renameError}</p>:null}
           <p>{t('asr.rename.help',{name:renameSpeaker.label})}</p>
+          {verification ? <p>{t(`verification.reason.${verification.reason}`)}{verification.clips>0&&<> · {t(verification.enhanced ? "verification.dual" : "verification.original",{count:verification.clips})}</>}</p> : null}
           <p>{t('asr.rename.mergeHelp')}</p>
           <ResourceStatePanel state={voiceprintsState} loadingLabel={t('voiceprints.loadingPeople')} errorLabel={t('voiceprints.loadFailed')} retry={() => void refreshVoiceprints().catch(() => {})} />
           <label>
@@ -1161,9 +1167,12 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
           </button>
         </Modal>
       ) : null}
+      {selected&&auditId===selected.id&&<VoiceprintAudit job={selected} onClose={()=>setAuditId(undefined)}/>}
       {groupsOpen?<Modal title={t('voiceprintGroups.scopeTitle')} closeLabel={t('common.actions.cancel')} onClose={()=>setGroupsOpen(false)}>
         <p>{t('voiceprintGroups.scopeHelp')}</p>
         <VoiceprintScope groups={voiceprintGroups} state={voiceprintGroupsState} mode={preferences.voiceprintGroupMode} ids={preferences.voiceprintGroupIds} refresh={refreshVoiceprintGroups} onChange={(mode,ids)=>{setGroupSelectionWarning(false);setPreferences(current=>{const next={...current,voiceprintGroupMode:mode,voiceprintGroupIds:ids};saveAsrPreferences(next);return next})}}/>
+        <ResourceStatePanel state={voiceprintsState} loadingLabel={t('voiceprints.loadingPeople')} errorLabel={t('voiceprints.loadFailed')} retry={()=>void refreshVoiceprints().catch(()=>{})}/>
+        {voiceprintsState==='ready'&&voiceprintGroupsState==='ready'&&<VoiceprintPreview people={voiceprints} groups={voiceprintGroups} scope={scopeGroups} version={voiceprintVersion}/>}
         {groupSelectionWarning?<p className="notice" role="status">{t('voiceprintGroups.staleSelection')}</p>:null}
         {groupSelectionIssue?<p className="error" role="alert">{groupSelectionIssue}</p>:null}
         <div className="modal-actions"><button className="primary" onClick={()=>setGroupsOpen(false)}>{t('common.actions.done')}</button></div>

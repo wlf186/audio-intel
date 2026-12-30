@@ -293,7 +293,10 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
 def format_transcript(result: dict[str, Any], format: str) -> str:
     segments = result.get("segments", [])
     if format == "json":
-        return json.dumps({key: value for key, value in result.items() if key != "artifacts"}, ensure_ascii=False, indent=2)
+        payload = {key: value for key, value in result.items() if key != "artifacts"}
+        if isinstance(payload.get("voiceprint_library"), dict):
+            payload["voiceprint_library"] = {k: v for k, v in payload["voiceprint_library"].items() if k != "coverage"}
+        return json.dumps(payload, ensure_ascii=False, indent=2)
     if format == "txt":
         from .transcript import group_insight_lines
         lines = [result['review_notice']] if result.get('review_notice') else []

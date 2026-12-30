@@ -33,6 +33,7 @@ def _chunk_input() -> str:
 @dataclass(frozen=True)
 class Settings:
     asr_chunk_input: str = _chunk_input()
+    speaker_verification: bool = os.getenv("AUDIO_INTEL_SPEAKER_VERIFICATION_V2") == "1"
     root: Path = ROOT
     data_dir: Path = _path("AUDIO_INTEL_DATA_DIR", "data")
     temp_dir: Path = _path("AUDIO_INTEL_TEMP_DIR", "tmp")

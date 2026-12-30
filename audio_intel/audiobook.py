@@ -11,13 +11,14 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from functools import cached_property, lru_cache
 from html import escape
+from operator import itemgetter
 from pathlib import Path
 from urllib.parse import quote
 
 from .ui_theme import stylesheet
 from .document_download import Sink, compact_mp3
 from .book_art import Artwork, artwork, snapshot_images
-from .document_narration import KINDS, PREVIOUS_DEFAULT_KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges
+from .document_narration import KINDS, PREVIOUS_DEFAULT_KINDS, SCRIPT_DIGITS, NarrationOptions, skipped_ranges, spoken_slice
 from .tts_text import legacy_split_text, split_text
 
 ASSETS = Path(__file__).parent / 'assets' / 'audiobook'
@@ -103,7 +104,7 @@ def heading_extent(text, at, title):
 
 def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(), images=(), annotations=(), anchors=(),
                 image_text=(), note_links=(), display_moves=(), reflow=False, note_destinations=(), breaks=(), verified_titles=None,
-                pdf_joins=()):
+                pdf_joins=(), technical_ranges=()):
     """Walk source code points in order, ignoring only omitted text and whitespace."""
     cursor = 0
     ranges = []
@@ -121,7 +122,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
                         not (offset+cursor in scripts and text[cursor] == char.translate(SCRIPT_SOURCE))):
                     return marked_text(text, offset, [], [], rate, skipped, notes, headings, images, annotations, anchors,
                                        image_text, note_links, display_moves, reflow, note_destinations, breaks, verified_titles,
-                                       pdf_joins)
+                                       pdf_joins, technical_ranges)
                 if ranges and ranges[-1][2] == start and not omitted:
                     ranges[-1][1] = cursor + 1
                 else:
@@ -167,6 +168,14 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             ref_ends.add(end-offset)
     moved = defaultdict(list)
     removed = []
+    first = bisect_right(technical_ranges, offset, key=itemgetter(1))
+    for i in range(first, len(technical_ranges)):
+        start, end = technical_ranges[i]
+        if start >= offset+len(text):
+            break
+        block = max(0, start-offset), min(len(text), end-offset)
+        removed.append(block)
+        cuts.update(block)
     keep_breaks = set()
     for item in display_moves:
         start, end, at = (item[key]-offset for key in ('start', 'end', 'destination'))
@@ -196,7 +205,7 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         return ''.join(f'\n<span class="book-{kind}">{escape(value)}</span>\n' for kind, value in moved[at])
     cue = 0
     figure = 0
-    figure_cues = {}
+    hidden_cues = {}
     visible_cues = set()
     active = Counter()
     closing = note_end = note_tag = None
@@ -237,8 +246,9 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
         if at_cue:
             _,_,start,end = ranges[cue]
             timing = f'tabindex="-1" data-at="{start/rate:.6f}" data-end="{end/rate:.6f}"'
-            if hidden:
-                figure_cues.setdefault(start, (len(parts), timing, covered[figure][2]))
+            if hidden or (technical_ranges and a in removed):
+                # An explicit narration override can make an entire hidden line audible.
+                hidden_cues.setdefault(start, (len(parts), timing, covered[figure][2] if hidden else None))
             elif value.strip():
                 visible_cues.add(start)
                 value = f'<span {timing}>{value}</span>'
@@ -258,8 +268,12 @@ def marked_text(text, offset, chunks, times, rate, skipped, notes=(), headings=(
             closing = None
     parts.append(IMAGE_MARK * markers[len(text)])
     parts.append(moved_markup(len(text)))
-    for start, (part, timing, identifier) in figure_cues.items():
-        if start not in visible_cues:
+    for start, (part, timing, identifier) in hidden_cues.items():
+        if start in visible_cues:
+            continue
+        if identifier is None:
+            parts[part] = f'<span class="book-technical-cue" {timing} aria-label="技术标记朗读位置"></span>'
+        else:
             parts[part] = (f'<span class="book-image-cue" {timing} data-picture="{identifier}" '
                            f'aria-label="原图朗读位置"></span>')
     return ''.join(parts)
@@ -332,6 +346,7 @@ class Book:
         options = self.manifest.get('narration_options')
         if options:
             options = NarrationOptions.model_validate({'skip_kinds': PREVIOUS_DEFAULT_KINDS, **options})
+        self.technical_ranges = self.manifest.get('technical_ranges', [])
         self.skips = OmittedRanges(skipped_ranges(self.manifest, options) if options else [])
         self.headings = self.manifest.get('headings', [])
         annotations = self.manifest.get('annotations', [])
@@ -384,6 +399,7 @@ class Book:
         self.language = self.manifest.get('source_language') or source_language(self.text)
         self.page_offsets = (self.manifest.get('page_offsets') or
                              (recovered.get('page_offsets', []) if isinstance(recovered, dict) else []))
+        self.note_starts = {a['start'] for a in annotations if a['kind'] == 'note_body'}
         self.note_links = [(a['start'], a['end'], a['target_start'], a['target_end']) for a in annotations
                            if type(a.get('target_start')) is int and type(a.get('target_end')) is int
                            and 0 <= a['target_start'] < a['target_end'] <= len(self.text)]
@@ -536,7 +552,7 @@ class Book:
                 image_text.extend((a, b, 'book-cover') for a, b in self.images[cover.placement].get('text_ranges', []))
             links = [(a,b,c,d) for a,b,c,d in note_links if low <= a < b <= high]
             anchors.extend((c, f'note-{c}') for c in {c for _,_,c,_ in note_links if low <= c < high}
-                           if not any(a == c and k == 'note_body' for a,_,k in self.annotations))
+                           if c not in self.note_starts)
             body = marked_text(text,low,chunks,times,s.get('sample_rate', 1),self.skips,(),heads,
                                [image['offset']-low for image in images],
                                [(a,b,k) for a,b,k in self.annotations if low < b and a < high], anchors, image_text,
@@ -544,16 +560,19 @@ class Book:
                                reflow=self.is_pdf, verified_titles=verified,
                                breaks={p-low for p in breaks[bisect_right(breaks, low):bisect_right(breaks, high)]},
                                pdf_joins={p-low for p in joins[bisect_right(joins, low):bisect_right(joins, high)]},
-                               note_destinations={c for _,_,c,_ in self.note_links if low <= c < high})
+                               note_destinations={c for _,_,c,_ in self.note_links if low <= c < high},
+                               technical_ranges=self.technical_ranges)
             for _,_,c,d in links:
                 if c not in external_notes and not any(a <= c < b for a,b in published):
+                    excerpt = spoken_slice(self.text, c, d, self.technical_ranges, reflow=False) if self.technical_ranges else self.text[c:d]
                     body += (f'<details class="note" id="note-{c}"><summary>{localize("原书注释",locale)}</summary>'
-                             f'{escape(self.text[c:d])}</details>')
+                             f'{escape(excerpt)}</details>')
                     external_notes.add(c)
             if locale == 'en':
                 body = body.replace('<summary>原书注释</summary>', '<summary>Source note</summary>')
                 body = body.replace('aria-label="原书注释"', 'aria-label="Source note"')
                 body = body.replace('aria-label="原图朗读位置"', 'aria-label="Narration in illustration"')
+                body = body.replace('aria-label="技术标记朗读位置"', 'aria-label="Narration of hidden text"')
             if chapter_heading:
                 tag = 'h1' if single else 'h2'
                 original = f'<h3 id="h{low}-{len(heads)-1}">'

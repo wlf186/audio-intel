@@ -325,6 +325,7 @@ class AsrCapability(PublicModel):
     diarization: str
     speaker_count: SpeakerCountCapability
     voiceprint_library: bool
+    voiceprint_version: int = 1
     voiceprint_group_selection: bool = True
     transcript_export: dict[str, Any] = Field(default_factory=lambda: {"formats": ["html", "docx", "json", "txt", "srt", "vtt"], "redact_default": True, "max_replacements": 100})
     languages: list[str]
@@ -562,7 +563,14 @@ class VoiceprintMatch(PublicModel):
     score: float
 
 
+class SpeakerVerification(PublicModel):
+    reason: str
+    clips: int
+    enhanced: bool
+
+
 class SpeakerResponse(PublicModel):
+    verification: SpeakerVerification | None = None
     id: str
     label: str
     name: str | None = Field(None, description="任务内当前姓名；历史结果可能缺失 / Active task-local name; may be absent in historical results")
@@ -682,7 +690,34 @@ class VideoAnalysisResponse(PublicModel):
     scene_detection: SceneDetectionSettings | None = Field(None, description='当前自动检测参数；历史缺失表示未记录 / Applied detection settings; absent in legacy results')
 
 
+class VoiceprintExclusion(PublicModel):
+    person: str
+    note: str | None = None
+    sample: str | None = None
+    reason: str
+
+
+class VoiceprintCoverage(PublicModel):
+    total_samples: int
+    indexed_people: int
+    excluded: list[VoiceprintExclusion]
+    reason_counts: dict[str, int]
+
+
+class VoiceprintDiagnostics(PublicModel):
+    enabled: bool | None = None
+    status: str | None = None
+    skipped_samples: int | None = None
+    matched_speakers: int | None = None
+    missing_person_ids: list[str] | None = None
+    version: int | None = None
+    selected_people: int | None = None
+    indexed_samples: int | None = None
+    coverage: VoiceprintCoverage | None = None
+
+
 class JobResultResponse(PublicModel):
+    voiceprint_library: VoiceprintDiagnostics | None = None
     audio_enhancement: AsrEnhancementResult | None = Field(None, description="本地 ASR 增强的实际状态；历史缺失不表示已增强 / Actual local ASR enhancement state; absence does not imply processing")
     video: VideoAnalysisResponse | None = Field(None, description="视频画面与原始自动分段快照 / Video sections and original automatic-section snapshot")
     playback_url: str | None = Field(None, description="与 ASR 时间戳一致的受保护 PCM WAV 播放地址；历史任务可能缺失 / Protected PCM WAV playback matching the ASR timeline; may be absent in historical jobs")
@@ -868,6 +903,8 @@ class VoiceListResponse(PublicModel):
 
 
 class VoiceprintSampleResponse(PublicModel):
+    matching_status: Literal["unknown", "usable", "duration", "speech", "embedding", "unavailable"] = "unknown"
+    verification_quality: str = "unknown"
     audio_revision: str = "0"
     trim_offset_seconds: float = 0
     name: str = Field(description="持久化样本名称，同一人员内规范化后唯一 / Persistent sample name; normalized names are unique within each person")

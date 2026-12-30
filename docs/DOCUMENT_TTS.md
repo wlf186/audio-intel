@@ -18,11 +18,21 @@ PDF v10, download selection and original cover support are available from v0.1.5
 
 ## EPUB 注释识别与提示 / EPUB notes and hints
 
-EPUB 解析 v8 可以识别带链接的星号脚注和分章排列的书末注释。部分电子书把引用上标转成了普通数字。解析器会核对章节、句末位置和整组编号，匹配有歧义时保留朗读。默认跳过确认的引用、注释及对应的辅助标题。「朗读处理」可分别恢复引用标记和脚注正文。全选可朗读分段时，整段跳过的注释随整本阅读和 HTML 作为只读内容保留。单章 HTML 会附带该章引用的注释。
+EPUB 解析 v9 沿用对带链接的星号脚注、分章尾注和普通数字注号的识别。部分转换工具把链接目标写进了正文，例如 `1 (endnotes.xhtml#ch01-en1)`。解析器会核对章节、注号、目标和回链，只有能唯一配对时才恢复跳转。缺少回链、编号冲突或有多个候选时保留朗读。
+
+连续阅读和 HTML 只显示可点击的注号，查看注释后可返回引用位置。索引保留词条和原有页码，隐藏本地定位路径。与可见邮箱相同的重复 `mailto:` 目标、译本说明中独占一行的 SHA-256 校验值也会隐藏。原文模式始终保留完整字符串。
+
+默认跳过确认的注号、注释正文及对应的辅助标题。「朗读处理」可分别恢复引用标记和脚注正文。开启「跳过辅助文本」时，即使恢复朗读注释或索引，也会略过上述路径、重复链接和校验值。关闭此开关或使用命令行 `--no-skip` 可恢复朗读这些字符串。API 指定的范围覆盖仍优先。全选可朗读分段时，整段跳过的注释和索引随整本阅读和 HTML 作为只读内容保留。单章 HTML 会附带该章引用的注释。
 
 「提取提示」默认收起。所选分段中仍可能朗读的疑似引用达到 5 处，或疑似注释正文达到 500 字符时，每类显示一条提示。点「查看示例」可定位原文，也可以直接合成。主动保留、手动跳过或未选中的部分不计入。已有导入可在「朗读处理」中重新分析，原有任务、重试和音频保持不变。
 
-EPUB v8 checks linked footnotes and chapter numbering before skipping plain citation digits. Ambiguous numbers remain audible. A full selection retains skipped note sections for reading. Reanalysis affects future submissions only. The optional hints never block submission.
+EPUB v9 checks chapter numbers, note labels and reciprocal printed destinations before linking a citation to a single endnote or footnote. Ambiguous markers remain audible. Continuous reading and HTML show a clickable label with a return link. They hide verified local index paths, duplicate mail links and standalone SHA-256 lines in production notes. The original view preserves every character.
+
+With `skip_enabled` on, those strings stay silent even when you choose to read notes or the index. Turn off auxiliary skipping or pass `--no-skip` to hear them. Explicit range overrides take precedence. Selecting all playable sections keeps skipped notes and indexes available for reading. Reanalysis only affects new submissions. Hints never block submission.
+
+预览返回 `has_technical_ranges`。`GET /api/v1/tts/document-imports/{identifier}/text` 的 `technical_ranges` 列出与当前窗口相交的范围，每项为从原文起点算起的 Unicode 码点区间 `[start, end)`。注号的 `target_start` 和 `target_end` 使用同一坐标。旧响应缺少这些字段时按无额外范围处理。
+
+Preview exposes `has_technical_ranges`. The text endpoint returns the intersecting `technical_ranges` as absolute, zero-based Unicode code-point pairs `[start, end)`, using the same offsets as `target_start` and `target_end` on linked annotations. Older responses can omit these fields.
 
 `POST /api/v1/tts/document-imports/{identifier}/preview` 的 `note_risks` 数组按分段和类别提供计数。客户端仅汇总已选 `section_id`，对 `note_reference` 累加 `count`，对 `note_body` 累加 `chars`。每组的 `offset` 是首个示例在全文中的 Unicode 码点偏移，从 0 开始。旧服务未提供时按空数组处理。命令行预览默认汇总全部可朗读分段。
 

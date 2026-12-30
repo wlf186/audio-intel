@@ -669,6 +669,7 @@ export function VoiceprintsPage({
                           t('voiceprints.extracting')}
                       </p>
                       <small>
+                        {sample.verification_quality ? <span>{t(`verification.quality.${sample.verification_quality}`)} · </span> : null}
                         {sample.language} · CAM++{' '}
                         {sample.embedding_status === 'ready'
                           ? t('voiceprints.embedding.ready')

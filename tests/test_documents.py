@@ -988,7 +988,7 @@ def test_v10_migration_preserves_historical_jobs_and_queue(tmp_path, monkeypatch
         connection.execute('UPDATE schema_meta SET version=10')
     db.init_db()
     with db.connect() as connection:
-        assert connection.execute('SELECT version FROM schema_meta').fetchone()[0] == 32
+        assert connection.execute('SELECT version FROM schema_meta').fetchone()[0] == 33
         assert tuple(connection.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()) == before
         assert tuple(connection.execute('SELECT * FROM queue_sequence').fetchone()) == sequence
         assert not connection.execute('PRAGMA foreign_key_check').fetchall()
@@ -1169,18 +1169,29 @@ def _flattened_epub(prose, notes, appendix=""):
     return data.getvalue()
 
 
-def test_flattened_epub_export_and_preview(document_client):
+@pytest.mark.parametrize('printed', [False, True])
+def test_flattened_epub_export_and_preview(document_client, printed):
     from audio_intel import db
     from audio_intel.worker import JobContext
     import tts.pipeline as pipeline
 
     client, config = document_client
-    data = _flattened_epub(
-        '前言。1这里有数据。2 人类研究。3 个性化服务。1年。2人。3 元。1.5%。2+3。3月。'
-        '公式 mc<sup>2</sup><sup class="fnref"><a href="#f">*</a></sup>',
-        ['1 启程', '1 来源甲', '2 来源乙', '3 来源丙'],
-        '<h1>脚注</h1><p id="f">* 星号内容</p>'
-    )
+    if printed:
+        data = _flattened_epub(
+            '前言。1 (endnotes.xhtml#ch01-en1)这里有数据。2 (notes.html#ch01-en2) 人类研究。'
+            '3（endnotes.xhtml#ch01-en3） 个性化服务。1年。2人。3 元。1.5%。2+3。3月。'
+            '公式 mc<sup>2</sup>。1 (#ch01fn1)</p><p>I (#ch01-fn1) . 星号内容',
+            [], '<h2>第 1 章 启程</h2><p>1 (ch01.xhtml#ch01en1) . 来源甲</p>'
+            '<p>2 (ch01.xhtml#ch01en2). 来源乙</p><p>3. (ch01.xhtml#ch01en3) 来源丙</p>'
+            '<h1>附录</h1><p>保留附录。</p>'
+        )
+    else:
+        data = _flattened_epub(
+            '前言。1这里有数据。2 人类研究。3 个性化服务。1年。2人。3 元。1.5%。2+3。3月。'
+            '公式 mc<sup>2</sup><sup class="fnref"><a href="#f">*</a></sup>',
+            ['1 启程', '1 来源甲', '2 来源乙', '3 来源丙'],
+            '<h1>脚注</h1><p id="f">* 星号内容</p>'
+        )
     response = client.post('/api/v1/tts/document-imports', headers={'Idempotency-Key':uuid.uuid4().hex},
                            files={'file':('test.epub', data, 'application/epub+zip')})
     assert response.status_code == 202, response.text
@@ -1193,16 +1204,32 @@ def test_flattened_epub_export_and_preview(document_client):
         assert state['state'] != 'failed', state
         time.sleep(.05)
     preview = client.post(url+'/preview', json={}).json()
-    assert preview['extraction_version'] == 8 and not preview['note_risks']
+    assert preview['extraction_version'] == 9 and not preview['note_risks']
+    assert preview['has_technical_ranges'] == printed
     assert preview['annotation_counts']['note_reference'] == preview['annotation_counts']['note_body'] == 4
-    assert [s['speakable'] for s in preview['sections']] == [True, False, False]
+    assert [s['speakable'] for s in preview['sections']] == [True, False, printed]
+    if printed:
+        window = client.get(url+'/text', params={'start':0,'limit':4000,'semantic':True}).json()
+        assert len(window['technical_ranges']) == 8
+        assert all(window['text'][lo:hi].strip().startswith(('(', '（')) for lo,hi in window['technical_ranges'])
+        ref = next(a for a in window['annotations'] if a['kind'] == 'note_reference')
+        assert '来源甲' in window['text'][ref['target_start']:ref['target_end']]
+        partial = client.get(url+'/text', params={'start':window['technical_ranges'][0][0]+2,'limit':2}).json()
+        assert partial['technical_ranges'] == window['technical_ranges'][:1]
     restored = client.post(url+'/preview', json={'narration_options':{'skip_enabled':False}}).json()
     assert all(s['speakable'] for s in restored['sections'])
-    assert 'note_risks' in client.get('/openapi.json').json()['components']['schemas']['DocumentPreview']['properties']
+    schemas = client.get('/openapi.json').json()['components']['schemas']
+    assert {'note_risks', 'has_technical_ranges'} <= schemas['DocumentPreview']['properties'].keys()
+    assert 'technical_ranges' in schemas['DocumentText']['properties']
     section = preview['sections'][0]['id']
-    job, _ = submit_document(client, identifier, preview, section_ids=[section])
+    playable = [s['id'] for s in preview['sections'] if s['speakable']]
+    job, _ = submit_document(client, identifier, preview, section_ids=playable)
     manifest = json.loads((config.jobs_dir/job['id']/'input/document.json').read_bytes())
+    if printed:
+        assert manifest['technical_ranges'] == window['technical_ranges']
+        assert [s['title'] for s in manifest['read_only_sections']] == ['注释']
     spoken = ''.join(c['text'] for c in manifest['plans'][section])
+    assert not any(v in spoken for v in ('.xhtml', '#ch', '来源甲', '星号内容'))
     assert '前言。这里有数据。' in spoken and '*' not in spoken
     assert '1年。2人。3 元。1.5%。2+3。3月。' in spoken and 'mc2' in spoken
     result = pipeline.process_job(JobContext(db.get_job(job['id']), 'test'))
@@ -1213,6 +1240,9 @@ def test_flattened_epub_export_and_preview(document_client):
         html = client.get(download, params=params)
         assert html.status_code == 200
         assert html.text.count('来源甲') == html.text.count('星号内容') == 1
+        if printed:
+            assert not any(v in html.text for v in ('endnotes.xhtml#', 'notes.html#', 'ch01.xhtml#', '(#ch01'))
+            assert 'data-at=' in html.text
         for item in manifest['annotations']:
             if item['kind'] == 'note_reference':
                 dest = item['target_start']
@@ -1254,3 +1284,94 @@ def test_epub_hints_respect_splits_and_overrides(tmp_path):
     hints = preview_note_risks(doc, preview(doc, 'length', 1000, 100))
     assert len(hints) >= 2 and sum(r['chars'] for r in hints) == 1604
     assert not preview_note_risks(doc, preview(doc, 'auto', 1000, 100, NarrationOptions(skip_enabled=False)))
+
+
+def test_printed_epub_metadata_and_reading_modes(tmp_path):
+    from audio_intel.document_narration import NarrationOptions, skipped_ranges, spoken_slice, preview
+
+    digest = 'd' * 64
+    path = tmp_path/'converted.epub'
+    path.write_bytes(_flattened_epub(
+        '示例 SHA-256：' + digest + '。示例 (ch03.xhtml#page_123) 不能删。'
+        'a@lab.org (mailto:b@lab.org) 联系 help@lab.org (mailto:help@lab.org)。'
+        '普通链接 (mailto:person@lab.org) 和数字 24 1。',
+        [], '<h1>译本说明</h1><p>源版本 SHA-256：' + digest + '</p><p>普通说明</p>'
+        '<h1>后记</h1><p>尾声。1 (endnotes.xhtml#ch00-en1)</p>'
+        '<h1>尾注</h1><h2>后记与附录</h2><p>1 (afterword.xhtml#ch00en1) . 资料</p>'
+        '<h1>索引</h1>' + ''.join(f'<p>Entry {i}, {i} (ch03.xhtml#page_{i})</p>' for i in range(8))
+        + '<p>另见 (index01.xhtml#idx1_447)</p>'
+    ))
+    doc = extract(path, 500000, 1000000)
+    text = doc['text']
+
+    def speech(options):
+        return spoken_slice(text, 0, len(text), skipped_ranges(doc, options), reflow=False)
+
+    assert speech(NarrationOptions(skip_enabled=False)) == text.strip()
+    plain = speech(NarrationOptions())
+    assert plain.count(digest) == 1 and '源版本' not in plain and '普通说明' in plain
+    assert 'help@lab.org' in plain and '(mailto:help' not in plain
+    assert '(mailto:b@lab.org)' in plain and '(mailto:person@lab.org)' in plain
+    assert '示例 (ch03.xhtml#page_123)' in plain and '24 1' in plain
+    assert '资料' not in plain and 'Entry 1' not in plain and 'endnotes.xhtml' not in plain
+    with_notes = speech(NarrationOptions(skip_kinds=[]))
+    assert '尾声。1' in with_notes and '1. 资料' in with_notes and 'afterword.xhtml' not in with_notes
+    assert 'Entry 1, 1' in with_notes and '另见' in with_notes and 'idx1_447' not in with_notes
+    assert with_notes.count('#page_') == 1
+    start = text.index('源版本')
+    options = NarrationOptions(analysis_revision=doc['analysis_revision'], overrides=[
+        {'start':start,'end':start+len('源版本 SHA-256：')+64,'action':'speak'}])
+    assert speech(options).count(digest) == 2
+    assert preview(doc, 'auto', 1000, 100)['annotation_counts']['note_reference'] == 1
+
+
+def test_epub_literal_examples_and_conflicting_styled_notes(tmp_path):
+    from audio_intel.document_narration import NarrationOptions, skipped_ranges, spoken_slice
+
+    path = tmp_path/'examples.epub'
+    path.write_bytes(_flattened_epub(
+        '<code>a@lab.org (mailto:a@lab.org)</code>。<samp>1 (endnotes.xhtml#ch01-en1)</samp>'
+        '例。2 (endnotes.xhtml#ch01-en2)',
+        ['1 章名', '1 (ch01.xhtml#ch01en1) . 示例', '2 (ch02.xhtml#ch01en2) . 章号冲突'],
+        '<h1>译本说明</h1><p><code>SHA-256: ' + 'd'*64 + '</code></p>'
+    ))
+    doc = extract(path, 500000, 1000000)
+    assert not doc.get('technical_ranges')
+    assert not any(a['kind'].startswith('note_') for a in doc['annotations'])
+    text = doc['text']
+    assert spoken_slice(text, 0, len(text), skipped_ranges(doc, NarrationOptions()), reflow=False) == text.strip()
+
+
+@pytest.mark.parametrize('prose,entry', [
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '2 (ch01.xhtml#ch01en2) . 另一条'),
+    ('甲。1 (endnotes.xhtml#ch02-en1)', '1 (ch02.xhtml#ch02en1) . 其他章'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '1 (ch02.xhtml#ch01en1) . 章号冲突'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01-en1) . 反向目标错误'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1) . 重复</p><p>1 (ch01.xhtml#ch01en1) . 条目'),
+    ('甲。1 (endnotes.xhtml#ch01-en1) 乙。1 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1) . 重复引用'),
+    ('甲。2 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1) . 编号冲突'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '参见 1 (ch01.xhtml#ch01en1) . 正文'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1)'),
+    ('甲。1 (endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1) . 注释<br/>后面另有正文。'),
+    ('甲。1 (https://example.com/endnotes.xhtml#ch01-en1)', '1 (ch01.xhtml#ch01en1) . 外链'),
+    ('甲。IV (#ch01fn4)</p><p>III (#ch01-fn4) . 示例', '附带材料'),
+])
+def test_printed_epub_rejects_uncertain_pairs(tmp_path, prose, entry):
+    path = tmp_path/'ambiguous.epub'
+    path.write_bytes(_flattened_epub(prose, [], f'<p>{entry}</p>'))
+    doc = extract(path, 500000, 1000000)
+    assert not doc.get('technical_ranges')
+    assert not any(a['kind'].startswith('note_') for a in doc['annotations'])
+
+
+def test_unpaired_printed_epub_hints(tmp_path):
+    from audio_intel.document_narration import NarrationOptions, preview, preview_note_risks
+    path = tmp_path/'unpaired.epub'
+    path.write_bytes(_flattened_epub(''.join(f'正文。{n} (endnotes.xhtml#ch01-en{n})' for n in range(1,7)),
+                                     [], '<p>1 (ch01.xhtml#ch01en1) . 正常条目</p><p>保留说明。</p>'))
+    doc = extract(path, 500000, 1000000)
+    v = preview(doc, 'auto', 1000, 100)
+    risk, = preview_note_risks(doc, v)
+    assert risk['count'] == 5 and doc['text'][risk['offset']] == '2'
+    assert v['sections'][1]['speakable']
+    assert not preview_note_risks(doc, preview(doc, 'auto', 1000, 100, NarrationOptions(skip_kinds=['note_body'])))

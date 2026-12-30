@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "models": [{
+    "name": "ERes2NetV2",
+    "targets": ["speaker_lab"],
+    "repository": "iic/speech_eres2netv2_sv_zh-cn_16k-common",
+    "provider": "modelscope",
+    "revision": "v1.0.2",
+    "required_files": ["pretrained_eres2netv2.ckpt"],
+    "sha256": {"pretrained_eres2netv2.ckpt": "0eb4057106b2573dd7b132cf0c36273ab29afd192c1610f80baa9c556dbb963c"},
+    "device": "CPU FP32",
+    "license": "Apache-2.0",
+    "license_url": "https://modelscope.cn/models/iic/speech_eres2netv2_sv_zh-cn_16k-common/files?v=v1.0.2"
+  }]
+}

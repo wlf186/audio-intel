@@ -20,8 +20,8 @@ article :is(.book-bibliography,.book-book_index){font-size:.92em}
 [data-at]{cursor:pointer}
 [data-at].active{background:var(--reader-mark);box-shadow:-3px 0 var(--green);border-radius:2px}
 [data-at].picked{outline:1px dashed var(--green)}
-.book-image-cue:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.book-image-cue:focus::before{content:attr(aria-label);display:inline-block;padding:.15em .55em;color:var(--green)}
+:is(.book-image-cue,.book-technical-cue):not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+:is(.book-image-cue,.book-technical-cue):focus::before{content:attr(aria-label);display:inline-block;padding:.15em .55em;color:var(--green)}
 button,select,input{font:inherit;color:inherit}
 button,select{cursor:pointer;border:0;background:var(--reader-paper);min-height:44px;padding:0 10px}
 button:hover,nav a:hover{text-decoration:underline}
@@ -120,7 +120,7 @@ dialog form{float:right}
 ::highlight(book-match){background:var(--reader-mark);color:var(--ink);text-decoration:underline}
 @media print{
   :root{scroll-padding:0}
-  header,nav,footer,dialog,.skip-player,.chapter,.note-return,.book-image-cue{display:none!important}
+  header,nav,footer,dialog,.skip-player,.chapter,.note-return,.book-image-cue,.book-technical-cue{display:none!important}
   main{width:auto;margin:0;padding:0}
   main section{break-inside:auto;margin-top:18pt}
   .image-zoom{display:block}
@@ -129,3 +129,7 @@ dialog form{float:right}
 }
 #close-toc{float:inline-end}
 @media(min-width:1200px){#close-toc{display:none}}
+@media screen and (max-width:600px),screen and (pointer:coarse){
+ article .note-link{display:inline-flex;min-width:44px;min-height:44px;align-items:center;justify-content:center;vertical-align:middle;padding-bottom:.8em}
+ .note-return{min-width:44px;min-height:44px}
+}

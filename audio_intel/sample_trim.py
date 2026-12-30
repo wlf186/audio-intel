@@ -134,7 +134,7 @@ def save(api: Any, person: str, identifier: str, body: TrimRequest, key: str) ->
                 if replacing:
                     conn.execute("""UPDATE voiceprint_samples SET audio_path=?,duration=?,transcript=?,words_json=?,
                         audio_revision=?,language=?,updated_at=?,trim_offset_seconds=trim_offset_seconds+?,
-                        embedding=NULL,embedding_error=NULL,embedding_model=NULL,error_message=NULL WHERE id=?""",
+                        verification_json=NULL,embedding=NULL,embedding_error=NULL,embedding_model=NULL,error_message=NULL WHERE id=?""",
                                  (*values, offset, identifier))
                 else:
                     name = db._available_sample_name(conn, person, body.name if body.name is not None else current["name"][:74] + " · 裁剪")

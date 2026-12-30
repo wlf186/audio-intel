@@ -20,10 +20,10 @@ async function workspace(page:Page,options:{libraryDelay?:Promise<void>;failPeop
  const now='2026-10-09T12:00:00Z'
  const speakers:Speaker[]=[
   {id:'Speaker_0',name:'许榕俊',note:'研发',label:'许榕俊（研发）',label_source:'manual',voiceprint_match:{person_id:'old',name:'旧资料',note:'旧部门',score:.8}},
-  {id:'Speaker_2',label:'旧名（旧备注）',label_source:'voiceprint',voiceprint_match:{person_id:'old',name:'旧名',note:'旧备注',score:.8}},
+  {id:'Speaker_2',verification:{reason:'accepted',clips:4,enhanced:true},label:'旧名（旧备注）',label_source:'voiceprint',voiceprint_match:{person_id:'old',name:'旧名',note:'旧备注',score:.8}},
   {id:'Speaker_3',name:'许榕俊',note:'销售',label:'许榕俊（销售）',label_source:'manual'},
  ]
- const job:Job={id:'speaker-notes',kind:'asr',state:'succeeded',stage:'completed',progress:1,display_name:'说话人备注.wav',created_at:now,updated_at:now,request:{compute_device:'cpu'},result:{duration:3,language:'Chinese',waveform:Array(240).fill(.4),speakers,segments:speakers.map((speaker,index)=>({id:index,start:index,end:index+1,speaker:speaker.id,speaker_label:speaker.label,text:`第 ${index+1} 位发言`,words:[{text:'发言',start:index+.1,end:index+.8}]})),artifacts:[]}}
+ const job:Job={id:'speaker-notes',kind:'asr',state:'succeeded',stage:'completed',progress:1,display_name:'说话人备注.wav',created_at:now,updated_at:now,request:{compute_device:'cpu',voiceprint_groups:[{id:'archive',name:'历史范围'}]},result:{voiceprint_library:{enabled:true,version:2,selected_people:2,indexed_samples:1,coverage:{total_samples:2,indexed_people:1,reason_counts:{duration:1},excluded:[{person:'长姓名'.repeat(40),sample:'片段',reason:'duration'}]}},duration:3,language:'Chinese',waveform:Array(240).fill(.4),speakers,segments:speakers.map((speaker,index)=>({id:index,start:index,end:index+1,speaker:speaker.id,speaker_label:speaker.label,text:`第 ${index+1} 位发言`,words:[{text:'发言',start:index+.1,end:index+.8}]})),artifacts:[]}}
  const people:VoiceprintPerson[]=[
   {id:'research',name:'许榕俊',note:'研发',sample_count:0,samples:[],created_at:now,updated_at:now},
   {id:'sales',name:'许榕俊',note:'销售',sample_count:0,samples:[],created_at:now,updated_at:now},
@@ -94,11 +94,20 @@ async function workspace(page:Page,options:{libraryDelay?:Promise<void>;failPeop
 for(const width of [1440,390])test(`ASR notes merge identities and preserve filtering and selection at ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:900})
  const {state,errors}=await workspace(page)
+ await page.getByRole('button',{name:'声纹识别详情'}).click()
+ const audit=page.getByRole('dialog',{name:'声纹识别详情'})
+ await expect(audit).toContainText('历史范围')
+ await expect(audit).toContainText('实际比对 1 人')
+ await audit.locator('summary').click()
+ await expect(audit.locator('li').filter({hasText:'不足 2 秒'})).toBeVisible()
+ expect(await audit.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy()
+ await audit.getByRole('button',{name:'完成'}).click()
  await page.getByLabel('按说话人过滤').selectOption('Speaker_2')
  await page.getByLabel('选择片段 2').check()
  await page.getByRole('button',{name:'重命名说话人 旧名（旧备注）',exact:true}).click()
  const dialog=page.getByRole('dialog',{name:'重命名说话人'})
  await expect(dialog.getByLabel('新名称')).toHaveValue('旧名')
+ await expect(dialog).toContainText('原音与增强音复核 4 段')
  await expect(dialog.getByLabel('备注（选填）')).toHaveValue('旧备注')
  await expect(dialog).toContainText('姓名和备注都相同的说话人会自动合并')
  const picker=dialog.getByLabel('从声纹库选择人员')

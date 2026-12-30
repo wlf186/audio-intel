@@ -303,3 +303,58 @@ for(const width of [1280,390])test(`EPUB hints follow selected sections at ${wid
  await expect(page.locator('.document-reader-body')).toContainText('引用示例')
  expect(errors).toEqual([])
 })
+
+for(const width of [1280,390])test(`printed EPUB links keep the original and return to the citation at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:width===390?844:720})
+ const errors:string[]=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+ const first='🌊 海风。1 (endnotes.xhtml#ch01-en1) 继续。'
+ const second='1 (ch01.xhtml#ch01en1) 参考资料'
+ const source=Array.from(first+second)
+ const ref=source.indexOf('1'),target=Array.from(first).length
+ const end=source.indexOf(')',target)+1
+ const sections=[{id:'a',index:1,title:'远航',start:0,end:target,speakable:true},
+  {id:'b',index:2,title:'注释',start:target,end:source.length,speakable:false}].map(s=>({...s,char_count:s.end-s.start,basis:'toc'}))
+ await page.route('**/api/v1/tts/document-imports/printed**',route=>{
+  const url=new URL(route.request().url())
+  if(url.pathname.endsWith('/preview'))return route.fulfill({json:{sections,warnings:[],preview_revision:'v',analysis_revision:'r',has_technical_ranges:true,
+   narration_options:{skip_enabled:true,skip_kinds:['note_body','note_reference'],natural_pauses:true},
+   title:'示例',total_chars:source.length,segmentation_mode:'auto',target_section_chars:10000}})
+  if(url.pathname.endsWith('/text')){
+   const start=Number(url.searchParams.get('start'))
+   return route.fulfill({json:{start,text:start===target?second:first,total_chars:source.length,source_format:'epub',
+    technical_ranges:start===target?[[target+1,end]]:[[ref+1,source.indexOf(')')+1]],
+    annotations:start===target?[{start:target,end:source.length,kind:'note_body'}]:
+     [{start:ref,end:ref+1,kind:'note_reference',target_start:target,target_end:source.length}]}})
+  }
+  return route.fulfill({json:{id:'printed',name:'示例.epub',state:'ready',metadata:{}}})
+ })
+ await page.addInitScript(()=>sessionStorage.setItem('audio-intel:document-draft',JSON.stringify({version:3,importId:'printed'})))
+ await page.goto('/#tts')
+ await page.getByRole('tab',{name:'文档合成',exact:true}).click()
+ await page.getByRole('button',{name:'预览正文',exact:true}).first().click()
+ const reader=page.locator('.document-reader-body')
+ await expect(reader.locator('pre')).toHaveText(first)
+ await expect(reader.locator('.document-annotation-technical')).toHaveClass(/is-skipped/)
+ await page.getByRole('tab',{name:'连续阅读',exact:true}).click()
+ await expect(reader).not.toContainText('xhtml')
+ const link=reader.getByRole('button',{name:'查看注释 1'})
+ if(width===390){
+  const box=await link.boundingBox()
+  expect(Math.min(box!.width,box!.height)).toBeGreaterThanOrEqual(44)
+ }
+ await link.click()
+ await expect(reader).toContainText('参考资料')
+ await expect(reader).not.toContainText('xhtml')
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+ await page.getByRole('button',{name:'返回引用'}).click()
+ await expect(link).toBeFocused()
+ await expect(reader).toContainText('继续。')
+ await page.getByRole('tab',{name:'原文换行'}).click()
+ await expect(reader.locator('pre')).toHaveText(first)
+ await page.keyboard.press('Escape')
+ await expect(page.locator('.document-sections input').first()).toBeChecked()
+ await expect(page.locator('.document-sections input').last()).not.toBeChecked()
+ expect(errors).toEqual([])
+})

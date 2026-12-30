@@ -1,4 +1,55 @@
 {
+  "audit": {
+    "title": "声纹识别详情",
+    "groups": "提交时的分组",
+    "scope": "选中 {{people}} 人，样本 {{total}} 条",
+    "silent": "未检测到可比对的语音",
+    "degraded": "声纹比对未能完成",
+    "noIndex": "范围内没有可参与比对的样本",
+    "estimate": "缓存可用 {{cachedPeople}} 人、{{usable}} 条，待评估 {{pending}} 条，预计排除 {{excluded}} 条。以任务实际比对为准。",
+    "actual": "实际比对 {{people}} 人，{{total}} 条样本",
+    "exclusions": "查看排除原因",
+    "search": "按姓名或备注查找人员",
+    "in": "已在范围内",
+    "out": "不在范围内",
+    "none": "未找到人员",
+    "empty": "暂无样本",
+    "duration": "不足 2 秒",
+    "speech": "有效语音不足",
+    "embedding": "声纹提取失败",
+    "unavailable": "未就绪或音频不可用",
+    "unknown": "待评估",
+    "usable": "缓存可用",
+    "missing": "未记录",
+    "deleted": "有 {{count}} 人在执行时已不在库中",
+    "partial": "未记录详细排除原因，跳过样本数为 {{skipped}}",
+    "decisions": "自动识别时的判断",
+    "matched": "已匹配",
+    "limit": "仅显示前 100 项"
+  },
+  "verification": {
+    "dual": "原音与增强音复核 {{count}} 段",
+    "original": "原音复核 {{count}} 段",
+    "reason": {
+      "accepted": "自动识别时，多段声音一致",
+      "short": "可用语音不足，保留编号",
+      "low": "声纹相似度不足",
+      "mixed": "不同片段的声音不一致",
+      "inconsistent": "多个样本未能相互印证",
+      "close": "两位候选人得分接近",
+      "conflict": "不同音轨或说话人分组的判断冲突"
+    },
+    "quality": {
+      "unknown": "尚未评估",
+      "short": "有效语音较短，请补录单人独白",
+      "noise": "可能有背景干扰，建议安静环境补录",
+      "clipped": "音量削波，请降低录音增益",
+      "mixed": "声音变化明显，请试听并裁剪",
+      "inconsistent": "与本人其他样本不一致，请核对",
+      "confusable": "容易与他人混淆，建议补录不同环境的样本",
+      "clear": "样本质量良好"
+    }
+  },
   "chapterReader": {
     "allRestored": "本次各章均采用原话整理。",
     "restored": "含原话整理",
@@ -1469,6 +1520,8 @@
     "filterImportFormat": "全部格式",
     "readerPage": "预览第 {{current}} / {{total}} 页",
     "readerMode": "正文显示方式",
+    "openNote": "查看注释 {{label}}",
+    "backToCitation": "返回引用",
     "originalLines": "原文换行",
     "continuousReading": "连续阅读",
     "originalHelp": "保留提取文本的换行和空白，便于核对。短行可切换“连续阅读”查看。",
@@ -1488,6 +1541,8 @@
     "narration": {
       "scope": "这些设置适用于本次合成的所有已选片段。",
       "settings": "朗读处理",
+      "technicalOnly": "跳过技术标记",
+      "technicalHelp": "开启后会略过书中残留的链接路径、重复邮件链接和制作校验值。关闭可朗读完整原文。",
       "skip": "跳过辅助文本",
       "page_number": "页码",
       "note_reference": "脚注／引用标记",

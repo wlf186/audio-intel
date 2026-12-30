@@ -1,4 +1,55 @@
 {
+  "audit": {
+    "title": "Voiceprint diagnostics",
+    "groups": "Submitted groups",
+    "scope": "{{people}} people selected · {{total}} samples",
+    "silent": "No speech to compare",
+    "degraded": "Voiceprint comparison incomplete",
+    "noIndex": "No usable samples in scope",
+    "estimate": "{{cachedPeople}} people and {{usable}} samples cached, {{pending}} pending, {{excluded}} likely excluded. Results may change at processing time.",
+    "actual": "Compared {{people}} people · {{total}} samples",
+    "exclusions": "Review exclusions",
+    "search": "Find a person by name or note",
+    "in": "In scope",
+    "out": "Outside scope",
+    "none": "No person found",
+    "empty": "No samples",
+    "duration": "Under 2 seconds",
+    "speech": "Insufficient speech",
+    "embedding": "Embedding failed",
+    "unavailable": "Not ready or audio unavailable",
+    "unknown": "Pending assessment",
+    "usable": "Cached",
+    "missing": "Not recorded",
+    "deleted": "{{count}} people unavailable at processing time",
+    "partial": "Detailed exclusions unavailable. Skipped samples {{skipped}}",
+    "decisions": "Original automatic decisions",
+    "matched": "Matched",
+    "limit": "Showing the first 100 entries"
+  },
+  "verification": {
+    "dual": "Checked both tracks across {{count}} clips",
+    "original": "Checked original audio across {{count}} clips",
+    "reason": {
+      "accepted": "Multiple clips agreed during automatic matching",
+      "short": "Too little speech to assign a name",
+      "low": "Low voice similarity",
+      "mixed": "Clips disagree",
+      "inconsistent": "Reference samples disagree",
+      "close": "Two candidates scored similarly",
+      "conflict": "Audio tracks or speaker groups disagree"
+    },
+    "quality": {
+      "unknown": "Not evaluated",
+      "short": "Too little speech. Record a longer solo passage",
+      "noise": "Possible background interference. Try a quieter space",
+      "clipped": "Clipping detected. Lower recording gain",
+      "mixed": "Voice varies. Review and trim",
+      "inconsistent": "Check against other samples for this person",
+      "confusable": "Similar to another person. Record in another setting",
+      "clear": "Good sample quality"
+    }
+  },
   "chapterReader": {
     "allRestored": "All chapters use source wording.",
     "restored": "Includes source wording",
@@ -1469,6 +1520,8 @@
     "filterImportFormat": "All formats",
     "readerPage": "Preview page {{current}} / {{total}}",
     "readerMode": "Text display mode",
+    "openNote": "View note {{label}}",
+    "backToCitation": "Back to citation",
     "originalLines": "Original line breaks",
     "continuousReading": "Continuous reading",
     "originalHelp": "Preserve extracted line breaks and spacing for review. Use Continuous reading to reflow short lines.",
@@ -1488,6 +1541,8 @@
     "narration": {
       "scope": "These settings apply to every section selected for this synthesis job.",
       "settings": "Narration processing",
+      "technicalOnly": "Skip technical markers",
+      "technicalHelp": "When enabled, skip printed link paths, duplicate email links and production checksums. Turn off to read the full source.",
       "skip": "Skip auxiliary text",
       "page_number": "Page numbers",
       "note_reference": "Footnote / citation markers",

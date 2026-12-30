@@ -527,7 +527,8 @@ def test_asr_gpu_overlaps_batched_diarization(tmp_path, monkeypatch) -> None:
     assert result["compute_device"] == "gpu"
 
 
-def test_asr_segment_mode_aligns_multi_speaker_text_internally(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("empty_intro", [False, True])
+def test_asr_segment_mode_aligns_multi_speaker_text_internally(tmp_path, monkeypatch, empty_intro) -> None:
     local = replace(settings, temp_dir=tmp_path / "tmp", data_dir=tmp_path / "data", mock_mode=False)
     local.ensure_directories()
     monkeypatch.setattr(asr_pipeline, "settings", local)
@@ -552,7 +553,9 @@ def test_asr_segment_mode_aligns_multi_speaker_text_internally(tmp_path, monkeyp
     def fake_model_stage(_context, operation, _payload, _directory, _device, _progress):
         operations.append(operation)
         if operation == "transcribe":
-            return {"chunks": [{**chunks[0], "text": "甲说。乙答。", "language": "Chinese"}]}
+            prefix = [dict(start=0., end=0., text="", language="Unknown")] if empty_intro else []
+            return {"chunks": prefix + [{**chunks[0], "text": "甲说。乙答。", "language": "Chinese"}]}
+        assert len(_payload["chunks"]) == 1
         return {"chunks": [{
             **chunks[0],
             "text": "甲说。乙答。",
@@ -580,8 +583,8 @@ def test_asr_segment_mode_aligns_multi_speaker_text_internally(tmp_path, monkeyp
 
     assert operations == ["transcribe", "align"]
     assert result["timestamp_precision"] == "segment"
-    assert [item["speaker"] for item in result["segments"]] == ["Speaker_0", "Speaker_1"]
-    assert [item["text"] for item in result["segments"]] == ["甲说。", "乙答。"]
+    assert [item["speaker"] for item in result["segments"] if item["text"]] == ["Speaker_0", "Speaker_1"]
+    assert [item["text"] for item in result["segments"] if item["text"]] == ["甲说。", "乙答。"]
     assert all(item["words"] == [] for item in result["segments"])
 
 

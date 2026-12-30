@@ -169,6 +169,8 @@ def main() -> None:
         response = client.post(f"/api/v1/tts/document-imports/{imported['id']}/preview", json={"segmentation_mode": args.mode, "target_section_chars": args.target, **({"narration_options":narration} if narration else {})})
         response.raise_for_status()
         preview = response.json()
+        if preview.get('has_technical_ranges') and args.preview_only:
+            print("EPUB print artifacts:", "skipped" if preview['narration_options']['skip_enabled'] else "read aloud")
         risks = preview.get("note_risks", [])
         for kind, key, threshold in (("note_reference", "count", 5), ("note_body", "chars", 500)):
             affected = [r for r in risks if r["kind"] == kind]

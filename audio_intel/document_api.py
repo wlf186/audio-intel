@@ -85,6 +85,7 @@ class NoteRisk(BaseModel):
 
 
 class DocumentPreview(BaseModel):
+    has_technical_ranges: bool = Field(False, description="EPUB contains printed link destinations or production metadata.")
     note_risks: list[NoteRisk] = Field(default_factory=list, description=(
         "Spoken, unresolved EPUB notes per section. Aggregate selected sections only. "
         "Show a nonblocking hint at 5 markers or 500 note characters."))
@@ -108,6 +109,9 @@ class DocumentPreview(BaseModel):
 
 
 class DocumentText(BaseModel):
+    technical_ranges: list[tuple[int, int]] = Field(default_factory=list, description=(
+        "EPUB v9 技术文本范围，原文 Unicode 码点绝对偏移 [start,end) / "
+        "Absolute Unicode ranges hidden in continuous reading and skipped when skip_enabled is true."))
     analysis_revision: str | None = None
     annotations: list[dict[str, Any]] = Field(default_factory=list)
     boundaries: list[dict[str, Any]] = Field(default_factory=list)
@@ -180,7 +184,7 @@ def semantic_window(document, start, limit, stop):
     near = min(cap, start+limit*5//4)
     ends = sorted((at for at in boundaries if floor <= at <= near), key=lambda at: abs(at-target))
     notes = [(a["start"], a["end"]) for a in document.get("annotations", [])
-             if a["kind"] == "note_body" and a["start"] <= cap and start < a["end"]]
+             if a["kind"] in ("note_body", "note_reference") and a["start"] <= cap and start < a["end"]]
     if not any(a < target < b for a,b in notes):
         ends.append(target)
     ends.extend(sorted({at for pair in notes for at in pair if start < at <= cap}, key=lambda at: abs(at-target)))
@@ -358,7 +362,11 @@ def snapshot(config: Any, job_id: str, prepared: dict[str, Any]) -> None:
         if manifest["contract_version"] == 2:
             from .tts_text import split_text
             options = narration.NarrationOptions.model_validate(prepared["request"]["narration_options"])
-            plans = {s["id"]: narration.chunks_for(prepared["parsed"], s, options, split_text) for s in prepared["sections"]}
+            skipped = narration.skipped_ranges(prepared["parsed"], options)
+            plans = {s["id"]: narration.chunks_for(prepared["parsed"], s, options, split_text, skipped=skipped)
+                     for s in prepared["sections"]}
+            if prepared["parsed"].get("technical_ranges"):
+                manifest["technical_ranges"] = prepared["parsed"]["technical_ranges"]
             boundaries = {b["offset"]: b["kind"] for b in prepared["parsed"]["boundaries"]}
             for index, section in enumerate(prepared["sections"][:-1]):
                 following = prepared["sections"][index+1]
@@ -705,6 +713,7 @@ def register(app: FastAPI, api: Any) -> None:
             value = document["text"][section["start"]:section["end"]]
             section["content_hash"] = hashlib.sha256(value.encode()).hexdigest()
         return {**result, "title": document["title"], "warnings": document["warnings"],
+                "has_technical_ranges": bool(document.get("technical_ranges")),
                 "note_risks": narration.preview_note_risks(document, result),
                 "extraction_version": document.get("version"), "diagnostics": diagnostics_for(document)}
 
@@ -727,6 +736,7 @@ def register(app: FastAPI, api: Any) -> None:
                   for item in figures if start <= item["offset"] < end or start < end == length == item["offset"]]
         return {"text": document["text"][start:end], "start": start, "total_chars": length,
                 "analysis_revision": document.get("analysis_revision"), "source_format": document.get("source_format"),
+                "technical_ranges": [(a, b) for a,b in document.get("technical_ranges", []) if a < end and start < b],
                 "annotations": [a for a in document.get("annotations", []) if a["end"] > start and a["start"] < end],
                 "inline_styles": [a for a in document.get("inline_styles", []) if a["end"] > start and a["start"] < end],
                 "boundaries": [b for b in document.get("boundaries", []) if start <= b["offset"] < end],
@@ -1037,8 +1047,8 @@ def enrich_document_docs(schema: dict[str, Any]) -> None:
         ("/api/v1/tts/document-imports", "get"): ("按文件名、解析状态或格式筛选导入记录。筛选在分页前生效。", "Filter all imports by filename substring, state or format before pagination."),
         ("/api/v1/tts/document-imports/{identifier}", "get"): ("查询解析状态与警告。", "Poll queued, running, ready or failed parsing status and extraction warnings."),
         ("/api/v1/tts/document-imports/{identifier}", "delete"): ("删除非活动导入及其文件，已提交任务保留独立快照。", "Delete an inactive import and its files. Submitted jobs keep independent source snapshots; active imports return 409."),
-        ("/api/v1/tts/document-imports/{identifier}/preview", "post"): ("按结构或目标字数切分；结构模式的目标字数仅用于无可靠结构的正文或章前内容。返回版本、分段偏移和按选段汇总用的 EPUB 注释提示 note_risks，不包含全文。", "Choose auto or length segmentation with a 1000–50000 character target. In auto mode the target is a fallback for unstructured text or a preface, not a cap on structural chapters. Returns immutable preview revision, section IDs, offsets, character counts and boundary basis. Concatenating sections reproduces canonical spoken text. Aggregate note_risks over selected sections for optional EPUB narration hints."),
-        ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按 Unicode 码点读取正文、插图位置和物理页码。语义窗口最多 20000 字符。", "Read canonical text, illustration placements and physical pages by Unicode code-point offset. Semantic windows are bounded to 20,000 characters and prefer complete notes. An outdated revision returns 409."),
+        ("/api/v1/tts/document-imports/{identifier}/preview", "post"): ("按结构或目标字数切分；结构模式的目标字数仅用于无可靠结构的正文或章前内容。返回版本、分段偏移、EPUB 技术文本标志 has_technical_ranges 和按选段汇总用的注释提示 note_risks，不包含全文。", "Choose auto or length segmentation with a 1000–50000 character target. In auto mode the target is a fallback for unstructured text or a preface, not a cap on structural chapters. Returns immutable preview revision, section IDs, offsets, character counts and boundary basis. Concatenating sections reproduces canonical spoken text. has_technical_ranges signals EPUB technical text. Aggregate note_risks over selected sections for optional EPUB narration hints."),
+        ("/api/v1/tts/document-imports/{identifier}/text", "get"): ("按 Unicode 码点读取正文、插图位置和物理页码。技术文本范围 technical_ranges 保留原始偏移，连续阅读隐藏这些范围。语义窗口最多 20000 字符。", "Read canonical text, illustration placements and physical pages by Unicode code-point offset. Hide technical_ranges in continuous reading. Verified references provide target_start and target_end. Semantic windows are bounded to 20,000 characters and prefer complete notes. An outdated revision returns 409."),
         ("/api/v1/tts/document-imports/{identifier}/images/{name}", "get"): ("读取当前解析快照中保存的图片，要求匹配修订号。", "Read a retained image for the requested analysis revision. Unknown image names return 404. An outdated revision returns 409."),
         ("/api/v1/tts/document-imports/{identifier}/locations", "get"): ("按正文、标题或物理页码定位。", "Locate text, headings or a one-based physical PDF page. Returns at most 30 Unicode code-point offsets."),
         ("/api/v1/jobs/{job_id}/document/estimate", "post"): (
