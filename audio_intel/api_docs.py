@@ -598,7 +598,7 @@ New video results/applied previews use contract_version=2 with paired nullable i
 
 ### 转写任务中的说话人 / Speakers within transcription jobs
 
-`PATCH /api/v1/jobs/{job_id}/speakers/{speaker_id}` 接受必填 `name` 和可选 `note`。姓名去首尾空白后必须非空，完整保留，不按 80 字截断。备注规范化后最多 20 字；省略保留已有备注，null、空字符串或纯空白清除备注。结果的 `speakers[]` 新增当前 `name`、`note`，`label` 显示为“姓名（备注）”；旧结果可能没有新字段。
+`PATCH /api/v1/jobs/{job_id}/speakers/{speaker_id}` 支持 `selection` 精确改名，示例 `{"name":"甲","note":null,"selection":{"display_id":"person:abc","segment_ids":[3],"revision":0,"whole":false}}`。路径使用所点片段 speaker，display_id 取 person: 加片段匹配的 person_id，否则取 speaker。revision 取 speaker_revision（缺省 0），whole 为真须列出该身份所有非空片段。范围冲突或局部匹配未指定 selection 返回 409。旧版分组操作接受必填 `name` 和可选 `note`。姓名去首尾空白后必须非空，完整保留，不按 80 字截断。备注规范化后最多 20 字；省略保留已有备注，null、空字符串或纯空白清除备注。结果的 `speakers[]` 新增当前 `name`、`note`，`label` 显示为“姓名（备注）”；旧结果可能没有新字段。
 
 提交前可查 `asr.voiceprint_version` 和人员样本的 `matching_status`，unknown 表示待评估。任务详情中的 `request.voiceprint_groups` 固定提交范围。`result.voiceprint_library` 记录版本、选中人数和实际索引样本数。`coverage` 包括实际比对人数、样本总数、排除原因计数及前 100 项明细。空人员按人计，其余按样本计。历史字段缺失表示未记录。
 Preview the policy with `asr.voiceprint_version` and sample `matching_status` (unknown means pending). Task details retain submitted groups and report selected people and indexed samples. Optional coverage includes indexed people, sample totals, exclusion counts and up to 100 details. Empty counts people without samples. Other reasons count samples. Missing historical fields are unknown.
@@ -616,22 +616,23 @@ curl -fsS "${AUTH[@]}" "$BASE_URL/api/v1/jobs/$JOB_ID" | jq '{groups: .request.v
 
 网页重命名弹窗支持从声纹库选择已有人员，自动填入姓名和备注，并允许继续手动修改。选择没有备注的人员会清空原备注。保存使用当前输入的姓名、备注快照；人员列表加载或失败时仍可手动填写，加载失败支持重试。API 客户端同样可从 `GET /api/v1/voiceprints/people` 取得人员资料，将其 `name` 和 `note` 作为 PATCH 请求提交。
 
-默认自动声纹识别让每个 Speaker 独立选择达到现有相似度阈值的最佳人员，允许多个 Speaker 匹配同一人员。自动识别和手动保存均按规范化姓名＋备注合并任务内已命名说话人；同名不同备注保持独立，默认未命名 Speaker 不合并。每组保留结果列表中第一个 ID，段落和字词的说话人引用统一到该 ID，文字、段落 ID、顺序和时间戳保留。手动提交的姓名与备注用于整组显示；再次编辑作用于其全部段落。匹配分数保留代表记录的原始快照，`voiceprint_library.matched_speakers` 仍统计合并前命中的 Speaker 数。
+网页默认仅修改当前发言，也可选择整场该人的所有发言，包含被搜索隐藏的发言。保存前核对数量。手工指定的相同姓名及备注在任务内复用人工身份。识别结果以片段的 speaker_label 为准。一个 speaker 下可能有不同人员，筛选、改名及入库按显示身份区分。只有旧式无 selection 的请求使用整组改名。筛选不影响全文导出。
 
 保存返回完整更新结果，并同步 JSON、TXT、SRT、VTT 导出。客户端应使用返回的说话人 ID；已合并移除的 ID 返回 404。保存失败返回 503，可重试。声纹库和既有入库样本不随任务编辑改变。其他历史任务只在显式保存时合并，不在读取或启动时批量改写。
 
-PATCH accepts required `name` and optional `note` (at most 20 normalized characters). Names must be nonempty after trimming and are retained in full without 80-character truncation. Omission preserves the note; null or blank clears it. Speaker results add active `name` and `note` while retaining `label`; historical results may lack these fields. The browser rename dialog can copy a library person's name and note into editable fields; a person without a note clears the previous note. Manual entry remains available while the library loads or fails, with retry on failure. API clients can copy `name` and `note` from `GET /api/v1/voiceprints/people` into the PATCH body. Saves snapshot the current inputs. By default each detected Speaker independently selects its best voiceprint match above the existing threshold. Automatic results and manual saves merge named speakers with the same normalized name and note, preserving the first ID in the result list. Different notes and unnamed defaults stay separate. Segment IDs, order, text and timestamps remain intact; later edits update the whole merged person. Match scores remain representative snapshots and `matched_speakers` counts matches before merging. Use the returned IDs; removed IDs return 404. Exports are refreshed, while voiceprint-library data and other historical jobs retain their snapshots. A save failure returns 503 and can be retried.
+PATCH accepts required `name` and optional `note` (at most 20 normalized characters). Names must be nonempty after trimming and are retained in full without 80-character truncation. Omission preserves the note; null or blank clears it. Speaker results add active `name` and `note` while retaining `label`; historical results may lack these fields. The browser rename dialog can copy a library person's name and note into editable fields; a person without a note clears the previous note. Manual entry remains available while the library loads or fails, with retry on failure. API clients can copy `name` and `note` from `GET /api/v1/voiceprints/people` into the PATCH body. Saves snapshot the current inputs. The reader edits the current utterance by default. Supply selection.segment_ids and selection.display_id (person: followed by the segment match person_id, otherwise the speaker ID). Set selection.revision to speaker_revision or zero if missing. For selection.whole=true include every nonempty segment of this identity. Conflicts return 409. Only unscoped legacy edits apply to a group. Read speaker_label per segment. Exports always include the full transcript. Use the returned IDs; removed IDs return 404. Exports are refreshed, while voiceprint-library data and other historical jobs retain their snapshots. A save failure returns 503 and can be retried.
 
 ```bash
 set -euo pipefail
 BASE_URL=${AUDIO_INTEL_BASE_URL:-http://127.0.0.1:20810}
 JOB_ID=${JOB_ID:?export the completed ASR job ID first}
-SPEAKER_ID=${SPEAKER_ID:?export a speaker ID from the job result first}
+SEGMENT_ID=${SEGMENT_ID:?export the segment number from the job JSON}
 AUTH=(); if [[ -n "${AUDIO_INTEL_API_KEY:-}" ]]; then AUTH=(-H "Authorization: Bearer $AUDIO_INTEL_API_KEY"); fi
-# Copy a library person's name and note, or enter custom values; names are retained in full.
-curl --fail-with-body "${AUTH[@]}" -X PATCH \
-  "$BASE_URL/api/v1/jobs/$JOB_ID/speakers/$SPEAKER_ID" \
-  --json '{"name":"张三","note":"研发一部"}'
+JOB=$(curl -fsS "${AUTH[@]}" "$BASE_URL/api/v1/jobs/$JOB_ID")
+ROW=$(jq -ce --argjson id "$SEGMENT_ID" '.result.segments[] | select(.id==$id)' <<<"$JOB")
+SPEAKER_ID=$(jq -r '.speaker' <<<"$ROW")
+BODY=$(jq -c --argjson row "$ROW" '{name:"张三",note:"研发一部",selection:{segment_ids:[$row.id],whole:false,revision:(.result.speaker_revision // 0),display_id:(if $row.voiceprint_match.person_id then "person:"+$row.voiceprint_match.person_id else $row.speaker end)}}' <<<"$JOB")
+curl --fail-with-body "${AUTH[@]}" -X PATCH "$BASE_URL/api/v1/jobs/$JOB_ID/speakers/$SPEAKER_ID" --json "$BODY"
 ```
 
 人员按规范化的“姓名＋备注”组合判重，ID 保持稳定。规范化采用 NFKC、空白折叠和大小写折叠；备注选填、最多 20 字，null、空字符串和纯空白等价。同名且备注不同可以共存，组合重复返回 409。系统全名与去姓热词表按词去重，备注不进入热词；只要仍有同名人员开启同步，对应姓名就保留。自定义词表名称仍唯一。
@@ -1123,6 +1124,7 @@ REQUEST_EXAMPLES: dict[tuple[str, str], dict[str, dict[str, Any]]] = {
         "selected_jobs": {"summary": "测量任务文件 / Measure owned job files", "value": {"job_ids": ["asr_example"], "refresh": False}},
     },
     ("/api/v1/jobs/{job_id}/speakers/{speaker_id}", "patch"): {
+        "one_utterance": {"summary": "修改一条发言 / Edit one utterance", "value": {"name": "张三", "note": None, "selection": {"segment_ids": [3], "display_id": "Speaker_1", "revision": 0, "whole": False}}},
         "name_and_note": {"summary": "更新姓名与备注，合并相同人员 / Update name and note, merging matching identities", "value": {"name": "张三", "note": "研发一部"}},
         "preserve_note": {"summary": "只修改姓名，保留备注 / Rename while preserving the note", "value": {"name": "李四"}},
         "clear_note": {"summary": "清除备注 / Clear the note", "value": {"name": "张三", "note": None}},
@@ -1211,7 +1213,7 @@ JOB_EXAMPLES = {
 }
 
 RESULT_EXAMPLES = {
-    "asr": {"summary": "ASR 结果 / ASR result", "value": {"voiceprint_library": {"enabled": True, "version": 2, "selected_people": 2, "indexed_samples": 1, "coverage": {"indexed_people": 1, "total_samples": 2, "reason_counts": {"duration": 1}, "excluded": [{"person": "李四", "sample": "片段", "reason": "duration"}]}}, "text": "欢迎使用本地转写。", "language": "Chinese", "duration": 3.2, "timestamp_precision": "word_or_character", "model": "qwen3-asr-1.7b", "model_name": "Qwen3-ASR-1.7B", "model_revision": "7278e1e70fe206f11671096ffdd38061171dd6e5", "hotword_context": {"enabled": True, "list_ids": ["hotwords_voiceprint_people", "hotwords_voiceprint_people_short"], "list_names": ["声纹库人名（全名）", "声纹库人名（去姓）"], "term_count": 2}, "segments": [{"id": 0, "start": 0, "end": 3.2, "speaker": "Speaker_0", "speaker_label": "张三（研发一部）", "text": "欢迎使用本地转写。", "words": []}], "speakers": [{"id": "Speaker_0", "label": "张三（研发一部）", "name": "张三", "note": "研发一部", "label_source": "voiceprint", "verification": {"reason": "accepted", "clips": 4, "enhanced": True}, "voiceprint_match": {"person_id": "voice_0123456789abcdef", "name": "张三", "note": "研发一部", "score": 0.82}}], "artifacts": []}},
+    "asr": {"summary": "ASR 结果 / ASR result", "value": {"voiceprint_library": {"enabled": True, "version": 2, "pipeline": "r11", "selected_people": 2, "indexed_samples": 1, "coverage": {"indexed_people": 1, "total_samples": 2, "reason_counts": {"duration": 1}, "excluded": [{"person": "李四", "sample": "片段", "reason": "duration"}]}}, "text": "欢迎使用本地转写。", "language": "Chinese", "duration": 3.2, "timestamp_precision": "word_or_character", "model": "qwen3-asr-1.7b", "model_name": "Qwen3-ASR-1.7B", "model_revision": "7278e1e70fe206f11671096ffdd38061171dd6e5", "hotword_context": {"enabled": True, "list_ids": ["hotwords_voiceprint_people", "hotwords_voiceprint_people_short"], "list_names": ["声纹库人名（全名）", "声纹库人名（去姓）"], "term_count": 2}, "segments": [{"id": 0, "start": 0, "end": 3.2, "speaker": "Speaker_0", "speaker_label": "张三（研发一部）", "voiceprint_match": {"person_id": "voice_0123456789abcdef", "name": "张三", "note": "研发一部", "score": 0.82}, "text": "欢迎使用本地转写。", "words": []}], "speakers": [{"id": "Speaker_0", "label": "张三（研发一部）", "name": "张三", "note": "研发一部", "label_source": "voiceprint", "verification": {"reason": "accepted", "clips": 4, "enhanced": True}, "voiceprint_match": {"person_id": "voice_0123456789abcdef", "name": "张三", "note": "研发一部", "score": 0.82}}], "artifacts": []}},
     "tts": {"summary": "TTS 结果 / TTS result", "value": {"duration": 1.8, "format": "wav", "sample_rate": 24000, "voice_mode": "preset", "speaker": "Vivian", "model": "qwen3-tts-1.7b", "model_name": "Qwen3-TTS-12Hz-1.7B-CustomVoice", "model_revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe", "instruct": "温柔、安心地说，语速稍慢。", "compute_device": "gpu", "precision": "BF16", "quantized": False, "artifacts": []}},
 }
 

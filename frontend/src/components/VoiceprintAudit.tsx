@@ -24,7 +24,7 @@ export function VoiceprintPreview({people,groups,scope,version}:{
  const key=query.trim().toLocaleLowerCase()
  const matches=key?people.filter(p=>voiceprintPersonLabel(p).toLocaleLowerCase().includes(key)):[]
  return <section className="voiceprint-audit">
-  <strong>{t('audit.scope',{people:selected.length,total:samples.length})} {version&&`V${version}`}</strong>
+  <strong>{t('audit.scope',{people:selected.length,total:samples.length})}</strong>
   <p>{t('audit.estimate',{cachedPeople,usable,pending,excluded:samples.length-usable-pending})}</p>
   {excluded.length>0&&<details><summary>{t('audit.exclusions')}</summary><ul>{excluded.slice(0,100).map((row,i)=>
    <li key={i}>{row.person} {row.sample} · {t(reasonKey(row.reason))}</li>)}</ul>
@@ -60,7 +60,8 @@ export function VoiceprintAudit({job,onClose}:{job:Job;onClose:()=>void}){
     {reasons.reduce((sum,[,n])=>sum+n,0)>coverage.excluded.length&&t('audit.limit')}
    </details>}
    <strong>{t('audit.decisions')}</strong>
-   <ul>{job.result?.speakers?.map(s=><li key={s.id}>{s.id} · {s.verification?t(`verification.reason.${s.verification.reason}`):s.voiceprint_match?t('audit.matched'):fallback}</li>)}</ul>
+   <ul>{Array.from(new Map(job.result?.segments?.filter(s=>s.voiceprint_match).map(s=>[s.voiceprint_match!.person_id,s.speaker_label])),([id,label])=><li key={id}>{label} · {t('audit.matched')}</li>)}
+   {job.result?.speakers?.filter(s=>!job.result?.segments?.length||job.result.segments.some(row=>row.text.trim()&&!row.voiceprint_match&&row.speaker===s.id)).map(s=><li key={s.id}>{s.label} · {s.verification?t(`verification.reason.${s.verification.reason}`):s.voiceprint_match&&s.label_source!=='manual'?t('audit.matched'):info.status==='matched'?t('audit.unmatched'):fallback}</li>)}</ul>
   </section>
  </Modal>
 }

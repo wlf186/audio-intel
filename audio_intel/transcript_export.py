@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .asr_speakers import speaker_identity, speaker_label
+from .asr_speakers import display_id, speaker_identity, speaker_label
 from .transcript import RESTORATION_REASONS, REVIEW_METHOD_LABELS
 from .utils import timecode
 
@@ -206,6 +206,25 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
         if identifier is not None and identifier not in known:
             identities.append({"id": identifier, "name": segment.get("speaker_label") or identifier})
             known.add(identifier)
+    # Use export-local IDs so a person spanning clusters remains one identity
+    # without exposing the library identifier or changing the task snapshot.
+    local_ids: dict[str, str] = {}
+    for segment in result.get("segments", []):
+        match = segment.get("voiceprint_match")
+        if not match or not match.get("person_id"):
+            continue
+        key = display_id(segment)
+        if key not in local_ids:
+            identifier = f"Matched_{len(local_ids)}"
+            while identifier in known:
+                identifier += "_"
+            known.add(identifier)
+            local_ids[key] = identifier
+            identities.append(dict(id=identifier, name=match["name"], note=match.get("note")))
+
+    def export_id(row):
+        return local_ids.get(display_id(row), row.get("speaker")) if row.get("voiceprint_match") else row.get("speaker")
+
     names = [initials(speaker_identity(speaker)[0], f"S-{i + 1}") for i, speaker in enumerate(identities)]
     counts, numbers, labels, speakers = Counter(names), Counter(), {}, []
     for speaker, short in zip(identities, names):
@@ -221,6 +240,12 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
     if result.get('chapter_directory') or result.get('guide_sections'):
         # Chapter prose can quote speaker labels inline across several turns.
         chapter_names = dict(policy._names)
+        for segment in result.get('segments', []):
+            match = segment.get('voiceprint_match')
+            if match:
+                for value in (segment.get('speaker_label'), match.get('name')):
+                    if value:
+                        chapter_names.setdefault(value, labels.get(export_id(segment), 'Speaker'))
         for speaker in identities:
             for name in (speaker.get('label'), speaker.get('name'), speaker_identity(speaker)[0]):
                 if name:
@@ -235,6 +260,8 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
     segments = []
     for segment in result.get("segments", []):
         item = {key: deepcopy(segment[key]) for key in ("id", "start", "end", "speaker", "timestamp_precision") if key in segment}
+        if segment.get("voiceprint_match"):
+            item["speaker"] = export_id(segment)
         original = str(segment.get("text", ""))
         item.update(text=replacer.text(original), speaker_label=labels.get(item.get("speaker"), "Speaker"))
         if "original_text" in segment:
@@ -273,6 +300,10 @@ def export_result(result: dict[str, Any], policy: TranscriptExportRequest) -> di
                                 'text': replacer.text(source['text'])} for source in segment['sources']]
         if "words" in segment:
             item["words"] = replacer.words(segment["words"], original)
+            if segment.get("voiceprint_match"):
+                for word in item["words"]:
+                    if "speaker" in word:
+                        word["speaker"] = item["speaker"]
         segments.append(item)
     exported.update(text=replacer.text(str(result.get("text", ""))), speakers=speakers, segments=segments)
     if result.get("video"):
@@ -390,7 +421,8 @@ def optimized_export_result(job: dict, policy: TranscriptExportRequest) -> dict:
                 for ref in paragraph['sources']:
                     segment = chapter_sources[ref['segment_id']]
                     speaker = segment.get('speaker')
-                    if turns and turns[-1]['speaker'] == speaker:
+                    if (turns and turns[-1]['speaker'] == speaker
+                            and turns[-1]['speaker_label'] == segment.get('speaker_label')):
                         if previous and previous['segment_id'] == ref['segment_id'] and previous['end_offset'] == ref['start_offset']:
                             turns[-1]['text'] += ref['text']
                         else:

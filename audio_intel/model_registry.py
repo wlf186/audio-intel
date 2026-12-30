@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -9,11 +11,17 @@ from typing import Any
 MANIFEST_PATH = Path(__file__).with_name("model_manifest.json")
 
 
+def meeting_enabled() -> bool:
+    from .deployment import read_deployment_profile
+    return (sys.platform == "linux" and os.getenv("AUDIO_INTEL_SPEAKER_PIPELINE") in ("r10", "r11", "r15")
+            and read_deployment_profile(MANIFEST_PATH.parent.parent) == "full")
+
+
 def model_manifest() -> list[dict[str, Any]]:
     payload = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     if payload.get("schema_version") != 1 or not isinstance(payload.get("models"), list):
         raise RuntimeError(f"Unsupported model manifest: {MANIFEST_PATH}")
-    return payload["models"]
+    return payload["models"] + (payload.get("meeting_models", []) if meeting_enabled() else [])
 
 
 def models_for(target: str) -> list[dict[str, Any]]:

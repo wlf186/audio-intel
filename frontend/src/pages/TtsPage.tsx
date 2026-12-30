@@ -176,7 +176,7 @@ export function TtsPage({
     useState<TtsPreferences>(()=>loadTtsPreferences(defaultComputeDevice))
   const [content, setContent] = useState<TtsContent>(()=>loadTtsContent(t('tts.defaultText')))
   const [referenceRanges,setReferenceRanges]=useState(()=>loadReferenceRanges())
-  useEffect(()=>{const reset=()=>{setPreferences(current=>({...current,personId:'',sampleId:''}));setReferenceRanges({})};addEventListener('audio-intel:library-replaced',reset);return()=>removeEventListener('audio-intel:library-replaced',reset)},[])
+  useEffect(()=>{const reset=()=>{setPreferences(current=>({...current,personId:'__removed__',sampleId:''}));setReferenceRanges({})};addEventListener('audio-intel:library-replaced',reset);return()=>removeEventListener('audio-intel:library-replaced',reset)},[])
   useEffect(()=>{
     if(voiceprintsState!=='ready')return
     const {ranges,reset}=reconcileRanges(voiceprints.flatMap(person=>person.samples))
@@ -239,12 +239,12 @@ export function TtsPage({
   }
   const draft = { ...preferences, ...content }
   const person =
-    voiceprints.find((item) => item.id === draft.personId) || voiceprints[0]
+    voiceprints.find((item) => item.id === draft.personId) || (!draft.personId&&!draft.sampleId?voiceprints[0]:undefined)
   const eligibleSamples =
     person?.samples.filter((sample) => sample.tts_eligible) || []
   const sample =
     eligibleSamples.find((item) => item.id === draft.sampleId) ||
-    eligibleSamples[0]
+    (!draft.sampleId?eligibleSamples[0]:undefined)
   const referenceJob = jobs.find((job) => job.id === draft.refJobId)
   const referenceDetail = referenceJob ? jobDetails[referenceJob.id]?.job : undefined
   const referenceProgress = referenceJob
@@ -805,6 +805,7 @@ export function TtsPage({
                     })
                   }
                 >
+                  {!person&&!!voiceprints.length&&<option value="" disabled>{t('tts.validation.sampleRequired')}</option>}
                   {voiceprints.length ? (
                     voiceprints.map((item) => (
                       <option key={item.id} value={item.id}>
@@ -1162,6 +1163,7 @@ export function TtsPage({
                   updatePreference('sampleId', event.target.value)
                 }
               >
+                {!sample&&!!eligibleSamples.length&&<option value="" disabled>{t('tts.validation.sampleRequired')}</option>}
                 {eligibleSamples.length ? (
                   eligibleSamples.map((item) => (
                     <option key={item.id} value={item.id}>

@@ -1,5 +1,48 @@
 {
   "schema_version": 1,
+  "meeting_models": [
+    {
+      "name": "ERes2NetV2",
+      "targets": [
+        "asr"
+      ],
+      "repository": "iic/speech_eres2netv2_sv_zh-cn_16k-common",
+      "provider": "modelscope",
+      "revision": "v1.0.2",
+      "required_files": [
+        "pretrained_eres2netv2.ckpt"
+      ],
+      "sha256": {
+        "pretrained_eres2netv2.ckpt": "0eb4057106b2573dd7b132cf0c36273ab29afd192c1610f80baa9c556dbb963c"
+      },
+      "device": "GPU FP32",
+      "license": "Apache-2.0",
+      "license_url": "https://modelscope.cn/models/iic/speech_eres2netv2_sv_zh-cn_16k-common/files?v=v1.0.2",
+      "role": "meeting_review"
+    },
+    {
+      "name": "Nemotron-3-Diarization",
+      "repository": "nvidia/Nemotron-3-Diarization",
+      "revision": "52a432672732425e4c19765b9fec9b5810e6f4ba",
+      "provider": "huggingface",
+      "required_files": [
+        "config.json",
+        "processor_config.json",
+        "model.safetensors"
+      ],
+      "sha256": {
+        "config.json": "dd795ec07ffa09acf18d231aa3fa8642aa5c521760953754e02559a7413b6873",
+        "processor_config.json": "91726746788a024a2f0f2f699a6c3667f0d74e6a0e9288fc44fe3018e23af68e",
+        "model.safetensors": "c074d86335b3b794f8fa5edc25594558f128bdb3914d27806a3a5a2e44963cb6"
+      },
+      "targets": [
+        "asr"
+      ],
+      "license": "openmdw-1.1",
+      "device": "GPU FP32",
+      "role": "meeting_review"
+    }
+  ],
   "models": [
     {
       "name": "Qwen3-ASR-0.6B",

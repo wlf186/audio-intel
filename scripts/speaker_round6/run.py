@@ -18,8 +18,12 @@ from scripts.speaker_round4.trial import crop
 from scripts.speaker_round5.run import native
 from .scenes import c, D, R, idle, scene, noise, MODES
 
-policy = json.loads((a.ROOT/'freeze.json').read_text())['policy']
 review = v.review_clusters
+
+
+@lru_cache(maxsize=1)
+def frozen_policy() -> dict:
+    return json.loads((a.ROOT / "freeze.json").read_text(encoding="utf-8"))["policy"]
 
 
 def correct(x,y,labels):
@@ -148,7 +152,7 @@ def predict(clips,entries,extra,mode):
         if e[0]['id'] in names.values() or np.median(e[2]@v.unit(np.mean(raw,0)))<.38:
             continue
         second = [enc('C',*times[j]) for j in np.linspace(0,len(times)-1,min(len(times),6),dtype=int)]
-        found,_ = match.predict({k:(raw,clean,second)},entries,extra,policy)
+        found,_ = match.predict({k:(raw,clean,second)},entries,extra,frozen_policy())
         if found.get(k)==e[0]['id']:
             names.update(found)
             why[k]='rescued'

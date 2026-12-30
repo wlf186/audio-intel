@@ -100,7 +100,7 @@ export function resetLibraryPreferences(){
  const asr=parsed(localStorage,asrPreferencesKey)
  if(asr)write(localStorage,asrPreferencesKey,{...asr,hotwordListIds:[],voiceprintGroupMode:'all',voiceprintGroupIds:[]})
  const tts=parsed(localStorage,ttsPreferencesKey)
- if(tts)write(localStorage,ttsPreferencesKey,{...tts,personId:'',sampleId:''})
+ if(tts)write(localStorage,ttsPreferencesKey,{...tts,personId:'__removed__',sampleId:''})
  remove(localStorage,'audio-intel:tts-reference-ranges:v1')
  remove(sessionStorage,'audio-intel:hotword-draft:v1')
 }

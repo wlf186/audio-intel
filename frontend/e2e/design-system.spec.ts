@@ -44,3 +44,15 @@ test('history failure retries without claiming an empty library',async({page})=>
  await expect(page.locator('.jobs-empty')).toBeVisible()
  await expect(alert).toHaveCount(0)
 })
+
+test('a failed filter cannot submit the previous task selection',async({page})=>{
+ const now=new Date().toISOString()
+ const item={id:'old-job',kind:'asr',state:'succeeded',stage:'completed',progress:1,display_name:'old.wav',created_at:now,updated_at:now}
+ await page.route(url=>url.pathname==='/api/v1/jobs'&&url.searchParams.get('limit')==='25',route=>
+  new URL(route.request().url()).searchParams.get('state')==='failed'?route.fulfill({status:503,json:{detail:'History unavailable'}}):route.fulfill({json:{items:[item],total:1,count:1,has_more:false}}))
+ await page.goto('/#jobs')
+ await page.locator('.table-row input[type=checkbox]').check()
+ await page.locator('.job-query-bar select').first().selectOption('failed')
+ await expect(page.locator('.jobs-page [role=alert]')).toContainText('History unavailable')
+ await expect(page.locator('.table-row,.selection-bar')).toHaveCount(0)
+})

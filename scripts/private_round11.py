@@ -1,6 +1,8 @@
 """Read-only local first-identity regression. Never persist private matches."""
 from contextlib import ExitStack
 from pathlib import Path
+import hashlib
+import importlib.util
 import sys
 from unittest.mock import patch
 
@@ -36,8 +38,28 @@ def verify():
             raise ValueError("Timing gate failed",measurements)
 
 
-def replay(jobs):
+def frozen_voice():
+    """Load an exact R9 snapshot if the checkout only trimmed trailing space."""
+    key = "scripts.utterance_speaker_round9"
+    name = "utterance_speaker_round9.py"
+    seal = lab.load(Path("tmp/splab9/limited.seal"))[name]
+    current = Path("scripts",name).read_bytes()
+    if hashlib.sha256(current).hexdigest()==seal:
+        return
+    path = OUT/"frozen"/"scripts"/name
+    data = path.read_bytes()
+    if (hashlib.sha256(data).hexdigest()!=seal or
+            b"\n".join(line.rstrip() for line in data.split(b"\n"))!=current):
+        raise ValueError("Incompatible R9 snapshot")
+    spec = importlib.util.spec_from_file_location(key,path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.modules[key] = module
+
+
+def replay(jobs,selection=None):
     verify()
+    frozen_voice()
     if len(set(jobs))!=2 or len(jobs)!=2:
         raise ValueError("Expected two different jobs")
     state = {}
@@ -65,7 +87,12 @@ def replay(jobs):
 
     def review(old,new,ids,alt,policy):
         turns,bound = protected(old,new,ids,alt,policy)
-        result = None if ids or bound else predict(old,new,state["post"],state["wav"],state["samples"],state["words"])
+        result = None
+        if not ids and not bound:
+            with ExitStack() as choice:
+                if selection:
+                    choice.enter_context(patch("scripts.replay_round11.choose",lambda rows:selection(rows,alt)))
+                result = predict(old,new,state["post"],state["wav"],state["samples"],state["words"])
         if result:
             s,mask,chars,starts = result
             print(dict(name=state["names"][s],seconds=int(mask.sum())/100,chars=chars,

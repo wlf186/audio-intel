@@ -543,3 +543,34 @@ def test_short_sample_policies_and_split_guard(tmp_path):
         path.write_bytes(name.encode())
     with pytest.raises(ValueError, match="overlapping"):
         corpus(tmp_path)
+
+
+def test_scoped_edits_and_redaction_share_visible_identity(local):
+    from audio_intel.transcript_export import TranscriptExportRequest, export_result
+
+    job = source_job(local)
+    result = job["result"]
+    rows = result["segments"]
+    rows.append(dict(deepcopy(rows[1]), id=2))
+    for row in rows[:2]:
+        row.update(speaker_label="示例", voiceprint_match=dict(person_id="private-id", name="示例", score=.8))
+    db.update_job(job["id"], state="succeeded", result_json=result)
+    safe = export_result(result, TranscriptExportRequest())
+    assert "private-id" not in json.dumps(safe)
+    assert safe["segments"][0]["speaker"] == safe["segments"][1]["speaker"] != safe["segments"][2]["speaker"]
+    url = f"/api/v1/jobs/{job['id']}/speakers/Speaker_2"
+    selection = dict(display_id="person:private-id", revision=0, segment_ids=[1], whole=True)
+    payload = dict(name="甲", selection=selection)
+    with TestClient(api_module.create_app()) as client:
+        assert client.patch(url, json=payload).status_code == 409
+        selection["segment_ids"] = [1, 2]
+        assert client.patch(url, json=payload).status_code == 409
+        selection.update(segment_ids=[1], whole=False)
+        updated = client.patch(url, json=payload).json()
+        assert [s["speaker_label"] for s in updated["segments"]] == ["示例", "甲", "Speaker 2"]
+        assert updated["speaker_revision"] == 1
+        assert updated["segments"][0]["voiceprint_match"]["person_id"] == "private-id"
+        assert client.patch(url, json=payload).status_code == 409
+    selection.update(segment_ids=[0, 1], whole=True)
+    final = asr_speakers.rename_selection(result, "Speaker_2", [0, 1], "person:private-id", 0, True, "乙", None)
+    assert [s["speaker_label"] for s in final["segments"]] == ["乙", "乙", "Speaker 2"]

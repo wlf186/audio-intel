@@ -51,6 +51,8 @@ Images missing? [View originals](docs/assets/readme/en-US) or [download the sour
 <details>
 <summary>Explore the meeting transcript, voice reference editor, audio player and task history</summary>
 
+V1 matches voices by speaker by default. Replay important passages when voices overlap or guests are unknown. [Speaker evaluation and limitations](docs/SPEAKER_FINAL.md)
+
 [Voiceprints and hotwords](docs/LIBRARY.md) help recognize recurring speakers and specialized vocabulary. You can [correct a name](docs/API.md#asr-speaker-names-and-notes) in a single transcript without rewriting other jobs.
 
 [![Two named speakers with timestamps and segment replay](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/en-US/asr-workspace.webp)](docs/assets/readme/en-US/asr-workspace.webp)

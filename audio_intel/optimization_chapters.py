@@ -403,6 +403,8 @@ def document(result, run, units):
                 speaker=first['speaker'], speaker_label=segments[first['segment_id']].get('speaker_label'),
                 original_text=''.join(s['text'] for s in sources), sources=sources, segment_ids=list(dict.fromkeys(r['segment_id'] for r in span)),
                 scene_ids=[], text=turn['text'], omitted=not turn['text'], review_status='accepted', generation_method='model'))
+            if any(segments[r['segment_id']].get('speaker_label') != paragraphs[-1]['speaker_label'] for r in span):
+                paragraphs[-1].update(speaker=None, speaker_label=None)
             if run['config'].get('chapter_body_version') == 4:
                 if any(r['speaker'] != first['speaker'] for r in span):
                     paragraphs[-1].update(speaker=None, speaker_label=None)

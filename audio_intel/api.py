@@ -33,7 +33,7 @@ from .document_api import capabilities as document_capabilities
 from .video_api import capabilities as video_capabilities
 from .config import settings
 from .asr_enhancement import capabilities as enhancement_capabilities, request_mode, request_controls, StrengthConflict
-from .asr_speakers import merge_speakers, persist_speaker_result, speaker_identity, speaker_update_lock
+from .asr_speakers import display_id, rename_selection, merge_speakers, persist_speaker_result, speaker_identity, speaker_update_lock
 from .deployment import deployment_metadata
 from .gpu import COMPUTE_DEVICES, cached_gpu_snapshot, gpu_snapshot
 from .sample_trim import TrimRequest, save as save_trim
@@ -243,7 +243,16 @@ class HotwordListUpdateRequest(BaseModel):
     terms: list[str] | None = Field(None, description="完整替换后的热词 / Complete replacement term list")
 
 
+class SpeakerSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    segment_ids: list[int] = Field(min_length=1)
+    display_id: str
+    revision: int = Field(ge=0)
+    whole: bool = False
+
+
 class SpeakerNameRequest(BaseModel):
+    selection: SpeakerSelection | None = None
     name: str = Field(description="任务历史中的说话人显示名称；去首尾空白、非空且完整保留 / Speaker display name in this historical job; trimmed, nonempty and retained in full")
     note: str | None = Field(
         None, description="可选备注，规范化后最多 20 字；省略保留，null 或空白清除 / Optional note, at most 20 normalized characters; omission preserves it, null or blank clears it",
@@ -2339,7 +2348,7 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
             segments = [segments_by_id[item] for item in segment_ids]
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="ASR segment not found") from exc
-        speaker_ids = {item.get("speaker") for item in segments}
+        speaker_ids = {display_id(item) for item in segments}
         if len(speaker_ids) != 1:
             raise HTTPException(status_code=422, detail="Selected segments must belong to the same speaker")
         existing_sources = {
@@ -2953,8 +2962,8 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
         response_model_exclude_unset=True, tags=[JOB_TAG],
         summary="重命名 ASR 说话人 / Rename ASR speaker",
         description=bilingual(
-            "修改已成功 ASR 任务的姓名、可选备注及导出文件。姓名去首尾空白、非空且完整保留。备注省略保留，null 或空白清除，规范化后最多 20 字。同一任务中规范化姓名＋备注相同的已命名说话人合并，返回保留的 ID；段落 ID、字词、文字、时间戳不变。声纹库不修改。",
-            "Update a completed ASR speaker's name, optional note, and exports. Names are trimmed, nonempty and retained in full. Omitted notes are preserved; null or blank clears them; at most 20 normalized characters. Named speakers with the same normalized name and note merge within this job; use the surviving IDs in the response. Segment IDs, text and timestamps are preserved. The voiceprint library is unchanged.",
+            "可传 selection 指定发言和版本，局部声纹匹配必须指定，范围变化返回 409。省略时按组修改。修改已成功 ASR 任务的姓名、可选备注及导出文件。姓名去首尾空白、非空且完整保留。备注省略保留，null 或空白清除，规范化后最多 20 字。同一任务中规范化姓名＋备注相同的已命名说话人合并，返回保留的 ID；段落 ID、字词、文字、时间戳不变。声纹库不修改。",
+            "Use selection for scoped edits (required for local matches, stale selections return 409). Update a completed ASR speaker's name, optional note, and exports. Names are trimmed, nonempty and retained in full. Omitted notes are preserved; null or blank clears them; at most 20 normalized characters. Named speakers with the same normalized name and note merge within this job; use the surviving IDs in the response. Segment IDs, text and timestamps are preserved. The voiceprint library is unchanged.",
         ),
         operation_id="updateJobSpeaker",
         responses={
@@ -2979,8 +2988,19 @@ document.querySelector('.docs-navigation').addEventListener('click', event => {
                 if speaker is None:
                     raise HTTPException(status_code=404, detail="Speaker not found")
                 note = payload.note if "note" in payload.model_fields_set else speaker_identity(speaker)[1]
-                speaker.update(name=name, note=note, label_source="manual")
-                result, _mapping = merge_speakers(result, preferred_id=speaker_id)
+                if payload.selection:
+                    sel = payload.selection
+                    if "note" not in payload.model_fields_set:
+                        first = next((s for s in result["segments"] if s["id"] == sel.segment_ids[0]), {})
+                        note = (first.get("voiceprint_match") or {}).get("note", note)
+                    result = rename_selection(result, speaker_id, sel.segment_ids, sel.display_id,
+                                              sel.revision, sel.whole, name, note)
+                else:
+                    if any(s.get("voiceprint_match") and s["speaker"] == speaker_id for s in result["segments"]):
+                        raise ValueError("请指定目标发言 / Explicit selection required for local matches")
+                    speaker.update(name=name, note=note, label_source="manual")
+                    result, _mapping = merge_speakers(result, preferred_id=speaker_id)
+                    result["speaker_revision"] = result.get("speaker_revision", 0) + 1
                 return persist_speaker_result(
                     job_id, result, job["request"].get("export_formats", ["json", "srt", "vtt", "txt"]),
                     settings.jobs_dir / job_id / "output",

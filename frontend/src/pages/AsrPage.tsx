@@ -1,3 +1,4 @@
+import {displayId,displaySpeaker,matchesSpeaker,speakerOptions} from '../lib/speakerFilter'
 import {VoiceprintAudit,VoiceprintPreview} from '../components/VoiceprintAudit'
 import {GuideActions} from '../components/GuideActions'
 import {useTranscriptGuide,type GuideSection} from '../hooks/useTranscriptGuide'
@@ -79,8 +80,8 @@ function hotwordLimitIssue(listCount: number, stats: { terms: number; promptChar
 const SegmentRow = memo(function SegmentRow({ query, segment, speaker, active, currentTime, onPlay, onSeekWord, selected, selectionSpeaker, onToggle, onRename }: { query:string; segment: Segment; speaker?: Speaker; active: boolean; currentTime: number; onPlay: (segment: Segment) => void; onSeekWord: (start: number) => void; selected: boolean; selectionSpeaker?: string; onToggle: (segment: Segment) => void; onRename: (segment: Segment) => void }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
-  const disabled = Boolean(selectionSpeaker && selectionSpeaker !== segment.speaker)
-  const identity = speakerIdentity(speaker, segment.speaker_label)
+  const disabled = Boolean(selectionSpeaker && selectionSpeaker !== displayId(segment))
+  const identity = segment.voiceprint_match ? {name:segment.voiceprint_match.name,note:segment.voiceprint_match.note || ''} : speakerIdentity(speaker, segment.speaker_label)
   return (
     <article className={`segment-row ${active ? 'active ' : ''}${selected ? 'selected-segment' : ''}`} data-search-owner={segment.id} data-reader-id={segment.id} data-reader-time={segment.start} data-reader-end={segment.end} data-source-id={segment.id}>
       <label className="segment-select" title={t('asr.results.selectForVoiceprint')}>
@@ -270,8 +271,14 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     setReaderJobId(selectedJobId);setQuery(readReadingFilter(selectedJobId).query);setSpeakerFilter(readReadingFilter(selectedJobId).speaker);setVisibleSegmentCount(bookmark?.visibleCount||segmentBatchSize)
   }
   const [selectedSegments, setSelectedSegments] = useState<Set<number>>(() => new Set())
+  const [wholeRename,setWholeRename]=useState(false)
   const [renameSpeaker, setRenameSpeaker] = useState<{
     id: string
+    row:number
+    currentIds:number[]
+    key:string
+    ids:number[]
+    revision:number
     label: string
   }>()
   const [renameValue, setRenameValue] = useState('')
@@ -350,21 +357,34 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   const originalDownloadUrl=result?.playback_url?`${result.playback_url}${result.playback_url.includes('?')?'&':'?'}download=true`:undefined
   const playbackUrl=enhancedPlayback&&enhancedAudio?enhancedAudio:result?.playback_url||selected?.source_url||(selected?sourceUrl(selected.id):undefined)
   useReaderBookmark(selectedSummary?`${selectedSummary.id}:segments`:'',segmentList,{active:!overview&&(view==='results'&&!videoReading||view==='results'&&!result?.video),ready:Boolean(result)&&query===deferredQuery,visibleCount:visibleSegmentCount,query:deferredQuery.trim().toLocaleLowerCase(),speakerFilter})
+  const filterOptions=useMemo(()=>speakerOptions(result),[result])
+  useEffect(()=>{
+    if(result&&selected?.id===selectedJobId&&speakerFilter!=='all'&&!filterOptions.some(option=>option.id===speakerFilter)){
+      setSpeakerFilter('all')
+      saveReadingFilter(selected.id,query,'all')
+    }
+  },[filterOptions,query,result,selected?.id,selectedJobId,speakerFilter])
   const speakerById = useMemo(() => new Map((result?.speakers || []).map((speaker) => [speaker.id, speaker])), [result?.speakers])
-  const verification = renameSpeaker && speakerById.get(renameSpeaker.id)?.verification
+  const verification = renameSpeaker && renameSpeaker.key===renameSpeaker.id && speakerById.get(renameSpeaker.id)?.verification
   const alignmentDowngraded = Boolean(selected?.request.language === 'Auto' && selected.request.align === true && result?.timestamp_precision === 'segment' && result.language && !alignerLanguages.includes(result.language))
   const duration = result?.duration || 0
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase()
   const segments = useMemo(() => {
     const values = result?.segments || []
-    return values.filter((segment) => segment.text.trim() && (!normalizedQuery || segment.text.toLocaleLowerCase().includes(normalizedQuery)) && (speakerFilter === 'all' || segment.speaker === speakerFilter))
+    return values.filter((segment) => segment.text.trim() && (!normalizedQuery || segment.text.toLocaleLowerCase().includes(normalizedQuery)) && matchesSpeaker(segment,speakerFilter))
   }, [result?.segments, normalizedQuery, speakerFilter])
   const searchEntries = useMemo(()=>segments.map(s=>({id:String(s.id),texts:[s.text]})),[segments])
   const visibleSegments = useMemo(() => segments.slice(0, visibleSegmentCount), [segments, visibleSegmentCount])
   const revealedSegmentId=segmentReveal&&Math.abs(currentTime-segmentReveal.time)<.01?segments[readingIndex(segments,segmentReveal.time)]?.id:undefined
   const activeSegmentIndex = useMemo(() => activeIntervalIndex(segments,currentTime), [currentTime, segments])
-  const selectionSpeaker = useMemo(() => result?.segments?.find((segment) => selectedSegments.has(segment.id))?.speaker, [result?.segments, selectedSegments])
-  const selectionLabel = result?.speakers?.find((speaker) => speaker.id === selectionSpeaker)?.label || selectionSpeaker?.replace('_', ' ') || ''
+  const selectedRow = segments.find(s=>selectedSegments.has(s.id))
+  const selectionSpeaker = selectedRow && displayId(selectedRow)
+  const selectionLabel = selectedRow?.speaker_label || ''
+  useEffect(()=>{
+    if(!selectedSegments.size)return
+    const visible=new Set(segments.map(s=>s.id))
+    if([...selectedSegments].some(id=>!visible.has(id)))setSelectedSegments(new Set())
+  },[segments,selectedSegments])
   const models: AsrModelCapability[] = asrModels.length
     ? asrModels
     : [
@@ -470,6 +490,8 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     setMediaError('')
     setMediaLoading(true)
     setSelectedSegments(new Set())
+    setRenameSpeaker(undefined)
+    setLibraryOpen(false)
     setResultError('')
     setResultNotice('')
   }, [selectedSummary?.id])
@@ -492,13 +514,14 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   }
   const revealTimelineTime=useCallback((time:number)=>{
     const token=++navigationSequence.current
+    if(selectedJobId)saveReadingFilter(selectedJobId,'','all')
     if(result?.video&&videoReading){
       setQuery('');setSpeakerFilter('all')
       const items=videoScenes.data?.scenes||[]
       const scene=items[readingIndex(items,time)]
       setSceneReveal({sceneId:scene?.id,time,token})
     }else {setQuery('');setSpeakerFilter('all');setSegmentReveal({time,token})}
-  },[result?.video,videoReading,videoScenes.data])
+  },[result?.video,videoReading,videoScenes.data,selectedJobId])
   function seekScene(scene:VideoScene){
     stopAt.current=undefined
     seekWord(scene.start)
@@ -638,8 +661,11 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     if (!player || !duration) return
     stopAt.current = undefined
     player.currentTime = Math.max(0, Math.min(duration, ratio * duration))
-    setCurrentTime(player.currentTime)
-  }, [duration])
+    const time = player.currentTime
+    setCurrentTime(time)
+    if (overview) return
+    revealTimelineTime(time)
+  }, [duration, overview, selectedJobId, query, speakerFilter, revealTimelineTime])
   const chooseFile=(next?:File)=>{if(!next)return;const extension=next.name.split('.').pop()?.toLowerCase();if(formats&&!formats.includes(extension||'')){setError(t('video.unsupportedFormat'));return}setFile(next);setError('');setNotice('')}
   const chooseDropped = (event: React.DragEvent<HTMLElement>) => {
     event.preventDefault()
@@ -668,28 +694,34 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     if (selectionSpeaker && next !== 'all' && next !== selectionSpeaker) setSelectedSegments(new Set())
     setSpeakerFilter(next)
   }
-  const openRename = useCallback((segment: Segment) => {
+  const openRename = useCallback((segment: Segment,currentIds=[segment.id]) => {
     setRenameError('')
     setRenamePersonId('')
-    setRenameSpeaker({ id: segment.speaker, label: segment.speaker_label })
-    const identity = speakerIdentity(speakerById.get(segment.speaker), segment.speaker_label)
+    setWholeRename(false)
+    const key=displayId(segment)
+    const ids=(result?.segments||[]).filter(s=>s.text.trim()&&displayId(s)===key).map(s=>s.id)
+    setRenameSpeaker({ id: segment.speaker, label: segment.speaker_label, key, ids, currentIds, row:segment.id, revision:result?.speaker_revision??0 })
+    const identity = segment.voiceprint_match ? {name:segment.voiceprint_match.name,note:segment.voiceprint_match.note || ''} : speakerIdentity(speakerById.get(segment.speaker), segment.speaker_label)
     setRenameValue(identity.name)
     setRenameNote(identity.note)
-  }, [speakerById])
+  }, [speakerById,result])
   const saveRename = async () => {
     if (!selected || !renameSpeaker || !renameValue.trim()) return
     setRenameBusy(true)
     setRenameError('')
     try {
-      const next = await api.renameSpeaker(selected.id, renameSpeaker.id, renameValue.trim(), renameNote.trim() || null)
-      setSpeakerFilter(current => {
-        if (current === 'all' || next.speakers?.some(speaker => speaker.id === current)) return current
-        const anchor = result?.segments?.find(segment => segment.speaker === current)
-        return next.segments?.find(segment => segment.id === anchor?.id)?.speaker || 'all'
+      const next = await api.renameSpeaker(selected.id, renameSpeaker.id, renameValue.trim(), renameNote.trim() || null,{
+        display_id:renameSpeaker.key,segment_ids:wholeRename?renameSpeaker.ids:renameSpeaker.currentIds,whole:wholeRename,revision:renameSpeaker.revision
       })
-      const anchor = result?.segments?.find(segment => segment.speaker === renameSpeaker.id)
-      const updatedId = next.segments?.find(segment => segment.id === anchor?.id)?.speaker || renameSpeaker.id
-      const updatedLabel = next.speakers?.find(speaker => speaker.id === updatedId)?.label || renameValue.trim()
+      const updated = next.segments?.find(segment => segment.id === renameSpeaker.row)
+      const updatedId = updated ? displayId(updated) : 'all'
+      if(selectedSegments.size>1)setSelectedSegments(new Set())
+      if(speakerFilter!=='all'&&!speakerOptions(next).some(option=>option.id===speakerFilter)){
+        const replacement=updatedId
+        resetSegmentFilter(query,replacement)
+        setSpeakerFilter(replacement)
+      }
+      const updatedLabel = updated?.speaker_label || renameValue.trim()
       onJobResultUpdated(selected.id, next)
       setRenameSpeaker(undefined)
       setResultNotice(t('asr.notices.renamed',{from:renameSpeaker.label,to:updatedLabel}))
@@ -701,7 +733,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
   }
   const openLibrary = () => {
     setEnrollmentTrack('original')
-    const speaker = selectionSpeaker ? speakerById.get(selectionSpeaker) : undefined
+    const speaker = selectedRow ? displaySpeaker(result,selectedRow) : undefined
     const {identity,match,ambiguous}=enrollmentPerson(speaker,selectionLabel,voiceprints)
     setLibraryError('')
     setLibraryAmbiguous(ambiguous)
@@ -713,7 +745,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
     setLibraryOpen(true)
   }
   const addToLibrary = async () => {
-    if (!selected || !selectedSegments.size || targetPersonId==='__choose__') return
+    if (!selected || !selectedSegments.size || !selectedRow || segments.filter(s=>selectedSegments.has(s.id)&&displayId(s)===selectionSpeaker).length!==selectedSegments.size || targetPersonId==='__choose__') return
     setLibraryBusy(true)
     setLibraryError('')
     let creatingPerson=!targetPersonId
@@ -758,19 +790,24 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
               <input value={query} onChange={(event) => {resetSegmentFilter(event.target.value,speakerFilter);setQuery(event.target.value)}} placeholder={t('optimization.searchOriginal')} />
               <select aria-label={t('asr.results.filterSpeaker')} value={speakerFilter} onChange={(event) => changeSpeakerFilter(event.target.value)}>
                 <option value="all">{t('asr.results.allSpeakers')}</option>
-                {result?.speakers?.map((speaker) => (
+                {filterOptions.map((speaker) => (
                   <option key={speaker.id} value={speaker.id}>
                     {speaker.label}
                   </option>
                 ))}
               </select>
               {query||speakerFilter!=='all'?<button className="button" onClick={()=>{resetSegmentFilter('','all');setQuery('');changeSpeakerFilter('all')}}>{t('optimization.clearFilters')}</button>:null}
-              {!overview?<span className="transcript-count">{t('optimization.originalCount',{count:segments.length,total:result?.segments?.length||0})}</span>:null}
+              {!overview?<span className="transcript-count">{t('optimization.originalCount',{count:segments.length,total:result?.segments?.filter(s=>s.text.trim()).length||0})}</span>:null}
             </div>)
   const seekVideo = useCallback((seconds:number)=>{stopAt.current=undefined;seekWord(seconds)},[seekWord])
-  const navigateReading=useCallback((time:number)=>{setQuery('');setSpeakerFilter('all');seekVideo(time);revealTimelineTime(time)},[seekVideo,revealTimelineTime])
-  const enrollVideo = useCallback((speakerId:string,segmentIds:number[])=>{if(!selected?.id)return;audio.current?.pause();setVideoEnrollment({jobId:selected.id,speakerId,segmentIds})},[selected?.id])
-  const renameVideo = useCallback((id:string)=>{const segment=result?.segments?.find(item=>item.speaker===id);if(segment)openRename(segment)},[result?.segments,openRename])
+  const navigateReading=useCallback((time:number)=>{seekVideo(time);revealTimelineTime(time)},[seekVideo,revealTimelineTime])
+  const renameVideo = useCallback((ids:number[])=>{const segment=result?.segments?.find(item=>item.id===ids[0]);if(segment)openRename(segment,ids)},[result?.segments,openRename])
+  const enrollVideo = useCallback((speakerId:string,segmentIds:number[])=>{
+    const row=result?.segments?.find(s=>s.id===segmentIds[0])
+    if(!selected?.id||!row)return
+    audio.current?.pause()
+    setVideoEnrollment({jobId:selected.id,speakerId:displayId(row),segmentIds})
+  },[selected?.id,result])
   const selectionActions=!overview && selectedSegments.size ? (
               <div className="segment-selection" role="region" aria-label={t('asr.results.selectionActions')}>
                 <b>
@@ -979,7 +1016,7 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
               {mediaError?<div className="playback-feedback" role="alert"><span>{t('asr.results.playbackFailed')}</span><button className="button" onClick={()=>{audio.current?.load();stopAt.current=undefined;setCurrentTime(0);setPlaying(false);setMediaError('');setMediaLoading(true)}}>{t('asr.results.retryPlayback')}</button><a href={sourceUrl(selected.id,true)}>{t('asr.results.downloadSource')}</a></div>:null}
               </div>
               {guideSupported&&<GuideActions key={`guide-actions:${selected.id}`} guide={guide}/>}
-              <TranscriptExport key={selected.id} job={selected} formats={transcriptExportFormats} guideId={published?.id} overview={overview}/>
+              <TranscriptExport filtered={!!query.trim()||speakerFilter!=='all'} key={selected.id} job={selected} formats={transcriptExportFormats} guideId={published?.id} overview={overview}/>
             </div>
             <audio
               ref={audio}
@@ -1128,9 +1165,14 @@ export function AsrPage({ jobsReady, jobsError, refreshJobs, refreshHotwords, on
       {renameSpeaker ? (
         <Modal title={t('asr.rename.title')} closeLabel={t('asr.rename.close')} onClose={() => {if(!renameBusy)setRenameSpeaker(undefined)}}>
           {renameError?<p className="error" role="alert">{renameError}</p>:null}
-          <p>{t('asr.rename.help',{name:renameSpeaker.label})}</p>
+          <label>{t('asr.rename.scope')}<select value={wholeRename?'whole':'single'} disabled={renameBusy} onChange={e=>setWholeRename(e.target.value==='whole')}>
+            <option value="single">{t('asr.rename.single')}</option>
+            <option value="whole">{t('asr.rename.whole',{name:renameSpeaker.label})}</option>
+          </select></label>
+          <p>{t('asr.rename.help',{name:renameSpeaker.label,total:wholeRename?renameSpeaker.ids.length:renameSpeaker.currentIds.length})}</p>
+          <p>{result?.segments?.filter(s=>renameSpeaker.currentIds.includes(s.id)).map(s=>s.text).join('')}</p>
           {verification ? <p>{t(`verification.reason.${verification.reason}`)}{verification.clips>0&&<> · {t(verification.enhanced ? "verification.dual" : "verification.original",{count:verification.clips})}</>}</p> : null}
-          <p>{t('asr.rename.mergeHelp')}</p>
+
           <ResourceStatePanel state={voiceprintsState} loadingLabel={t('voiceprints.loadingPeople')} errorLabel={t('voiceprints.loadFailed')} retry={() => void refreshVoiceprints().catch(() => {})} />
           <label>
             {t('asr.rename.libraryPerson')}

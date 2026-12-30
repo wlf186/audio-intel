@@ -580,6 +580,7 @@ class SpeakerResponse(PublicModel):
 
 
 class SegmentResponse(PublicModel):
+    voiceprint_match: VoiceprintMatch | None = Field(None, description="仅此段的声纹姓名 / Identity for this segment only")
     id: int
     start: float
     end: float
@@ -705,6 +706,7 @@ class VoiceprintCoverage(PublicModel):
 
 
 class VoiceprintDiagnostics(PublicModel):
+    pipeline: str | None = Field(None, description="实际采用的会议分人方案 / Applied meeting speaker pipeline")
     enabled: bool | None = None
     status: str | None = None
     skipped_samples: int | None = None
@@ -717,6 +719,7 @@ class VoiceprintDiagnostics(PublicModel):
 
 
 class JobResultResponse(PublicModel):
+    speaker_revision: int | None = None
     voiceprint_library: VoiceprintDiagnostics | None = None
     audio_enhancement: AsrEnhancementResult | None = Field(None, description="本地 ASR 增强的实际状态；历史缺失不表示已增强 / Actual local ASR enhancement state; absence does not imply processing")
     video: VideoAnalysisResponse | None = Field(None, description="视频画面与原始自动分段快照 / Video sections and original automatic-section snapshot")

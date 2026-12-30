@@ -20,6 +20,12 @@ The top navigation identifies all five modules without duplicate visible page he
 
 Open the video timeline to see representative thumbnails above the waveform. The scene directory seeks to an interval start; waveform clicks seek to the exact time and reveal/highlight the matching reader content, with drag gestures revealing on release. Persistent timeline scrollbars, trackpads and touch drags over thumbnails browse the zoomed timeline without seeking; Locate playhead restores following. Explicit navigation clears detailed-reader search/speaker filters, while view changes retain independent bookmarks and existing storage lifetimes. Desktop frames sit beside text and open an enlarged view when clicked. Reading mode offers Picture detection; detailed mode offers search/filter controls. Manual section editing is API-only. Open **Audio options** to download the original, inspect processing details and play or download enhanced audio when available. Audio results retain their default waveform. See the [audio/video guide](VIDEO_TRANSCRIPTION.md).
 
+## 发言筛选与纠错 / Speaker filtering and corrections
+
+按显示姓名或 Speaker 编号筛选，点击姓名默认只改当前发言。选择整场时请核对数量，包括被搜索隐藏的发言。导出始终包含全文。V1 按组命名，历史实验任务中同一编号的部分发言可能已单独匹配姓名。
+
+Filter by displayed identity. Renaming defaults to one utterance. Check the count before editing all utterances, including hidden ones. Exports include the entire transcript. Historical local matches remain separate from unnamed rows.
+
 ## 分组与导出习惯 / Group and export preferences
 
 桌面声纹库采用等宽的人员管理区与样本详情区，两栏分别滚动。左侧先显示分组筛选与“分组管理”，再显示搜索与“新建人员”；分组新增、重命名及删除集中在管理菜单。列表表头显示当前筛选人数，勾选人员后底部才显示批量移动、删除及清除选择。窄屏继续使用列表与独立人员详情，管理菜单和批量操作均可触达。样本上传参数按详情区宽度排列，调整窗口不会重新挂载表单或播放器。布局整理不新增存储设置，也不改变现有导航、草稿和偏好的保存周期。

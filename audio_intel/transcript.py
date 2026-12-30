@@ -69,7 +69,8 @@ def paragraphs(segments: list[dict[str, Any]], *, include_sources: bool = False)
     for segment in segments:
         if not segment.get('text'):
             continue
-        if output and output[-1]['speaker'] == segment.get('speaker'):
+        if (output and output[-1]['speaker'] == segment.get('speaker')
+                and output[-1].get('speaker_label') == segment.get('speaker_label')):
             current = output[-1]
             current['text'] = join_text(current['text'], segment['text'])
             current['end'] = max(current['end'], segment['end'])

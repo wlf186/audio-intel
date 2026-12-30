@@ -125,6 +125,10 @@ ASR merges VAD speech regions into roughly 20–60 second chunks. When word time
 
 ### Diarization and voiceprints
 
+V1 is the production baseline. Set `AUDIO_INTEL_SPEAKER_VERIFICATION_V2=0` and `AUDIO_INTEL_SPEAKER_PIPELINE=legacy` together. For voiceprint-enabled jobs verify `voiceprint_library.version=1` with no meeting pipeline. The registry resolves meeting assets separately from verification, so leaving a meeting selector active can still require those assets. The standard V1 path needs neither the meeting runtime nor the two meeting checkpoints.
+
+V2, R10, R11 and R15 are retained for research. A historical meeting result may identify only some segments of a cluster. Resolve a segment match by its person ID and otherwise use the speaker ID. Never propagate one local label across an entire cluster. See the [decision and evaluation record](SPEAKER_FINAL.md).
+
 Short audio bypasses the upstream low-window single-speaker fallback. A known speaker count uses KMeans; automatic count uses conservative short-audio cosine clustering and an additional whole-segment review for weak candidate splits. CAM++ operates in single-active-speaker mode, so true overlapping speech is still assigned to one speaker.
 
 The voiceprint library runs after diarization. By default each speaker independently selects its best person match above the fixed cosine threshold, allowing multiple clusters to match one person. Result assembly then merges named speakers by normalized name plus note, keeping the first ID in the speaker list and remapping segment and word speaker references. Clustering, segment boundaries, text and timestamps are preserved. Different notes and unnamed default speakers stay separate. Names and notes are task snapshots: later library edits do not rewrite them.

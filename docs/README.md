@@ -43,6 +43,7 @@ The last two links require a running default installation. For a custom host, po
 
 Measurements apply to the environment and version in each report. 以下结果以报告中的版本和硬件为准。
 
+- [Speaker recognition decision and evaluation / 说话人识别选型与复盘](SPEAKER_FINAL.md)
 - [Performance / 性能](PERFORMANCE_VALIDATION.md) · [Video detection / 画面检测](VIDEO_DETECTION_VALIDATION.md) · [Document TTS / 文档合成](DOCUMENT_TTS_VALIDATION.md)
 - [Legacy expression optimization API / 旧版表达优化接口](EXPRESSION_OPTIMIZATION.md) · [Validation / 验证](EXPRESSION_OPTIMIZATION_VALIDATION.md) · [Batching / 分包](EXPRESSION_OPTIMIZATION_PACKETS_VALIDATION.md) · [Modes / 模式](EXPRESSION_OPTIMIZATION_THREE_MODE_VALIDATION.md)
 

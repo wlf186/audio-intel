@@ -51,6 +51,8 @@
 <details>
 <summary>展开查看会议转写、声音克隆、合成试听和任务记录</summary>
 
+默认使用 V1 按说话人匹配姓名。录音里有陌生人或抢话时，请回听关键发言。[识别方案与局限](docs/SPEAKER_FINAL.md)
+
 [声纹库和热词](docs/LIBRARY.md)帮助识别常见发言人及专业词汇。可以[单独修正一份转写中的姓名](docs/API.md#asr-speaker-names-and-notes)，其他历史任务不受影响。
 
 [![两人对话的姓名、时间戳和分段回听](https://gcore.jsdelivr.net/gh/wlf186/audio-intel@1cd27eca229e5ec1ba3e64acfaecc70912665085/docs/assets/readme/zh-CN/asr-workspace.webp)](docs/assets/readme/zh-CN/asr-workspace.webp)

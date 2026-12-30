@@ -109,6 +109,7 @@ export function JobsPage({liveJobs,liveJobsReady,query,setQuery,refreshRecentJob
 
  const requestPage=useCallback(async()=>{
   const sequence=++requestSequence.current
+  setPendingDelete([])
   setLoading(true)
   setLoadError('')
   try{
@@ -117,7 +118,7 @@ export function JobsPage({liveJobs,liveJobsReady,query,setQuery,refreshRecentJob
    if(response.total>0&&query.offset>=response.total){setQuery(current=>({...current,offset:Math.floor((response.total-1)/query.limit)*query.limit}));return}
    setPage(response)
    setLoadError('')
-  }catch(cause){if(sequence===requestSequence.current)setLoadError((cause as Error).message)}finally{if(sequence===requestSequence.current)setLoading(false)}
+  }catch(cause){if(sequence===requestSequence.current){setPage(undefined);setSelected(new Set());setLoadError((cause as Error).message)}}finally{if(sequence===requestSequence.current)setLoading(false)}
  },[query,setQuery])
 
  useEffect(()=>{void requestPage()},[requestPage,reloadVersion])
@@ -200,11 +201,11 @@ export function JobsPage({liveJobs,liveJobsReady,query,setQuery,refreshRecentJob
    <label><span>{t('jobs.history.pageSize')}</span><select value={query.limit} onChange={event=>updateQuery({limit:Number(event.target.value) as JobHistoryQuery['limit']})}>{pageSizes.map(value=><option key={value} value={value}>{t('jobs.history.pageSizeOption',{count:value})}</option>)}</select></label>
   </div>
   {hasNewJobs?<div className="new-jobs-banner" role="region" aria-label={t('jobs.history.newJobsRegion')}><span>{t('jobs.history.newJobs')}</span><button type="button" onClick={showNewest}>{t('jobs.history.showNewest')}</button></div>:null}
-  {selected.size?<div className="selection-bar" role="region" aria-label={t('jobs.history.batchActions')}><span><b>{selected.size}</b> {t('jobs.history.selected',{count:selected.size})} · {storageTotal([...selected])}</span><button disabled={busy} onClick={()=>void remove([...selected])}>{busy?<LoaderCircle className="spin"/>:<Trash2/>}{busy?t('jobs.history.cleaning'):t('jobs.history.deleteSelected')}</button></div>:null}
+  {selected.size&&!loading&&search.trim()===query.search.trim()?<div className="selection-bar" role="region" aria-label={t('jobs.history.batchActions')}><span><b>{selected.size}</b> {t('jobs.history.selected',{count:selected.size})} · {storageTotal([...selected])}</span><button disabled={busy} onClick={()=>void remove([...selected])}>{busy?<LoaderCircle className="spin"/>:<Trash2/>}{busy?t('jobs.history.cleaning'):t('jobs.history.deleteSelected')}</button></div>:null}
   {loadError?<ResourceStatePanel state="error" loadingLabel={t('jobs.history.loading')} errorLabel={loadError} retry={()=>void requestPage()}/>:null}
   {notice?<p className="notice" role="status">{notice}</p>:null}{error?<p className="error" role="alert">{error}</p>:null}{copiedId?<span className="sr-only" role="status" aria-live="polite">{t('jobs.history.copiedId',{id:copiedId})}</span>:null}
   <div className="job-storage-toolbar"><span>{t('jobs.history.storageScope')}</span><button type="button" className="button" disabled={storage.waiting||!items.length} onClick={storage.retry}>{t('jobs.history.refreshStorage')}</button></div>
-  <div className="jobs-table" role="table" aria-label={t('jobs.history.title')} aria-busy={loading}><div className="table-head" role="row"><span className="select-cell" role="columnheader"><input ref={selectAll} type="checkbox" aria-label={t('jobs.history.selectAll')} checked={allSelected} disabled={!eligible.length||busy} onChange={toggleAll}/></span><span role="columnheader">{t('jobs.history.columns.task')}</span><span role="columnheader">{t('jobs.history.columns.kind')}</span><span role="columnheader">{t('jobs.history.columns.status')}</span><span role="columnheader">{t('jobs.history.columns.created')}</span><span role="columnheader">{t('jobs.history.columns.elapsed')}</span><span role="columnheader">{t('jobs.history.columns.progress')}</span><span role="columnheader" className="job-storage-heading">{t('jobs.history.columns.storage')}</span><span role="columnheader">{t('jobs.history.columns.actions')}</span></div>{items.map(job=>{
+  <div className="jobs-table" role="table" aria-label={t('jobs.history.title')} aria-busy={loading} inert={loading||search.trim()!==query.search.trim()}><div className="table-head" role="row"><span className="select-cell" role="columnheader"><input ref={selectAll} type="checkbox" aria-label={t('jobs.history.selectAll')} checked={allSelected} disabled={loading||!eligible.length||busy} onChange={toggleAll}/></span><span role="columnheader">{t('jobs.history.columns.task')}</span><span role="columnheader">{t('jobs.history.columns.kind')}</span><span role="columnheader">{t('jobs.history.columns.status')}</span><span role="columnheader">{t('jobs.history.columns.created')}</span><span role="columnheader">{t('jobs.history.columns.elapsed')}</span><span role="columnheader">{t('jobs.history.columns.progress')}</span><span role="columnheader" className="job-storage-heading">{t('jobs.history.columns.storage')}</span><span role="columnheader">{t('jobs.history.columns.actions')}</span></div>{items.map(job=>{
    const canDelete=job.state!=='running'
    const stopping=job.state==='running'&&(job.stage==='cancelling'||cancellingIds.has(job.id))
    const device=deviceName(job)
@@ -213,7 +214,7 @@ export function JobsPage({liveJobs,liveJobsReady,query,setQuery,refreshRecentJob
    const stageLabel=stopping?t('jobs.stages.cancelling'):live.stage
    const failure=job.state==='failed'?jobFailurePresentation(job,t):undefined
    return <div className={`table-row ${selected.has(job.id)?'selected':''}`} role="row" key={job.id}>
-    <span className="select-cell" role="cell"><label><input type="checkbox" aria-label={t('jobs.history.selectTask',{name:job.display_name})} checked={selected.has(job.id)} disabled={!canDelete||busy} title={canDelete?t('jobs.history.selectTaskShort'):t('jobs.history.cancelBeforeSelect')} onChange={()=>toggle(job.id)}/></label></span>
+    <span className="select-cell" role="cell"><label><input type="checkbox" aria-label={t('jobs.history.selectTask',{name:job.display_name})} checked={selected.has(job.id)} disabled={loading||!canDelete||busy} title={canDelete?t('jobs.history.selectTaskShort'):t('jobs.history.cancelBeforeSelect')} onChange={()=>toggle(job.id)}/></label></span>
     <span className="job-name" role="rowheader"><b>{job.display_name}</b><small className="job-meta"><span className="job-id" title={t('jobs.history.fullId',{id:job.id})}>{t('jobs.history.shortId',{id:job.id.slice(0,12)})}</span><button type="button" className={`copy-job-id ${copiedId===job.id?'copied':''}`} aria-label={t(copiedId===job.id?'jobs.history.copiedFullIdWithValue':'jobs.history.copyFullIdWithValue',{id:job.id})} title={t(copiedId===job.id?'jobs.history.copiedFullId':'jobs.history.copyFullId')} onClick={()=>void copyJobId(job.id)}>{copiedId===job.id?<Check/>:<Copy/>}</button><span aria-hidden="true">·</span><span>{device}</span><span className="storage-mobile">· {storageText(job.id)}</span></small></span>
     <span className="kind" role="cell" data-label={t('jobs.history.columns.kind')}>{job.kind.toUpperCase()}</span>
     <span className={`status ${job.state}`} role="cell" data-label={t('jobs.history.columns.status')}>{stopping?t('jobs.safelyStopping'):t(`jobs.history.state.${job.state}`)}</span>

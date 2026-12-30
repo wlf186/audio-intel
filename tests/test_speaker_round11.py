@@ -101,8 +101,40 @@ def fake(jobs):
     for _ in jobs:
         turns,names=replay.prior.protected([],[],{0:"x"},{},"conservative")
         assert names=={0:"x"}
-with patch.object(replay,"verify"),patch.object(replay.prior,"run",fake),patch.object(
+with patch.object(replay,"verify"),patch.object(replay,"frozen_voice"),patch.object(replay.prior,"run",fake),patch.object(
         replay.prior,"protected",return_value=([],{0:"x"})),patch.object(replay,"predict") as predict:
     assert not replay.replay(["a","b"])
     predict.assert_not_called()
+""")
+
+
+def test_strong_local_evidence_is_required_when_old_turns_disagree():
+    check("""
+import numpy as np
+from scripts.witness_round11 import choose
+e = dict(k=0,s="x",score=np.full(2,.8),gap=np.full(2,.4),votes=10,ratio=1.,
+         risk=.1,ref=np.ones(2),strength=.86,agreement=.9,reverse=.1,
+         idx=np.arange(10),local=np.full((10,2),.75),times=np.arange(10)/10,
+         quality=np.ones(10),stable=np.ones(10))
+assert len(choose([e])[1])==5
+assert choose([e,dict(e,k=1)]) is None
+assert choose([dict(e,ratio=.9)]) is None
+e["local"][4:,0]=.65
+assert choose([e]) is None
+""")
+
+
+def test_split_needs_confirmation_on_the_new_timeline_and_clean_short_turns():
+    check("""
+import numpy as np
+from scripts.split_round11 import confirmed
+e = dict(k=0,s="x",score=np.full(2,.8),gap=np.full(2,.4),votes=10,ratio=1.,
+         risk=.1,ref=np.ones(2),strength=.86,agreement=.9,reverse=.1,
+         idx=np.arange(10),local=np.full((10,2),.5),times=np.arange(10)/10,
+         quality=np.ones(10),stable=np.ones(10),length=np.zeros(10),clean=np.ones(10))
+assert not confirmed([e],{})
+assert not confirmed([e],{0:"y"})
+assert confirmed([e],{0:"x"})[0]["s"]=="x"
+assert not confirmed([dict(e,length=np.full(10,np.log(4)))],{0:"x"})
+assert not confirmed([dict(e,clean=np.full(10,.2))],{0:"x"})
 """)

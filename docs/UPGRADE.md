@@ -1,5 +1,18 @@
 # 升级指南
 
+## 声纹识别生产基线 / Production speaker baseline
+
+新任务默认使用 V1。曾启用实验路径的部署，在项目根目录 `.env` 同时设置以下两项，检查外部环境没有覆盖它们，并按[维护流程](#local-development-and-deployment)重启原有服务。
+
+```dotenv
+AUDIO_INTEL_SPEAKER_VERIFICATION_V2=0
+AUDIO_INTEL_SPEAKER_PIPELINE=legacy
+```
+
+用开启分人和声纹库的新任务确认 `voiceprint_library.version` 为 1，`pipeline` 缺省或为空。仅切换策略无需迁移，不会重算历史结果。旧数据库升级仍遵循下方版本说明。V1 无需会议实验环境。参见[选型复盘](SPEAKER_FINAL.md)。
+
+V1 is the default for new jobs. On experimental installations set both values above, check external overrides and restart all previously enabled services. Verify version 1 and an absent or null meeting pipeline on a fresh diarized voiceprint job. Switching policies alone requires no migration and preserves existing results.
+
 ## 开发版声纹复核 / Speaker verification preview
 
 SQLite v32 → v33 只新增可重建的声纹分析缓存列。停服后先按[升级备份范围](#upgrade-backup-scope)备份 SQLite，重建前端并恢复原服务。旧任务和样本音频保持不变。试用时在项目根目录 .env 设置 `AUDIO_INTEL_SPEAKER_VERIFICATION_V2=1` 并重启，移除此项并重启即可恢复原匹配策略。样本质量在下次参与复核后更新。

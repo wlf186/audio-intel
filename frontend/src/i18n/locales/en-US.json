@@ -1,5 +1,6 @@
 {
   "audit": {
+    "unmatched": "No name matched",
     "title": "Voiceprint diagnostics",
     "groups": "Submitted groups",
     "scope": "{{people}} people selected · {{total}} samples",
@@ -166,6 +167,7 @@
     "staleSelection": "Unavailable groups were removed. Review your selection."
   },
   "transcriptExport": {
+    "fullNotice": "The entire transcript will be exported. Speaker and keyword filters do not affect the download.",
     "html": "HTML (offline reading)",
     "concise": "Concise export",
     "editable": "Editable document",
@@ -1115,7 +1117,10 @@
       "libraryHelp": "Choosing a person fills in their name and note. You can still edit both.",
       "mergeHelp": "Speakers with the same name and note merge automatically. Future edits update every segment of the merged person.",
       "close": "Close rename dialog",
-      "help": "All segments and export files for {{name}} will be updated.",
+      "scope": "Apply to",
+      "single": "This utterance only",
+      "whole": "All utterances by {{name}} in this recording",
+      "help": "Update {{total}} utterance(s) by {{name}} and refresh exports.",
       "newName": "New name",
       "save": "Save name"
     },

@@ -8,7 +8,9 @@ for(const width of [1440,390]){
   const {state,errors}=await uxFixture(page)
   await page.goto('/#asr');await page.getByRole('tab',{name:'任务与结果',exact:true}).click();await expect(page.locator('.video-section').first()).toBeVisible()
   await assertReachable(page,width)
+  await page.locator('.transcript-tools input').fill('第 2 段')
   await openTranscriptExport(page)
+  await expect(page.getByRole('dialog')).toContainText('筛选不会影响导出')
   await expect(page.getByRole('link',{name:'管理脱敏规则'})).toBeVisible()
   await expect(page.locator('.transcript-export-modal .modal-actions .primary')).toBeEnabled()
   await page.getByRole('checkbox',{name:'脱敏导出'}).uncheck()
@@ -157,3 +159,19 @@ test('browser back waits for draft confirmation and cancellation restores the UR
  await dialog.locator('.modal-actions').getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/#library\/voiceprints$/)
  await page.goBack();await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'放弃并继续',exact:true}).click();await expect(page).toHaveURL(/#asr$/);await expect(page.getByRole('main',{name:'转写工作台',exact:true})).toBeVisible();expect(errors).toEqual([])
 })
+
+for(const [personId,sampleId] of [['removed','missing'],['person-0','missing']]){
+ test('never substitute a stale clone reference '+personId,async({page})=>{
+  const {errors}=await uxFixture(page)
+  await page.addInitScript(pref=>localStorage.setItem('audio-intel:tts-preferences:v2',JSON.stringify(pref)),{mode:'inline_clone',cloneSource:'voiceprint',personId,sampleId})
+  await page.goto('/#tts')
+  const sample=page.getByLabel('TTS 声纹样本')
+  await expect(sample).toHaveValue('')
+  await expect(page.getByRole('button',{name:'生成语音',exact:true})).toBeDisabled()
+  if(personId==='person-0'){
+   await sample.selectOption('sample-0')
+   await expect(sample).toHaveValue('sample-0')
+  }
+  expect(errors).toEqual([])
+ })
+}

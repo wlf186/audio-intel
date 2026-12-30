@@ -62,7 +62,7 @@ async function workspace(page:Page,options:{libraryDelay?:Promise<void>;failPeop
   if(path.includes('/speakers/')){
    const input=route.request().postDataJSON() as {name:string;note:string|null}
    const speakerId=path.split('/').at(-1)!
-   state.requests.push({speakerId,...input})
+   state.requests.push({speakerId,name:input.name,note:input.note})
    await state.renameDelay
    if(state.failRename)return route.fulfill({status:503,json:{detail:'资料暂未保存，请重试'}})
    const note=input.note?.trim()||null
@@ -109,7 +109,7 @@ for(const width of [1440,390])test(`ASR notes merge identities and preserve filt
  await expect(dialog.getByLabel('新名称')).toHaveValue('旧名')
  await expect(dialog).toContainText('原音与增强音复核 4 段')
  await expect(dialog.getByLabel('备注（选填）')).toHaveValue('旧备注')
- await expect(dialog).toContainText('姓名和备注都相同的说话人会自动合并')
+ await expect(dialog.getByLabel('修改范围')).toHaveValue('single')
  const picker=dialog.getByLabel('从声纹库选择人员')
  await expect(picker).toHaveValue('')
  await expect(picker.locator('option',{hasText:'许榕俊（研发）'})).toHaveCount(1)
@@ -164,6 +164,7 @@ for(const width of [1440,390])test(`ASR notes merge identities and preserve filt
  await page.getByRole('button',{name:'重命名说话人 许榕俊（研发）',exact:true}).first().click()
  await expect(dialog.getByLabel('新名称')).toHaveValue('许榕俊')
  await expect(dialog.getByLabel('备注（选填）')).toHaveValue('研发')
+ await dialog.getByLabel('修改范围').selectOption('whole')
  await dialog.getByLabel('备注（选填）').fill('')
  await dialog.getByRole('button',{name:'保存名称'}).click()
  await expect(dialog).toHaveCount(0)
@@ -287,6 +288,7 @@ test('ASR empty library allows manual renaming and note clearing',async({page})=
  await expect(dialog.getByRole('alert')).toHaveCount(0)
  await expect(dialog.getByRole('status')).toHaveCount(0)
  await dialog.getByLabel('新名称').fill('手动人员')
+ await dialog.getByLabel('修改范围').selectOption('whole')
  await dialog.getByLabel('备注（选填）').fill('')
  await dialog.getByRole('button',{name:'保存名称'}).click()
  await expect(dialog).toHaveCount(0)

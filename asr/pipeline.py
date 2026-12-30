@@ -195,6 +195,7 @@ def diarize(
     voiceprint_people: list[dict[str, Any]] | None = None,
     return_metadata: bool = False,
     enhanced_path: Path | None = None,
+    meeting_state: dict[str, Any] | None = None,
 ) -> Any:
     import torch
     from funasr import AutoModel
@@ -273,6 +274,14 @@ def diarize(
                 if isinstance(exc, AsrResourceLimitError):
                     raise
                 voiceprint_status = {"status": "degraded", "indexed_samples": 0}
+    if meeting_state and speaker_centers is not None and len(set(labels)) <= 8:
+        from .meeting import review
+        try:
+            review(meeting_state, model, voiceprint_people or [], audio, diarized, enhanced_path, excluded, matches)
+        except (AsrResourceLimitError, torch.cuda.OutOfMemoryError):
+            raise
+        except Exception:
+            logger.exception("Job %s meeting review failed, retaining legacy", meeting_state.get("job_id"))
     return (result, matches, voiceprint_status) if return_metadata else result
 
 
@@ -992,6 +1001,16 @@ def _process_job(context: JobContext) -> dict[str, Any]:
     else:
         audio, rate = _mock_audio(source, normalized) if settings.mock_mode else decode_audio(source, normalized)
     duration = len(audio) / rate
+    from audio_intel.model_registry import meeting_enabled
+    meeting_state = {}
+    if (meeting_enabled() and settings.speaker_verification and compute_device == "gpu"
+            and not settings.mock_mode and request.get("diarize") and not request.get("speaker_count")
+            and request.get("purpose") not in {"voiceprint_import", "tts_clone_reference"}
+            and 0 < duration <= 4500):
+        from .meeting import extract
+        pool = store_stack.get().enter_context(ThreadPoolExecutor(max_workers=1))
+        meeting_state = dict(job_id=context.job_id, pending=pool.submit(extract, normalized), path=normalized,
+                             mode=os.environ["AUDIO_INTEL_SPEAKER_PIPELINE"])
     try:
         waveform = waveform_peaks(audio, 240)
     except Exception as exc:
@@ -1111,6 +1130,8 @@ def _process_job(context: JobContext) -> dict[str, Any]:
         try:
             if settings.speaker_verification and chunk_source == enhanced:
                 kwargs["enhanced_path"] = enhanced
+            if meeting_state:
+                kwargs["meeting_state"] = meeting_state
             return diarize(*args, **kwargs)
         finally:
             if isinstance(audio, AudioStore):
@@ -1231,6 +1252,11 @@ def _process_job(context: JobContext) -> dict[str, Any]:
     full_alignment = should_align and all(
         not item["text"].strip() or item.get("words") for item in items
     )
+    reviewed = bool(full_alignment and meeting_state.get("turns"))
+    if reviewed:
+        from .meeting import render_review, timeline
+        diarization = timeline(meeting_state["turns"])
+        voiceprint_matches = {}
     result = assemble(
         items,
         diarization,
@@ -1240,6 +1266,24 @@ def _process_job(context: JobContext) -> dict[str, Any]:
         voiceprint_matches=voiceprint_matches,
     )
     decisions = voiceprint_status.pop("decisions", {})
+    if meeting_state:
+        voiceprint_status["pipeline"] = meeting_state["mode"] if reviewed else "legacy"
+        if not reviewed:
+            logger.info("Job %s using legacy speaker pipeline: %s", context.job_id,
+                        "incomplete alignment" if not full_alignment else "meeting timeline unavailable")
+    if reviewed:
+        decisions = {}
+        segments, applied = render_review(meeting_state, items, requested_alignment)
+        voiceprint_status["pipeline"] = applied
+        if applied == "r15":
+            result["speakers"] = [
+                dict(id=k, label=k.replace("_", " "), label_source="default")
+                for k in sorted({s["speaker"] for s in segments})
+            ]
+        result["segments"] = segments
+        matches = {s["voiceprint_match"]["person_id"] for s in segments if s.get("voiceprint_match")}
+        if voiceprint_people:
+            voiceprint_status.update(matched_speakers=len(matches), status="matched" if matches else "no_match")
     if voiceprint_status.get("version") == 1 and voiceprint_status.get("indexed_samples"):
         for speaker in result["speakers"]:
             if not speaker.get("voiceprint_match"):

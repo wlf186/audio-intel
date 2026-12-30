@@ -56,3 +56,20 @@ for(const width of [1440,390])test(`independent prose, directory, empty blocks a
  expect(errors).toEqual([])
  await page.screenshot({path:info.outputPath('independent-reading.png')})
 })
+
+test('video speaker filter respects segment identity within one group',async({page})=>{
+ const {state,errors}=await uxFixture(page)
+ const result=state.job.result!
+ result.segments![1].voiceprint_match={person_id:'video-id',name:'示例',score:.9}
+ result.segments![1].speaker_label='示例'
+ result.video!.scenes[1].paragraphs![0].speaker_label='示例'
+ await page.goto('/#asr')
+ await page.getByRole('tab',{name:'任务与结果',exact:true}).click()
+ await page.getByLabel('按说话人过滤').selectOption({label:'示例'})
+ await expect(page.locator('.video-paragraph')).toHaveCount(1)
+ await expect(page.locator('.video-speaker')).toHaveText('示例')
+ await page.locator('.video-speaker').click()
+ await expect(page.getByLabel('新名称')).toHaveValue('示例')
+ await expect(page.getByRole('dialog')).toContainText('第 2 段')
+ expect(errors).toEqual([])
+})

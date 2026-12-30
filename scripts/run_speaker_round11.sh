@@ -12,6 +12,9 @@ export AUDIO_INTEL_LOAD_ENV=0 AUDIO_INTEL_SPEAKER_VERIFICATION_V2=1 AUDIO_INTEL_
 export PYTHONPATH="$PWD/tmp/splab4/metrics:$PWD" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export OPENBLAS_NUM_THREADS=1 NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 case "${1:-}" in
+    corroborate) module=corroborate_round11; shift ;;
+    split) module=split_round11; shift ;;
+    witness) module=witness_round11; shift ;;
     private) module=private_round11; shift ;;
     timing) module=replay_round11; shift
         for kind in "$@"; do [[ $kind == long || $kind == quiet ]] || exit 2; done

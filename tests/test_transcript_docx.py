@@ -17,18 +17,26 @@ def text(payload):
     return '\n'.join(p.text for p in document.paragraphs) + '\n'.join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
 
 
-def test_audio_merges_same_id_preserves_words_and_special_characters(tmp_path):
+@pytest.mark.parametrize("same_label", [True, False])
+def test_audio_merges_same_id_preserves_words_and_special_characters(tmp_path, same_label):
     result = transcript()
     result['segments'].extend([
         {'id':1,'speaker':'Speaker_0','speaker_label':'Vince','start':3,'end':4,'text':'嗯，<xml> & "中文"\n下一行。'},
         {'id':2,'speaker':'Speaker_1','speaker_label':'Vince','start':4,'end':5,'text':'另一个人。'},
     ])
+    if same_label:
+        result['segments'][0]['speaker_label'] = 'Vince'
     before = deepcopy(result)
     payload = docx.render('测试', result, tmp_path)
     document = Document(io.BytesIO(payload))
     labels = [p for p in document.paragraphs if ' – ' in p.text]
-    assert len(labels) == 2
-    assert '00:00:04' in labels[0].text
+    assert len(labels) == (2 if same_label else 3)
+    if same_label:
+        assert '00:00:04' in labels[0].text
+    else:
+        assert 'Vince Carter（01234567）' in labels[0].text
+        assert '00:00:03' in labels[0].text
+        assert 'Vince' in labels[1].text and '00:00:04' in labels[1].text
     assert '嗯，<xml> & "中文"\n下一行。' in text(payload)
     assert result == before
 

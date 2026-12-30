@@ -1,5 +1,6 @@
 {
   "audit": {
+    "unmatched": "未匹配姓名",
     "title": "声纹识别详情",
     "groups": "提交时的分组",
     "scope": "选中 {{people}} 人，样本 {{total}} 条",
@@ -166,6 +167,7 @@
     "staleSelection": "已移除不存在的分组，请检查当前选择。"
   },
   "transcriptExport": {
+    "fullNotice": "将导出完整转写内容，当前说话人和关键词筛选不会影响导出。",
     "html": "HTML（离线阅读）",
     "concise": "简洁导出",
     "editable": "可编辑图文",
@@ -1115,7 +1117,10 @@
       "libraryHelp": "选择后填入姓名和备注，仍可手动修改。",
       "mergeHelp": "姓名和备注都相同的说话人会自动合并；合并后再次编辑将更新其全部段落。",
       "close": "关闭重命名",
-      "help": "{{name}} 的所有段落和导出文件都会同步更新。",
+      "scope": "修改范围",
+      "single": "仅当前发言",
+      "whole": "整场中 {{name}} 的全部发言",
+      "help": "将修改 {{name}} 的 {{total}} 条发言并更新导出文件。",
       "newName": "新名称",
       "save": "保存名称"
     },

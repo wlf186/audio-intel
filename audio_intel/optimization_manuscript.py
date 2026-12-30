@@ -26,7 +26,10 @@ def groups(refs):
 
 def dialogue(span, segments):
     rows = []
-    for person, refs in groupby(span, key=lambda r: r['speaker']):
+    def identity(ref):
+        return ref['speaker'], segments[ref['segment_id']].get('speaker_label')
+
+    for (person, _), refs in groupby(span, key=identity):
         parts = list(refs)
         name = segments[parts[0]['segment_id']].get('speaker_label') or person
         text = ' '.join(chapter.source(segments, ref) for ref in parts)

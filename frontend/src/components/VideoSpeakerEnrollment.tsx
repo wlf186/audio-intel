@@ -1,3 +1,4 @@
+import {displayId,displaySpeaker} from '../lib/speakerFilter'
 import {EnrollmentTrack,type EnrollmentAudioTrack} from './EnrollmentTrack'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {useTranslation} from 'react-i18next'
@@ -16,7 +17,7 @@ export function VideoSpeakerEnrollment({job,speakerId,initialSegmentIds=[],peopl
  const [audioTrack,setAudioTrack]=useState<EnrollmentAudioTrack>('original')
  const [step,setStep]=useState<'select'|'person'>('select')
  const [selected,setSelected]=useState<Set<number>>(()=>new Set(initialSegmentIds))
- const [visible,setVisible]=useState(()=>{const values=(job.result?.segments||[]).filter(segment=>segment.speaker===speakerId);const last=Math.max(...initialSegmentIds.map(id=>values.findIndex(segment=>segment.id===id)),0);return Math.max(40,Math.ceil((last+1)/40)*40)})
+ const [visible,setVisible]=useState(()=>{const values=(job.result?.segments||[]).filter(segment=>displayId(segment)===speakerId);const last=Math.max(...initialSegmentIds.map(id=>values.findIndex(segment=>segment.id===id)),0);return Math.max(40,Math.ceil((last+1)/40)*40)})
  const [personId,setPersonId]=useState('')
  const [name,setName]=useState('')
  const [note,setNote]=useState('')
@@ -30,8 +31,9 @@ export function VideoSpeakerEnrollment({job,speakerId,initialSegmentIds=[],peopl
  const end=useRef<number|undefined>(undefined)
  const active=useRef(true)
  const submitting=useRef(false)
- const speaker=job.result?.speakers?.find(item=>item.id===speakerId)
- const segments=useMemo(()=>[...new Map((job.result?.segments||[]).filter(item=>item.speaker===speakerId).map(item=>[item.id,item])).values()].sort((a,b)=>a.start-b.start||a.id-b.id),[job.result?.segments,speakerId])
+ const first=job.result?.segments?.find(item=>displayId(item)===speakerId)
+ const speaker=first?displaySpeaker(job.result,first):undefined
+ const segments=useMemo(()=>[...new Map((job.result?.segments||[]).filter(item=>displayId(item)===speakerId&&item.text.trim()).map(item=>[item.id,item])).values()].sort((a,b)=>a.start-b.start||a.id-b.id),[job.result?.segments,speakerId])
  const imported=useMemo(()=>new Set(people.flatMap(person=>person.samples||[]).filter(sample=>sample.source_job_id===job.id).map(sample=>sample.source_segment_id)),[people,job.id])
  const selectedIds=segments.filter(segment=>selected.has(segment.id)&&!imported.has(segment.id)).map(segment=>segment.id)
  const stop=()=>{player.current?.pause();end.current=undefined;setPlaying(undefined)}

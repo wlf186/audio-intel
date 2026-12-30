@@ -1,3 +1,4 @@
+import {paragraphFilter} from '../lib/speakerFilter'
 import {hasReadingContent,pictureNumbers,relatedTextStart} from '../lib/videoPresentation'
 import {VideoFramePreview} from './VideoFramePreview'
 import {highlightText,TranscriptSearchNavigation} from './TranscriptSearch'
@@ -23,7 +24,7 @@ export function Frame({jobId,scene}:{jobId:string;scene:Pick<VideoScene,'image'|
  if(!scene.image)return <div className="video-no-frame">{t('video.noStableFrame')}</div>
  return error?<p role="alert">{t('video.frameFailed')} <button className="button" onClick={()=>{setError(false);setRetry(value=>value+1)}}>{t('common.actions.reload')}</button></p>:<><button type="button" className="video-frame" aria-label={t('workspaceSplit.enlargeFrame')} title={t('workspaceSplit.enlargeFrame')} onClick={()=>setExpanded(true)}><img loading="lazy" src={url} alt={label} onError={()=>setError(true)}/></button>{expanded?<Modal title={label} closeLabel={t('common.actions.close')} className="video-frame-modal" onClose={()=>setExpanded(false)}><img src={url} alt={label} onError={()=>{setExpanded(false);setError(true)}}/></Modal>:null}</>
 }
-export function VideoTranscript({job,guideHeading,toolbar,onUpdated,onSeek,onRename,onEnroll,resource,reveal,currentTime=0,detectionCapability,query='',speakerFilter='all'}: {guideHeading?:(id:string)=>import('react').ReactNode;job:Job;query?:string;speakerFilter?:string;resource:VideoScenesResource;reveal?:{sceneId?:string;time:number;token:number};toolbar?:HTMLElement|null;onUpdated:(id:string,result:JobResult)=>void;onSeek:(time:number)=>void;onRename:(id:string)=>void;onEnroll:(id:string,segmentIds:number[])=>void;currentTime?:number;detectionCapability?:SceneDetectionCapability}){
+export function VideoTranscript({job,guideHeading,toolbar,onUpdated,onSeek,onRename,onEnroll,resource,reveal,currentTime=0,detectionCapability,query='',speakerFilter='all'}: {guideHeading?:(id:string)=>import('react').ReactNode;job:Job;query?:string;speakerFilter?:string;resource:VideoScenesResource;reveal?:{sceneId?:string;time:number;token:number};toolbar?:HTMLElement|null;onUpdated:(id:string,result:JobResult)=>void;onSeek:(time:number)=>void;onRename:(ids:number[])=>void;onEnroll:(id:string,segmentIds:number[])=>void;currentTime?:number;detectionCapability?:SceneDetectionCapability}){
  const {t}=useTranslation()
  const {data,error,loading:refreshing,reload}=resource
  const [detectionOpen,setDetectionOpen]=useState(false)
@@ -57,12 +58,16 @@ export function VideoTranscript({job,guideHeading,toolbar,onUpdated,onSeek,onRen
  const numbers=useMemo(()=>pictureNumbers(data?.scenes||[]),[data?.scenes])
  const readingScenes=useMemo(()=>(data?.scenes||[]).filter(hasReadingContent),[data?.scenes])
  const hiddenScenes=useMemo(()=>new Set(data?.revision===job.result?.video?.revision?job.result?.video?.export_hidden_scene_ids||[]:[]),[data?.revision,job.result?.video?.revision,job.result?.video?.export_hidden_scene_ids])
- const searchEntries=useMemo(()=>(data?.scenes||[]).map(scene=>({id:scene.id,texts:(scene.paragraphs||[]).filter(p=>speakerFilter==='all'||p.speaker===speakerFilter).map(p=>p.text)})),[data?.scenes,speakerFilter])
+ const filteredParagraphs=useMemo(()=>{
+  const select=paragraphFilter(job.result?.segments,speakerFilter)
+  return (data?.scenes||[]).map(scene=>(scene.paragraphs||[]).flatMap(select))
+ },[data?.scenes,job.result?.segments,speakerFilter])
+ const searchEntries=useMemo(()=>(data?.scenes||[]).map((scene,i)=>({id:scene.id,texts:filteredParagraphs[i].map(p=>p.text)})),[data?.scenes,filteredParagraphs])
  const allParagraphs=useMemo(()=>(data?.scenes||[]).flatMap(scene=>scene.paragraphs||[]),[data?.scenes])
  const shownScenes=useMemo(()=>{
   const needle=query.trim().toLocaleLowerCase()
-  return (data?.scenes||[]).slice(0,visible).map((scene,index)=>({scene,index,paragraphs:scene.paragraphs?.filter(p=>(speakerFilter==='all'||p.speaker===speakerFilter)&&(!needle||p.text.toLocaleLowerCase().includes(needle)))})).filter(item=>hasReadingContent(item.scene)&&(!(needle||speakerFilter!=='all')||item.paragraphs?.length))
- },[data?.scenes,visible,speakerFilter,query])
+  return (data?.scenes||[]).slice(0,visible).map((scene,index)=>({scene,index,paragraphs:filteredParagraphs[index].filter(p=>!needle||p.text.toLocaleLowerCase().includes(needle))})).filter(item=>hasReadingContent(item.scene)&&(!(needle||speakerFilter!=='all')||item.paragraphs?.length))
+ },[data?.scenes,visible,speakerFilter,query,filteredParagraphs])
  const activeScene=data?.scenes[readingIndex(data.scenes,currentTime)]
  const activeParagraph=activeScene?.paragraphs?.[readingIndex(activeScene.paragraphs,currentTime)]
  const tools=detectionCapability?.preview?<div className="video-reading-tools">{detectionCapability?.preview?<button className="button" aria-label={t('sceneDetection.title')} title={t('sceneDetection.title')} disabled={!data||refreshing||Boolean(error)} onClick={()=>setDetectionOpen(true)}>{t('reading.detectAction')}</button>:null}</div>:null
@@ -76,10 +81,10 @@ export function VideoTranscript({job,guideHeading,toolbar,onUpdated,onSeek,onRen
  </div></>
 }
 
-type SceneCallbacks={onSeek:(time:number)=>void;onRename:(id:string)=>void;onEnroll:(id:string,segmentIds:number[])=>void}
+type SceneCallbacks={onSeek:(time:number)=>void;onRename:(ids:number[])=>void;onEnroll:(id:string,segmentIds:number[])=>void}
 const Paragraph=memo(function Paragraph({paragraph,active,query,onSeek,onRename,onEnroll}:SceneCallbacks&{paragraph:VideoParagraph;active:boolean;query:string}){
  const {t}=useTranslation()
- return <div className={`video-paragraph${active?' navigation-active':''}`}><div><button className="video-speaker" onClick={()=>onRename(paragraph.speaker)}>{paragraph.speaker_label}</button><button className="video-paragraph-time" onClick={()=>onSeek(paragraph.start)}>{formatTime(paragraph.start,false)} – {formatTime(paragraph.end,false)}</button><button className="icon-button video-enroll" title={t('asr.results.addToVoiceprints')} aria-label={t('asr.results.addToVoiceprints')} onClick={()=>onEnroll(paragraph.speaker,paragraph.segment_ids)}><Fingerprint size={17}/></button></div><p>{highlightText(paragraph.text,query)}</p></div>
+ return <div className={`video-paragraph${active?' navigation-active':''}`}><div><button className="video-speaker" onClick={()=>onRename(paragraph.segment_ids)}>{paragraph.speaker_label}</button><button className="video-paragraph-time" onClick={()=>onSeek(paragraph.start)}>{formatTime(paragraph.start,false)} – {formatTime(paragraph.end,false)}</button><button className="icon-button video-enroll" title={t('asr.results.addToVoiceprints')} aria-label={t('asr.results.addToVoiceprints')} onClick={()=>onEnroll(paragraph.speaker,paragraph.segment_ids)}><Fingerprint size={17}/></button></div><p>{highlightText(paragraph.text,query)}</p></div>
 })
 const SceneSection=memo(function SceneSection({jobId,scene,title,relatedTime,number,paragraphs,active,activeParagraph,hidden,query,onSeek,onRename,onEnroll}:SceneCallbacks&{jobId:string;scene:VideoScene;title?:string;relatedTime?:number;number?:number;paragraphs?:VideoParagraph[];active:boolean;activeParagraph?:VideoParagraph;hidden:boolean;query:string}){
  const {t}=useTranslation()

@@ -1,6 +1,6 @@
 import {capabilitiesFor,expect,test,type Page} from './fixtures'
 import type {Job,JobSummary} from '../src/lib/types'
-import {expandAsrSettings,showAsrResults,showAudioTimeline,closeMediaTimeline} from './asr-helpers'
+import {expandAsrSettings,showAsrResults,showAudioTimeline,closeMediaTimeline,showAudioOptions,closeAudioOptions} from './asr-helpers'
 function wave(){const b=Buffer.alloc(160044);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);for(let i=44;i<b.length;i+=2)b.writeInt16LE(Math.round(Math.sin(i/15)*8000),i);return b}
 async function fixture(page:Page){
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
@@ -220,4 +220,113 @@ test('ASR playback failure retries the WAV without falling back to the original'
  await expect.poll(()=>page.locator('.result-panel audio').evaluate((audio:HTMLAudioElement)=>audio.currentTime)).toBeGreaterThan(.1)
  expect(originalReads).toBe(0)
  expect(errors.filter(error=>!error.includes('404'))).toEqual([])
+})
+
+for(const width of [1440,390])test(`partial meeting identity at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ const {state,errors}=await fixture(page)
+ const result=state.jobs[0].result!
+ result.speakers=[{id:'Speaker_0',label:'Speaker 0',name:'Speaker 0',label_source:'default'}]
+ result.segments=result.segments!.slice(0,2).map((s,i)=>({...s,speaker_label:i?'Speaker 0':'示例',voiceprint_match:i?undefined:{person_id:'example',name:'示例',score:.8}}))
+ await showAsrResults(page)
+ const buttons=page.locator('.segment-row button.speaker')
+ await expect(buttons.first()).toContainText('示例')
+ await expect(buttons.last()).toContainText('Speaker 0')
+ await buttons.first().click()
+ await expect(page.getByRole('dialog').last()).toBeVisible()
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+ expect(errors).toEqual([])
+})
+
+for(const width of [1440,390])test(`partial speaker filter across groups at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ const {state,errors}=await fixture(page)
+ const result=state.jobs[0].result!
+ result.speakers=[0,1].map(i=>({id:`Speaker_${i}`,label:`Speaker ${i}`,label_source:'default' as const}))
+ result.segments=result.segments!.slice(0,4).map((s,i)=>({...s,speaker:i===2?'Speaker_1':'Speaker_0',
+  speaker_label:i===1?'Speaker 0':'示例',voiceprint_match:i===1?undefined:{name:'示例',person_id:i===3?'another':'first',score:.8}}))
+ await showAsrResults(page)
+ const filter=page.getByLabel('按说话人过滤')
+ await expect(filter.locator('option')).toHaveCount(4)
+ await filter.selectOption('person:first')
+ const rows=page.locator('.segment-row')
+ await expect(rows).toHaveCount(2)
+ await expect(rows.last()).toContainText('第 3 条')
+ await page.reload()
+ await expect(filter).toHaveValue('person:first')
+ await page.locator('.transcript-tools input').fill('第 1 条')
+ await expect(rows).toHaveCount(1)
+ await page.locator('.transcript-tools input').fill('')
+ await filter.selectOption('person:another')
+ await expect(rows.first()).toContainText('第 4 条')
+ await filter.selectOption('Speaker_0')
+ await expect(rows).toHaveCount(1)
+ await expect(rows.first()).toContainText('Speaker 0')
+ await expect(rows.first()).not.toContainText('示例')
+ await filter.selectOption('person:first')
+ await page.getByLabel('选择片段 1').check()
+ await page.locator('.transcript-tools input').fill('第 3 条')
+ await expect(page.getByLabel('段落选择操作')).toHaveCount(0)
+ await rows.first().locator('.speaker').click()
+ const dialog=page.getByRole('dialog').last()
+ await expect(dialog.getByLabel('修改范围')).toHaveValue('single')
+ await expect(dialog).toContainText('的 1 条发言')
+ await dialog.getByLabel('修改范围').selectOption('whole')
+ await expect(dialog).toContainText('的 2 条发言')
+ await dialog.getByLabel('新名称').fill('乙')
+ const request=page.waitForRequest(r=>r.method()==='PATCH')
+ await dialog.getByRole('button',{name:'保存名称'}).click()
+ expect((await request).postDataJSON().selection).toEqual({display_id:'person:first',segment_ids:[0,2],revision:0,whole:true})
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+ expect(errors).toEqual([])
+})
+
+for(const width of [1440,390])test(`audio waveform reveals the chosen sentence at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:900})
+ const {state,errors}=await fixture(page)
+ const result=state.jobs[0].result!
+ result.segments=result.segments!.slice(0,55).map((s,i)=>{
+  const start=i<45?i*.07:4+(i-45)*.1
+  return {...s,start,end:start+(i<45?.07:.1),words:[]}
+ })
+ result.audio_enhancement={mode:'auto',status:'applied',reason:'noise',playback_url:'/api/v1/jobs/enhanced/source',waveform:result.waveform}
+ await showAsrResults(page)
+ const player=page.locator('.result-panel audio')
+ const filter=page.getByLabel('按说话人过滤'),query=page.locator('.transcript-tools input')
+ const check=async(id:number,time:number)=>{
+  await closeMediaTimeline(page)
+  const row=page.locator(`.segment-row[data-reader-id="${id}"]`)
+  await expect(row).toHaveClass(/active/)
+  await expect(row).toBeInViewport()
+  await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeCloseTo(time,1)
+  expect(await player.evaluate((a:HTMLAudioElement)=>a.paused)).toBe(true)
+ }
+ const canvas=page.locator('.wave-area canvas')
+ const jump=async(ratio:number)=>{
+  await showAudioTimeline(page)
+  const box=(await canvas.boundingBox())!
+  await canvas.click({position:{x:box.width*ratio,y:box.height/2}})
+ }
+ await jump(.91)
+ await check(50,4.55)
+ await showAudioOptions(page)
+ await page.locator('.transport-audio-menu-panel').getByRole('button',{name:'增强音',exact:true}).click()
+ await closeAudioOptions(page)
+ await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThan(0)
+ await filter.selectOption('Speaker_0')
+ await query.fill('第 1 条')
+ await expect(page.locator('.segment-row')).toHaveCount(1)
+ await jump(.7)
+ await check(45,3.5)
+ await expect(filter).toHaveValue('all')
+ await expect(query).toHaveValue('')
+ await showAudioTimeline(page)
+ await canvas.press('Home')
+ await canvas.press('End')
+ await check(54,5)
+ await page.reload()
+ await expect(filter).toHaveValue('all')
+ await expect(query).toHaveValue('')
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+ expect(errors).toEqual([])
 })

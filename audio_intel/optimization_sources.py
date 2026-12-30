@@ -48,7 +48,8 @@ def source_groups(result: dict[str, Any], *, pause_seconds: float = 15) -> list[
         start, end = segment['start'], segment['end']
         if not math.isfinite(start) or not math.isfinite(end) or end < start:
             raise ValueError('Source interval ends before it starts')
-        if not groups or speaker != previous_speaker or start - previous_end > pause_seconds:
+        if (not groups or speaker != previous_speaker or start - previous_end > pause_seconds
+                or groups[-1].get('speaker_label') != segment.get('speaker_label')):
             scene_ids = set()
             groups.append({'id': f'g{len(groups) + 1}', 'speaker': speaker,
                            'speaker_label': segment.get('speaker_label'),

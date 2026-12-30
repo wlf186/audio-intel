@@ -473,6 +473,14 @@ curl --fail-with-body -H "Authorization: Bearer $AUDIO_INTEL_API_KEY" \
 
 `PATCH /api/v1/jobs/{job_id}/speakers/{speaker_id}` edits a successful ASR result. Its JSON body requires `name` and accepts optional `note`. Names must be nonempty after trimming and are retained in full, including library names longer than 80 characters. Notes follow the library's 20-character normalized limit: omission preserves the current note, while `null`, empty or whitespace-only input clears it. Results expose optional active `speakers[].name` and `note` alongside `label`; historical results may lack these fields.
 
+A V1 job with voiceprints enabled reports `voiceprint_library.version=1` and no meeting pipeline. V1 names are attached to speakers. Historical meeting results can also carry a segment-local `voiceprint_match`. For those results use `selection` when editing a speaker with local matches. For example, to edit just segment 12 of the speaker in the URL, given a local person ID of `example` and initial revision zero, send:
+
+```json
+{"name":"Alex","selection":{"segment_ids":[12],"display_id":"person:example","revision":0,"whole":false}}
+```
+
+Use the latest result's `speaker_revision` (default zero). For rows without a local match use the segment's `speaker` as `display_id`. For `whole=true` send all nonblank segment IDs for that identity including hidden rows. Refresh the preview on HTTP 409. The group examples below apply to speakers without segment-local matches.
+
 Automatic voiceprint recognition lets each detected speaker select its best match above the existing threshold, so several clusters can match one person. Automatic results and manual saves merge named speakers within a task by normalized **name + note** (NFKC, whitespace folding, case folding). Different notes and unnamed default speakers remain separate. Each merged group retains the first ID in the result's speaker list; segment and word speaker references use that ID. Segment IDs, order, text and timestamps are preserved. Later edits apply to the entire merged person. Match scores retain the representative record's original snapshot; `voiceprint_library.matched_speakers` counts matches before merging.
 
 The response is the complete updated result (`200`). Refresh local speaker IDs from it: a merged-away ID returns `404`. Invalid names or notes return `422`; non-ASR, unfinished or conflicting/deleting tasks return `409`. File/database save failures return `503` and may be retried. Saving refreshes the task's JSON/TXT/SRT/VTT exports; playback audio, library people, existing samples and other historical jobs keep their snapshots. Existing tasks are merged only on explicit save, with no startup or read-time bulk rewrite.

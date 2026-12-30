@@ -69,9 +69,12 @@ def merge_speakers(
     for speaker in speakers:
         speaker["label"] = speaker_label(speaker["name"], speaker["note"])
     labels = {speaker["id"]: speaker["label"] for speaker in speakers}
+    manual = {s["id"] for s in speakers if s.get("label_source") == "manual"}
     for segment in merged.get("segments", []):
         segment["speaker"] = mapping.get(segment["speaker"], segment["speaker"])
-        if segment["speaker"] in labels:
+        if segment["speaker"] in manual:
+            segment.pop("voiceprint_match", None)
+        if segment["speaker"] in labels and not segment.get("voiceprint_match"):
             segment["speaker_label"] = labels[segment["speaker"]]
         for word in segment.get("words", []):
             if "speaker" in word:
@@ -148,3 +151,43 @@ def persist_speaker_result(
                             (output / name).unlink(missing_ok=True)
                 raise
     return saved
+
+
+def display_id(segment: dict[str, Any]) -> str:
+    person = (segment.get("voiceprint_match") or {}).get("person_id")
+    return f"person:{person}" if person else segment["speaker"]
+
+
+def rename_selection(result: dict, anchor: str, ids: list[int], expected: str,
+                     revision: int, whole: bool, name: str, note: str | None) -> dict:
+    """Recheck the preview under the job lock. Never extend an edit to a cluster."""
+    rows = result["segments"]
+    visible = [s for s in rows if s["text"].strip() and display_id(s) == expected]
+    chosen = set(ids)
+    targets = [s for s in visible if s["id"] in chosen]
+    if (result.get("speaker_revision", 0) != revision or not targets
+            or len(targets) != len(ids) or len(chosen) != len(ids)
+            or not any(s["speaker"] == anchor for s in targets)
+            or (whole and len(targets) != len(visible))):
+        raise ValueError("发言范围已变化，请刷新 / Speaker selection changed")
+    speakers = result["speakers"]
+    # A manual correction is a task-local identity, never a new biometric match.
+    identity = (db.person_name_key(name), db.person_name_key(note or ""))
+    existing = next((s for s in speakers if s.get("label_source") == "manual"
+                     and tuple(db.person_name_key(v or "") for v in speaker_identity(s)) == identity), None)
+    if existing is None:
+        used = {s["id"] for s in speakers}
+        number = max((int(k[8:]) for k in used if re.fullmatch(r"Speaker_\d+", k)), default=-1) + 1
+        existing = dict(id=f"Speaker_{number}", name=name, note=note,
+                        label=speaker_label(name, note), label_source="manual")
+        speakers.append(existing)
+    for row in targets:
+        row.update(speaker=existing["id"], speaker_label=existing["label"])
+        row.pop("voiceprint_match", None)
+        for word in row.get("words", []):
+            if "speaker" in word:
+                word["speaker"] = existing["id"]
+    active = {s["speaker"] for s in rows}
+    result["speakers"] = [s for s in speakers if s["id"] in active]
+    result["speaker_revision"] = revision + 1
+    return result
