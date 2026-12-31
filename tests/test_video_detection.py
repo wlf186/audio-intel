@@ -138,6 +138,11 @@ def wait_preview(client, url):
 def test_preview_apply_restore_and_history(client,local):
     job=completed_video(client,local)
     original=copy.deepcopy(job['result'])
+    original['segments'][0].update(
+        speaker_label='Alex',
+        voiceprint_match={'person_id': 'example', 'name': 'Alex', 'note': None, 'score': 0.91},
+    )
+    db.update_job(job['id'], result_json=original)
     root=f"/api/v1/jobs/{job['id']}"
     settings={'min_change_percent':3,'min_stable_seconds':1}
     body={'revision':1,'settings':settings}

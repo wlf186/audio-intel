@@ -580,7 +580,10 @@ class SpeakerResponse(PublicModel):
 
 
 class SegmentResponse(PublicModel):
-    voiceprint_match: VoiceprintMatch | None = Field(None, description="仅此段的声纹姓名 / Identity for this segment only")
+    voiceprint_match: VoiceprintMatch | None = Field(
+        None, exclude_if=lambda match: match is None,
+        description="仅在此段有独立匹配时包含 / Present for segments with an independent voiceprint match",
+    )
     id: int
     start: float
     end: float
