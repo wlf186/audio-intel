@@ -27,7 +27,7 @@
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "torch",
@@ -45,13 +45,13 @@
     ],
     "reviewed_at": "2026-12-14",
     "review_after": "2027-01-13",
-    "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script; models are fixed safetensors from the manifest.",
+    "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script. The optional ERes2NetV2 file is release-manifest-pinned and loaded with weights_only=True into a fixed model architecture.",
     "evidence": [
       "docs/DEPENDENCIES.md",
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "torch",
@@ -69,13 +69,13 @@
     ],
     "reviewed_at": "2026-12-14",
     "review_after": "2027-01-13",
-    "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script; models are fixed safetensors from the manifest.",
+    "reason": "Existing VEX: the service does not accept or compile user Python scripts through torch.jit.script. The optional ERes2NetV2 file is release-manifest-pinned and loaded with weights_only=True into a fixed model architecture.",
     "evidence": [
       "docs/DEPENDENCIES.md",
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "transformers",
@@ -106,7 +106,7 @@
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "transformers",
@@ -133,7 +133,7 @@
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "accelerate",
@@ -163,7 +163,7 @@
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -201,7 +201,7 @@
       "audio_intel/model_manifest.json",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -235,7 +235,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -269,7 +269,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -304,7 +304,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -338,7 +338,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -373,7 +373,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -408,7 +408,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -443,7 +443,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -477,7 +477,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -511,7 +511,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -546,7 +546,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -581,7 +581,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -615,7 +615,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -649,7 +649,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -683,7 +683,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -717,7 +717,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -751,7 +751,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -785,7 +785,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -819,7 +819,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -854,7 +854,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -887,7 +887,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -922,7 +922,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -957,7 +957,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -992,7 +992,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1026,7 +1026,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1061,7 +1061,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1095,7 +1095,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1130,7 +1130,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1165,7 +1165,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1200,7 +1200,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1235,7 +1235,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1269,7 +1269,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1301,7 +1301,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "setuptools",
@@ -1332,7 +1332,7 @@
       "asr/pipeline.py",
       "tts/pipeline.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1367,7 +1367,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1402,7 +1402,7 @@
       "tts/pipeline.py",
       "tests/test_video_detection.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "orjson",
@@ -1436,7 +1436,7 @@
       "tts/pipeline.py",
       "tests/test_dependency_audit.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "orjson",
@@ -1470,7 +1470,7 @@
       "tts/pipeline.py",
       "tests/test_dependency_audit.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "orjson",
@@ -1504,7 +1504,7 @@
       "tts/pipeline.py",
       "tests/test_dependency_audit.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "orjson",
@@ -1538,7 +1538,7 @@
       "tts/pipeline.py",
       "tests/test_dependency_audit.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1569,7 +1569,7 @@
       "audio_intel/document_images.py",
       "audio_intel/video_frames.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "transformers",
@@ -1598,7 +1598,7 @@
       "audio_intel/api.py",
       "audio_intel/model_registry.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "transformers",
@@ -1623,7 +1623,7 @@
       "audio_intel/api.py",
       "audio_intel/model_registry.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47"
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f"
   },
   {
     "package": "pillow",
@@ -1647,7 +1647,7 @@
       "audio_intel/video_detection.py",
       "audio_intel/external_model_probe.py"
     ],
-    "model_manifest_sha256": "f290bfc441e4bf4db3fab0d075b59fd5c5e24fd15f95361d45441ff9216f9b47",
+    "model_manifest_sha256": "bfe488817526ebc0ef6f863666095c3922a49b8a8d2a7024744be88d6312f33f",
     "lock_sha256": {
       "requirements-lock/linux/api.txt": "3a0628e72bf7efcb363629695d25b697f857b3691609e4ec37dfabbdb1e15e47",
       "requirements-lock/windows/api.txt": "10eb9e2dcc3eccf4bdeb7ed0e980e358a33ed25ebb4cf7da99245c7c45215b9b"

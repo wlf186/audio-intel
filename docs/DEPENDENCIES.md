@@ -52,6 +52,12 @@ GTCRN 50% remains the default. Neither optional denoiser is required for base AS
 
 ## 安全公告与 VEX
 
+### v0.1.54 实验模型清单复核 / Experimental model manifest review
+
+本次清单保留原有生产模型及版本。额外的会议模型只在 Linux 完整配置下通过服务端显式开启，V1 使用原生产模型。两套研究模型使用固定修订和文件 SHA-256，验证后从本地加载。ERes2NetV2 使用 `weights_only=True` 将权重载入固定网络，Nemotron 使用独立的离线音频帧分类运行时。任务输入只提供音频，无法指定模型、配置或脚本。这项复核更新了审计记录绑定的清单校验值，沿用已登记的包版本、例外范围和复查日期。
+
+The default V1 pipeline retains the existing production models. Linux full-profile deployments can explicitly opt in to the two experimental meeting checkpoints. The manifest pins file hashes and revisions. The runtime checks local files before opening them, loads ERes2NetV2 weights into a fixed network and runs Nemotron frame classification offline. Task callers supply audio. The audit refresh preserves the existing exception scopes, pinned dependency versions and review deadlines.
+
 ### v0.1.50 依赖变更
 
 API 同步 [PyAV 18.1.1](https://pypi.org/project/av/18.1.1/)，替换因自定义声道布局解码问题被撤回的 18.1.0。模型环境的 PyAV 版本保持不变。
