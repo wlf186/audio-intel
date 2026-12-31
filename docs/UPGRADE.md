@@ -13,11 +13,15 @@ AUDIO_INTEL_SPEAKER_PIPELINE=legacy
 
 V1 is the default for new jobs. On experimental installations set both values above, check external overrides and restart all previously enabled services. Verify version 1 and an absent or null meeting pipeline on a fresh diarized voiceprint job. Switching policies alone requires no migration and preserves existing results.
 
-## 开发版声纹复核 / Speaker verification preview
+## 从 v0.1.53 升级至 v0.1.54 / Upgrading from v0.1.53 to v0.1.54
 
-SQLite v32 → v33 只新增可重建的声纹分析缓存列。停服后先按[升级备份范围](#upgrade-backup-scope)备份 SQLite，重建前端并恢复原服务。旧任务和样本音频保持不变。试用时在项目根目录 .env 设置 `AUDIO_INTEL_SPEAKER_VERIFICATION_V2=1` 并重启，移除此项并重启即可恢复原匹配策略。样本质量在下次参与复核后更新。
+从 v0.1.53 升级时，SQLite v32 → v33 新增可重建的声纹分析缓存列。先等待任务和导入完成，停服并按[升级备份范围](#upgrade-backup-scope)备份 SQLite。此次只需数据库备份，原有录音、声纹样本和任务结果均保留。更早版本请同时核对下方各中间版本的备份要求。
 
-Back up SQLite while stopped before first startup, rebuild the UI and restore the service. This migration adds a nullable derived cache only. The new matcher defaults off pending calibration. Set the flag above and restart to evaluate new runs. Removing it and restarting restores legacy matching.
+更新源码后运行 `./service.sh setup api`（Windows 使用 `service.cmd setup api`）重建工作台，再按原配置恢复服务。核对历史转写的按人筛选、波形定位和全文导出。需要采用新版 EPUB 注释解析时，从原始 EPUB 重新导入并检查注释及待复核段落。
+
+Upgrading from v0.1.53 migrates SQLite v32 to v33 by adding a rebuildable voiceprint analysis cache column. Wait for jobs and imports to finish, stop the service, and take a database-only backup before first startup. The migration preserves recordings, voiceprints and completed results. Review intermediate versions for earlier upgrades.
+
+Rebuild the workbench with `./service.sh setup api` (`service.cmd setup api` on Windows) and restore the previously enabled services. Verify speaker filtering, waveform navigation and full export on historical transcripts. Import the original EPUB again to use the updated footnote extraction and review flagged sections.
 
 <a name="audiobook-upgrade"></a>
 
